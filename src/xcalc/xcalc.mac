@@ -1,0 +1,1101 @@
+; XCALC.MAC -- Native Basic-mode calculator for RSX-11M-Plus.
+; Uses X11LIB core encoders; connection, window, font, GC, and property
+; setup use XWMAIN (XWLIB) and the X11.MLB transport macros.
+	.TITLE	XCALC Basic calculator
+	.IDENT	/V0.02/
+	.LIBRARY	/LB:[1,1]BQTMAC/
+	.MCALL	.MSG, QIOW$S, ALUN$S, EXIT$S, WTSE$S, CLEF$S
+	.MCALL	TLON$S
+	.MCALL	DIR$
+
+	.LIBRARY	/SY:[X11]X11.MLB/
+	.MCALL	X11EV$, X11KY$, X11WM$, XWN$, XWB$, XWC$, XWQ$
+	.MCALL	X11DER$
+	.MCALL	X11OPN$, X11SND$, X11SYA$, X11POL$
+	X11EV$
+	X11KY$
+	X11WM$
+	XWN$
+	XWB$
+	XWC$
+	XWQ$
+
+TCPLUN	= 1
+TCPEFN	= 1
+TILUN	== 3
+TIEFN	== 5.
+REPLYL	= 4096.
+OUTLEN	= 512.
+
+	.PSECT	XDATA,D,RW
+IOSB:	.BLKW	2
+SENDLEN:
+	.WORD	0
+ENDPT:	.BLKB	6
+DPYLEN:	.WORD	0
+DPYBUF:	.BLKB	64.
+REPLY:	.BLKB	REPLYL
+OUTBUF:	.BLKB	OUTLEN
+STAGE:	.WORD	0
+XFAIL:	.WORD	0
+CLOSEF:	.WORD	0
+
+; XWMAIN descriptor (offsets from XWN$). Fields marked (out) are filled
+; by XWNINI. The first 16 bytes are also the XRMGET I/O block.
+XWD:	.WORD	0,0			; root window (out)
+	.WORD	SENDREQ,READX		; write and read entries
+	.WORD	REPLY,REPLYL		; reply buffer and capacity
+	.WORD	0,0			; property atom (RESOURCE_MANAGER)
+	.WORD	0,0			; colormap (out)
+	.WORD	0,0			; black pixel (out)
+	.WORD	0,0			; white pixel (out)
+	.WORD	0,0			; window ID (out)
+	.WORD	0,0			; GC ID (out)
+	.WORD	0,0,0,0,0		; ID base, ID mask, next index
+	.WORD	OUTBUF,OUTLEN		; request buffer and size
+	.WORD	XWNDEL			; flags: WM_DELETE_WINDOW
+	.WORD	RESNAM,RESCLS		; instance and class names
+	.WORD	TITLE,13.		; WM_NAME
+	.WORD	COMMAND,6.		; WM_COMMAND
+	.WORD	0,0			; WM_CLIENT_MACHINE (none)
+	.WORD	80.,60.,224.,300.,0	; x, y, width, height, border
+	.WORD	XHPMIN!XHPMAX!XHPBAS	; size-hint flags
+	.WORD	224.,300.,224.,300.	; minimum and maximum size
+	.WORD	0,0,224.,300.		; resize increments and base size
+	.WORD	XMSCAL,0		; event mask
+	.WORD	REPLY,0			; setup reply (length out)
+	.BLKW	<XWDFNM-XWDQRY>/2	; frame internals, keycode range
+	.WORD	FONTNM,FONTNL		; font name
+	.BLKW	<XWDSIZ-XWDFNM-4>/2	; font ID (out)
+	.IF	NE,<.-XWD-XWDSIZ>
+	.ERROR	; XWD size does not match XWDSIZ
+	.ENDC
+WINL	= XWD+XWDWIN
+WINH	= WINL+2
+GCL	= XWD+XWDGC
+GCH	= GCL+2
+FONTL	= XWD+XWDFNT
+FONTH	= FONTL+2
+KEYMIN	= XWD+XWDKMN
+KEYMAX	= XWD+XWDKMX
+BTNIDX:	.WORD	0
+BTNFLG:	.WORD	0
+HELD:	.WORD	-1			; key being held with button 1
+HELDFL:	.WORD	0			; its XQ.FLG
+BTNACT:	.WORD	0
+BTNRES:	.WORD	0
+XWBLK:	.BLKW	XB.SIZ/2
+XBOX:	.BLKW	XR.SIZ/2
+XQB:	.BLKW	XQ.SIZ/2
+; Key canvas: 4 columns of 52x44 cells from 8,78 (20 cells; a button is 48x40).
+XCD:	.WORD	8.,78.,208.,220.,52.,44.,20.,-1,0,0,0,0
+KEYVAL:	.WORD	0
+CURVAL:	.BLKW	4.
+ACCVAL:	.BLKW	4.
+TMPVAL:	.BLKW	4.
+DIGQ:	.BLKW	4.
+REMVAL:	.BLKW	4.
+RESVAL:	.BLKW	4.
+TENQ:	.WORD	10.,0,0,0
+HUNQ:	.WORD	100.,0,0,0
+ZEROQ:	.BLKW	4.
+OPCODE:	.WORD	0
+NEWNUM:	.WORD	1
+DECFLG:	.WORD	0
+FRACCT:	.WORD	0
+ERRFLG:	.WORD	0
+XERR:	.WORD	0
+XOP:	.WORD	0
+ROW:	.WORD	0
+COL:	.WORD	0
+XPOS:	.WORD	0
+YPOS:	.WORD	0
+NUMTMP:	.WORD	0
+NUMCNT:	.WORD	0
+COPYCT:	.WORD	0
+SIGNFL:	.WORD	0
+KGB:	.BLKB	2			; X11KGT block: first keycode, count, buffer, size
+	.WORD	0
+	.WORD	REPLY,REPLYL
+KEYCODE:
+	.BLKB	248.
+TPRM:	.BLKW	8.
+RPRM:	.BLKW	12.
+FONTNM:	.ASCII	/fixed/
+FONTNL	=.-FONTNM
+MFNTN:	.ASCII	/variable/
+MFNTL	= .-MFNTN
+	.EVEN
+MFNT:	.WORD	0,0		; the keys' font, "variable"
+MWID:	.BLKB	128.		; and its character widths
+OPRM:	.WORD	0,0,0,0,0	; OpenFont: ID, name, length
+MGCP:	.WORD	0,0,40000,0,0,1	; ChangeGC: GC, mask GCFont, value, count
+DISPBUF:
+	.BLKB	32.
+	.EVEN
+NUMBUF:	.BLKB	24.
+	.EVEN
+
+	.PSECT	XTEXT,D,RO
+RESNAM:	.ASCIZ	/xcalc/
+RESCLS:	.ASCIZ	/XCalc/
+	.EVEN
+DPYNAM:	.ASCII	/DECW$DISPLAY/
+DPNML	=.-DPYNAM
+	.EVEN
+SETUP:	.BYTE	'l,0,11.,0,0,0,0,0,0,0,0,0
+TITLE:	.ASCII	/RSX-11M XCALC/
+COMMAND:
+	.ASCII	/XCALC/
+	.BYTE	0
+LABELS:	.ASCII	!AC  +/- %   /   !
+	.ASCII	!7   8   9   *   !
+	.ASCII	!4   5   6   -   !
+	.ASCII	!1   2   3   +   !
+	.ASCII	!0       .   =   !
+.EVEN
+KEYMAP:	.WORD	20.,21.,22.,23.
+	.WORD	7.,8.,9.,19.
+	.WORD	4.,5.,6.,18.
+	.WORD	1.,2.,3.,17.
+	.WORD	0.,0.,24.,25.
+
+	.PSECT	XCODE,I,RO
+; Task entry. Open the display, build the frame, load the key map, and
+; draw. The loop sleeps until XRECV reports data from the server;
+; the event hook handles Expose, the mouse, the keyboard, and close.
+	.ENABL	LSB
+START::
+	ALUN$S	#TILUN,#"TI
+	ALUN$S	#TCPLUN,#"TC
+	JSR	PC,OPENX
+	BCC	10$
+	JMP	90$
+10$:
+	MOV	#70.,STAGE
+	MOV	#XWD,R0
+	CALL	XWNSET
+	BCC	15$
+	MOV	R0,STAGE
+	JMP	90$
+15$:
+	MOV	#75.,STAGE
+	MOV	#XWD,R0
+	MOV	#XWBLK,R1
+	CALL	XWMPIX
+	BCC	17$
+	JMP	90$
+17$:
+	MOV	#80.,STAGE
+	MOV	#XWD,R0
+	CALL	XWNWIN
+	BCC	18$
+	MOV	R0,STAGE
+	JMP	90$
+18$:
+	MOV	#XWD,R0
+	MOV	#XWBLK,R1
+	CALL	XWMGC
+	BCC	30$
+	JMP	90$
+30$:
+	JSR	PC,KEYFNT
+	BCC	35$
+	JMP	90$
+35$:
+	MOV	#45.,STAGE
+	JSR	PC,GETKEYS
+	BCC	40$
+	JMP	90$
+40$:
+	MOV	#100.,STAGE
+	JSR	PC,DRAWALL
+	BCS	90$
+	JSR	PC,SYNCX
+	BCS	90$
+	MOV	#110.,STAGE
+	CALL	XRSTRT
+	BCS	90$
+60$:
+	JSR	PC,POLLX
+	BCS	90$
+	TST	XFAIL
+	BNE	90$
+	TST	CLOSEF
+	BNE	80$
+	WTSE$S	#XREFN			; nothing to do until the server speaks
+	BR	60$
+80$:
+	MOV	#XWD,R0
+	CALL	XWNEND
+	BR	95$
+90$:
+	X11DER$	XCALC,95$
+	.MSG	<"XCALC: failed stage %D IOSB %D count %D">,<STAGE,IOSB,IOSB+2.>
+95$:
+	QIOW$S	#IO.CLN,#TCPLUN,#TCPEFN,,#IOSB
+	EXIT$S
+
+; Open the keys' font, measure it and give it to the window's GC.  C set on
+; failure.
+	.ENABL	LSB
+KEYFNT:
+	MOV	#XWD+XWDIDB,R0
+	CALL	XIDALC
+	BCS	90$
+	MOV	R0,MFNT
+	MOV	R1,MFNT+2
+	MOV	R0,OPRM
+	MOV	R1,OPRM+2
+	MOV	#MFNTN,OPRM+4
+	MOV	#MFNTL,OPRM+8.
+	MOV	#OUTBUF,R0
+	MOV	#OPRM,R1
+	CLR	R2
+	CALL	XOPENF
+	JSR	PC,SENDREQ
+	BCS	90$
+	MOV	#XWD,R0
+	MOV	#MFNT,R1
+	MOV	#MWID,R2
+	CALL	XWFNTW
+	BCS	90$
+	MOV	#MFNT,R0
+	JSR	PC,SETFNT
+90$:
+	RTS	PC
+
+; Give the window's GC the font whose ID is at R0.  C set on failure.
+	.ENABL	LSB
+SETFNT:
+	MOV	R0,MGCP+8.
+	MOV	GCL,MGCP
+	MOV	GCH,MGCP+2
+	MOV	#OUTBUF,R0
+	MOV	#MGCP,R1
+	CLR	R2
+	CALL	XCHGC
+	JMP	SENDREQ
+
+; Query the server key map and cache the keysyms used by the calculator.
+; Events that arrive before the reply are skipped; the caller redraws.
+	.ENABL	LSB
+GETKEYS:
+	MOV	KEYMIN,R0
+	MOVB	R0,KGB
+	MOV	KEYMAX,R0
+	SUB	KEYMIN,R0
+	INC	R0
+	MOVB	R0,KGB+1
+	MOV	#KEYCODE,R0
+	MOV	KEYMAX,R1
+	SUB	KEYMIN,R1
+	INC	R1
+30$:
+	TST	R1
+	BEQ	40$
+	MOVB	#^X0FF,(R0)+
+	DEC	R1
+	BR	30$
+40$:
+	MOV	#KGB,R0			; X11KGT: request, reply, walk (events that come first are skipped)
+	MOV	#XWD+XWDWR,R1
+	MOV	#KEYCB,R3
+	CALL	X11KGT
+	RTS	PC
+
+; X11KMP callback. R0:R1=first keysym, R2=keycode index. Store the key ID.
+	.ENABL	LSB
+KEYCB:
+	CMP	R2,#248.
+	BHIS	90$
+	MOV	R2,-(SP)
+	JSR	PC,KEYSYM
+	MOV	(SP)+,R1
+	ADD	#KEYCODE,R1
+	MOVB	R0,(R1)
+90$:
+	RTS	PC
+
+; Map the keysym in R0:R1 to a calculator key ID in R0, or XKUNK.
+	.ENABL	LSB
+KEYSYM:
+	TST	R1
+	BEQ	10$
+	JMP	25$
+10$:
+	CMP	R0,#XK0
+	BLO	15$
+	CMP	R0,#XK9
+	BHI	15$
+	SUB	#XK0,R0
+	BR	90$
+15$:
+	CMP	R0,#XKP0
+	BLO	20$
+	CMP	R0,#XKP9
+	BHI	20$
+	SUB	#XKP0,R0
+	BR	90$
+20$:
+	CMP	R0,#'+
+	BEQ	30$
+	CMP	R0,#XKADD
+	BEQ	30$
+	CMP	R0,#'-
+	BEQ	35$
+	CMP	R0,#XKSUB
+	BEQ	35$
+	CMP	R0,#'*
+	BEQ	40$
+	CMP	R0,#XKMUL
+	BEQ	40$
+	CMP	R0,#'/
+	BEQ	45$
+	CMP	R0,#XKDIV
+	BEQ	45$
+	CMP	R0,#'.
+	BEQ	50$
+	CMP	R0,#XKDOT
+	BEQ	50$
+	CMP	R0,#'=
+	BEQ	55$
+	CMP	R0,#XKEQL
+	BEQ	55$
+	CMP	R0,#XKBSP
+	BEQ	60$
+	CMP	R0,#XKDEL
+	BEQ	60$
+	CMP	R0,#XKESC
+	BEQ	60$
+	CMP	R0,#'c
+	BEQ	60$
+	CMP	R0,#'C
+	BEQ	60$
+25$:
+	MOV	#XKUNK,R0
+	BR	90$
+30$:
+	MOV	#17.,R0
+	BR	90$
+35$:
+	MOV	#18.,R0
+	BR	90$
+40$:
+	MOV	#19.,R0
+	BR	90$
+45$:
+	MOV	#23.,R0
+	BR	90$
+50$:
+	MOV	#24.,R0
+	BR	90$
+55$:
+	MOV	#25.,R0
+	BR	90$
+60$:
+	MOV	#20.,R0
+90$:
+	RTS	PC
+
+; Transport routines from the X11.MLB macros.
+	X11OPN$	OPENX,12.,XWD+XWDSLN
+	X11SYA$	SYNCX,<"XCALC: X connection read failed">
+	X11POL$	POLLX,<"XCALC: X connection read failed">
+READX:
+	CALLR	XRREAD
+	X11SND$	SENDREQ,SENDLEN,<"XCALC: write IOSB %O got %D want %D">
+
+; Event hook for SYNCX. R0=32-byte packet in REPLY: an X error (type 0) or
+; an event. The frame takes Expose and close. Button and key presses run the
+; calculator. A failed redraw sets XFAIL for the main loop.
+	.ENABL	LSB
+EVHOOK:
+	MOV	R0,R1
+	TSTB	(R1)
+	BEQ	30$
+	MOV	#XWD,R0
+	CALL	XWNEVT
+	CMP	R0,#XWAEXP
+	BEQ	40$
+	CMP	R0,#XWACLS
+	BEQ	50$
+	MOVB	REPLY,R0
+	BIC	#^C177,R0
+	CMP	R0,#XEVBPR
+	BEQ	60$
+	CMP	R0,#XEVBRL
+	BEQ	61$
+	CMP	R0,#XEVPMO
+	BEQ	62$
+	CMP	R0,#XEVKPR
+	BEQ	70$
+	RTS	PC
+30$:
+	MOVB	REPLY+1.,XERR
+	BIC	#^C377,XERR
+	MOVB	REPLY+10.,XOP
+	BIC	#^C377,XOP
+	.MSG	<"XCALC: X error %D opcode %D">,<XERR,XOP>
+	RTS	PC
+40$:
+	JSR	PC,DRAWALL
+	BCC	90$
+	INC	XFAIL
+	RTS	PC
+50$:
+	INC	CLOSEF
+	RTS	PC
+60$:
+	CMPB	REPLY+1.,#1		; button 1 only
+	BNE	65$
+	MOV	#XQEDN,R3
+	JMP	BTNEVT
+61$:
+	CMPB	REPLY+1.,#1
+	BNE	65$
+	MOV	#XQEUP,R3
+	JMP	BTNEVT
+62$:
+	MOV	#XQEMV,R3
+	JMP	BTNEVT
+65$:
+	RTS	PC
+	BR	80$
+70$:
+	MOVB	REPLY+1.,R0
+	BIC	#^C377,R0
+	CMP	R0,KEYMIN
+	BLO	90$
+	CMP	R0,KEYMAX
+	BHI	90$
+	SUB	KEYMIN,R0
+	MOV	#KEYCODE,R1
+	ADD	R0,R1
+	MOVB	(R1),R0
+	BIC	#^C377,R0
+	CMP	R0,#25.
+	BHI	90$
+	MOV	R0,KEYVAL
+	MOV	#KEYMAP,R1
+	CLR	R2
+75$:
+	CMP	R2,#20.
+	BEQ	90$
+	CMP	(R1),R0
+	BEQ	77$
+	ADD	#2,R1
+	INC	R2
+	BR	75$
+77$:
+80$:
+	JSR	PC,DOKEY
+	JSR	PC,DRAWALL
+	BCC	90$
+	INC	XFAIL
+90$:
+	RTS	PC
+
+; A button 1 event (R3 = XQEDN, XQEMV or XQEUP) at the pointer. A press picks
+; the key under it; XWBEVT then arms, disarms and activates that key, and the
+; calculator acts when the release is inside it. HELD is the key being held.
+	.ENABL	LSB
+BTNEVT:
+	MOV	R3,BTNACT
+	MOV	#REPLY+24.,R0
+	CLR	R1
+	CALL	X11G16
+	MOV	R0,XPOS
+	MOV	#REPLY+26.,R0
+	CLR	R1
+	CALL	X11G16
+	MOV	R0,YPOS
+	CMP	BTNACT,#XQEDN
+	BNE	20$
+	MOV	#XCD,R0
+	MOV	XPOS,R1
+	MOV	YPOS,R2
+	CALL	XWCHIT
+	BCS	90$
+	CMP	R0,#17.			; the 0 key's second cell
+	BNE	10$
+	MOV	#16.,R0
+10$:
+	MOV	R0,HELD
+	CLR	HELDFL
+	BR	30$
+20$:
+	TST	HELD
+	BMI	90$
+30$:
+	MOV	HELD,BTNIDX
+	MOV	HELDFL,BTNFLG
+	JSR	PC,BTNSET
+	BCS	90$
+	MOV	#XQB,R0
+	MOV	XPOS,R1
+	MOV	YPOS,R2
+	MOV	BTNACT,R3
+	CALL	XWBEVT
+	MOV	R0,BTNRES
+	MOV	XQB+XQ.FLG,HELDFL
+	BIT	#XQTRK,HELDFL
+	BNE	40$
+	MOV	#-1,HELD		; released, or the press missed the key
+40$:
+	BIT	#XQFRDW,BTNRES
+	BEQ	50$
+	MOV	XQB+XQ.FLG,BTNFLG
+	JSR	PC,BTNDRAW
+	BCS	80$
+50$:
+	BIT	#XQFACT,BTNRES
+	BEQ	90$
+	MOV	BTNIDX,R0
+	ASL	R0
+	MOV	KEYMAP(R0),KEYVAL
+	JSR	PC,DOKEY
+	JSR	PC,DRAWALL
+	BCC	90$
+80$:
+	INC	XFAIL
+90$:
+	RTS	PC
+
+; Draw key BTNIDX in the state BTNFLG: its cell from the canvas, a 48x40 button
+; (100 wide for the 0 key, which spans two cells) and its label centred.
+; BTNSET fills the button block only.
+	.ENABL	LSB
+BTNDRAW:
+	JSR	PC,BTNSET
+	BCS	90$
+	MOV	#XWD,R0
+	MOV	#XWBLK,R1
+	MOV	#XQB,R2
+	CALL	XWBTN
+90$:
+	RTS	PC
+
+	.ENABL	LSB
+BTNSET:
+	MOV	#XCD,R0
+	MOV	BTNIDX,R1
+	CALL	XWCCEL
+	BCS	90$
+	MOV	R0,XQB+XQ.X
+	MOV	R1,XQB+XQ.Y
+	MOV	#48.,XQB+XQ.W
+	CMP	BTNIDX,#16.
+	BNE	5$
+	MOV	#100.,XQB+XQ.W
+5$:
+	MOV	#40.,XQB+XQ.H
+	MOV	BTNIDX,R1
+	ASL	R1
+	ASL	R1
+	ADD	#LABELS,R1
+	MOV	R1,XQB+XQ.TXT
+	ADD	#4.,R1
+	MOV	#4.,R2
+10$:
+	CMPB	-(R1),#40
+	BNE	20$
+	DEC	R2
+	BGT	10$
+20$:
+	MOV	R2,XQB+XQ.LEN
+	MOV	R2,R1			; the label's width
+	MOV	XQB+XQ.TXT,R0
+	MOV	#MWID,R2
+	CALL	XWLWID
+	MOV	R0,XQB+XQ.TW
+	MOV	#25.,XQB+XQ.TY
+	MOV	BTNFLG,XQB+XQ.FLG
+	CLR	XQB+XQ.TH
+	CLC
+90$:
+	RTS	PC
+
+; Draw the sunken display and the keypad. The calculator keeps arithmetic state.
+	.ENABL	LSB
+DRAWALL:
+	JSR	PC,FORMAT
+	MOV	#111.,STAGE
+	MOV	#XCD,R0
+	CALL	XWCLAY
+	BCC	7$
+	RTS	PC
+7$:
+	MOV	WINL,RPRM
+	MOV	WINH,RPRM+2.
+	CLR	RPRM+4.
+	CLR	RPRM+6.
+	MOV	XWD+XWDW,RPRM+8.
+	MOV	XWD+XWDH,RPRM+10.
+	CLR	RPRM+12.
+	MOV	#OUTBUF,R0
+	MOV	#RPRM,R1
+	CLR	R2
+	CALL	XCLRAR
+	JSR	PC,SENDREQ
+	BCS	90$
+	MOV	#8.,XBOX
+	MOV	#12.,XBOX+2.
+	MOV	#208.,XBOX+4.
+	MOV	#48.,XBOX+6.
+	MOV	#2,XBOX+8.
+	MOV	#XBIN!XBFIL,XBOX+10.
+	MOV	#XWD,R0
+	MOV	#XWBLK,R1
+	MOV	#XBOX,R2
+	CALL	XWMBEV
+	BCS	90$
+	MOV	WINL,TPRM
+	MOV	WINH,TPRM+2.
+	MOV	GCL,TPRM+4.
+	MOV	GCH,TPRM+6.
+	MOV	#112.,STAGE
+	MOV	NUMCNT,R1
+	ASL	R1
+	ASL	R1
+	ASL	R1
+	MOV	#204.,R2
+	SUB	R1,R2
+	MOV	R2,TPRM+8.
+	MOV	#45.,TPRM+10.
+	MOV	NUMCNT,TPRM+12.
+	MOV	#DISPBUF+28.,R0
+	SUB	NUMCNT,R0
+	MOV	R0,TPRM+14.
+	MOV	#XWD+XWDFNT,R0		; the display's digits stay fixed pitch
+	JSR	PC,SETFNT
+	BCS	90$
+	MOV	#OUTBUF,R0
+	MOV	#TPRM,R1
+	CLR	R2
+	CALL	XIMTXT
+	JSR	PC,SENDREQ
+	BCS	90$
+	MOV	#MFNT,R0
+	JSR	PC,SETFNT
+	BCS	90$
+	MOV	#113.,STAGE
+	CLR	BTNIDX
+30$:
+	CMP	BTNIDX,#20.
+	BHIS	80$
+	CMP	BTNIDX,#17.
+	BEQ	40$
+	CLR	BTNFLG
+	CMP	BTNIDX,HELD		; a held key stays as it is
+	BNE	35$
+	MOV	HELDFL,BTNFLG
+35$:
+	JSR	PC,BTNDRAW
+	BCS	90$
+40$:
+	INC	BTNIDX
+	BR	30$
+80$:
+	CLC
+90$:
+	RTS	PC
+
+; Format the fixed-point value through BQTLIB Q2A, then add the decimal point.
+	.ENABL	LSB
+FORMAT:
+	CLR	SIGNFL
+	TST	CURVAL+6.
+	BPL	20$
+	MOV	#CURVAL,R0
+	MOV	#TMPVAL,R1
+	CALL	QCPY
+	COM	TMPVAL
+	COM	TMPVAL+2.
+	COM	TMPVAL+4.
+	COM	TMPVAL+6.
+	INC	TMPVAL
+	BNE	10$
+	INC	TMPVAL+2.
+	BNE	10$
+	INC	TMPVAL+4.
+	BNE	10$
+	INC	TMPVAL+6.
+10$:
+	MOV	#1,SIGNFL
+	MOV	#NUMBUF,R0
+	MOV	#TMPVAL,R1
+	BR	30$
+20$:
+	MOV	#NUMBUF,R0
+	MOV	#CURVAL,R1
+30$:
+	CLR	NUMBUF
+	CLR	NUMBUF+2.
+	CLR	NUMBUF+4.
+	CLR	NUMBUF+6.
+	CLR	NUMBUF+8.
+	CLR	NUMBUF+10.
+	CLR	NUMBUF+12.
+	CLR	NUMBUF+14.
+	CLR	NUMBUF+16.
+	CLR	NUMBUF+18.
+	CLR	NUMBUF+20.
+	CLR	NUMBUF+22.
+	CALL	Q2A
+	CLRB	(R0)
+	MOV	R0,R1
+	SUB	#NUMBUF,R1
+	MOV	R1,NUMCNT
+	MOV	#DISPBUF,R5
+	MOV	#28.,R4
+40$:
+	MOVB	#' ,(R5)+
+	SOB	R4,40$
+	MOV	#NUMBUF,R4
+	CMPB	(R4),#'-
+	BNE	50$
+	INC	SIGNFL
+	INC	R4
+	DEC	NUMCNT
+50$:
+	MOV	NUMCNT,R0
+	CMP	R0,#3.
+	BLO	150$
+	MOV	R0,R1
+	ADD	#1,R1
+	ADD	SIGNFL,R1
+	MOV	#DISPBUF+28.,R5
+	SUB	R1,R5
+	TST	SIGNFL
+	BEQ	60$
+	MOVB	#'-,(R5)+
+60$:
+	MOV	NUMCNT,R2
+	SUB	#2.,R2
+130$:
+	TST	R2
+	BEQ	140$
+	MOVB	(R4)+,(R5)+
+	DEC	R2
+	BR	130$
+140$:
+	MOVB	#'.,(R5)+
+	MOVB	(R4)+,(R5)+
+	MOVB	(R4)+,(R5)+
+	MOV	NUMCNT,R0
+	ADD	#1,R0
+	ADD	SIGNFL,R0
+	MOV	R0,NUMCNT
+	RTS	PC
+150$:
+	MOV	#4,R1
+	ADD	SIGNFL,R1
+	MOV	#DISPBUF+28.,R5
+	SUB	R1,R5
+	TST	SIGNFL
+	BEQ	160$
+	MOVB	#'-,(R5)+
+160$:
+	MOVB	#'0,(R5)+
+	MOVB	#'.,(R5)+
+	TST	NUMCNT
+	BNE	170$
+	MOVB	#'0,(R5)+
+	MOVB	#'0,(R5)+
+	BR	180$
+170$:
+	CMP	NUMCNT,#1
+	BNE	180$
+	MOVB	#'0,(R5)+
+180$:
+	MOV	NUMCNT,R2
+	MOV	#NUMBUF,R4
+	CMPB	(R4),#'-
+	BNE	190$
+	INC	R4
+190$:
+200$:
+	TST	R2
+	BEQ	210$
+	MOVB	(R4)+,(R5)+
+	DEC	R2
+	BR	200$
+210$:
+	MOV	#4.,R0
+	ADD	SIGNFL,R0
+	MOV	R0,NUMCNT
+	RTS	PC
+; Key IDs: 0-9, 17 add, 18 subtract, 19 multiply, 20 clear,
+; 21 sign, 22 percent, 23 divide, 24 decimal, 25 equals.
+	.ENABL	LSB
+DOKEY:
+	MOV	KEYVAL,R0
+	CMP	R0,#10.
+	BLO	140$
+	CMP	R0,#20.
+	BNE	10$
+	JMP	310$
+	10$:
+	CMP	R0,#21.
+	BNE	20$
+	JMP	220$
+	20$:
+	CMP	R0,#22.
+	BNE	30$
+	JMP	230$
+	30$:
+	CMP	R0,#23.
+	BNE	40$
+	JMP	280$
+	40$:
+	CMP	R0,#24.
+	BNE	50$
+	JMP	290$
+	50$:
+	CMP	R0,#25.
+	BNE	60$
+	JMP	150$
+	60$:
+	CMP	R0,#17.
+	BCC	130$
+	JMP	90$
+	130$:
+	MOV	R0,OPCODE
+	MOV	#CURVAL,R0
+	MOV	#ACCVAL,R1
+	CALL	QCPY
+	MOV	#1,NEWNUM
+	RTS	PC
+140$:
+	JMP	DIGIT
+150$:
+	TST	OPCODE
+	BNE	160$
+	JMP	90$
+160$:
+	CMP	OPCODE,#17.
+	BEQ	180$
+	CMP	OPCODE,#18.
+	BEQ	190$
+	CMP	OPCODE,#19.
+	BEQ	200$
+	MOV	#CURVAL,R0
+	MOV	#ZEROQ,R1
+	MOV	#4,R2
+	CALL	$CMPX
+	BNE	170$
+	JMP	300$
+170$:
+	MOV	#ACCVAL,R0
+	MOV	#HUNQ,R1
+	MOV	#TMPVAL,R2
+	CALL	$MULQ
+	MOV	#CURVAL,R0
+	MOV	#TMPVAL,R1
+	MOV	#RESVAL,R2
+	MOV	#REMVAL,R3
+	CALL	$DIVQ
+	MOV	#RESVAL,R0
+	MOV	#CURVAL,R1
+	CALL	QCPY
+	BR	210$
+180$:
+	MOV	#ACCVAL,R0
+	MOV	#CURVAL,R1
+	CALL	$ADDQ
+	BR	210$
+190$:
+	MOV	#CURVAL,R0
+	MOV	#ACCVAL,R1
+	CALL	$SUBQ
+	MOV	#ACCVAL,R0
+	MOV	#CURVAL,R1
+	CALL	QCPY
+	BR	210$
+200$:
+	MOV	#ACCVAL,R0
+	MOV	#CURVAL,R1
+	MOV	#TMPVAL,R2
+	CALL	$MULQ
+	MOV	#HUNQ,R0
+	MOV	#TMPVAL,R1
+	MOV	#RESVAL,R2
+	MOV	#REMVAL,R3
+	CALL	$DIVQ
+	MOV	#RESVAL,R0
+	MOV	#CURVAL,R1
+	CALL	QCPY
+210$:
+	CLR	OPCODE
+	MOV	#1,NEWNUM
+	RTS	PC
+220$:
+	MOV	#CURVAL,R0
+	MOV	#ZEROQ,R1
+	CALL	$SUBQ
+	MOV	#ZEROQ,R0
+	MOV	#CURVAL,R1
+	CALL	QCPY
+	CLR	ZEROQ
+	CLR	ZEROQ+2
+	CLR	ZEROQ+4
+	CLR	ZEROQ+6
+	RTS	PC
+230$:
+	TST	CURVAL+6.
+	BPL	240$
+	MOV	#CURVAL,R0
+	MOV	#TMPVAL,R1
+	CALL	QCPY
+	COM	TMPVAL
+	COM	TMPVAL+2.
+	COM	TMPVAL+4.
+	COM	TMPVAL+6.
+	INC	TMPVAL
+	BNE	250$
+	INC	TMPVAL+2.
+	BNE	250$
+	INC	TMPVAL+4.
+	BNE	250$
+	INC	TMPVAL+6.
+	BR	250$
+240$:
+	MOV	#CURVAL,R1
+	BR	260$
+250$:
+	MOV	#TMPVAL,R1
+260$:
+	MOV	#HUNQ,R0
+	MOV	#RESVAL,R2
+	MOV	#REMVAL,R3
+	CALL	$DIVQ
+	TST	CURVAL+6.
+	BPL	270$
+	MOV	RESVAL,R0
+	BIS	RESVAL+2.,R0
+	BIS	RESVAL+4.,R0
+	BIS	RESVAL+6.,R0
+	BEQ	270$
+	COM	RESVAL
+	COM	RESVAL+2.
+	COM	RESVAL+4.
+	COM	RESVAL+6.
+	INC	RESVAL
+	BNE	270$
+	INC	RESVAL+2.
+	BNE	270$
+	INC	RESVAL+4.
+	BNE	270$
+	INC	RESVAL+6.
+270$:
+	MOV	#RESVAL,R0
+	MOV	#CURVAL,R1
+	CALL	QCPY
+	RTS	PC
+280$:
+	MOV	#CURVAL,R0
+	MOV	#ACCVAL,R1
+	CALL	QCPY
+	MOV	#23.,OPCODE
+	MOV	#1,NEWNUM
+	RTS	PC
+290$:
+	JMP	DECIMAL
+300$:
+	MOV	#1,ERRFLG
+	MOV	#ZEROQ,R0
+	MOV	#CURVAL,R1
+	CALL	QCPY
+	RTS	PC
+310$:
+	CLR	CURVAL
+	CLR	CURVAL+2.
+	CLR	CURVAL+4.
+	CLR	CURVAL+6.
+	CLR	ACCVAL
+	CLR	ACCVAL+2.
+	CLR	ACCVAL+4.
+	CLR	ACCVAL+6.
+	CLR	OPCODE
+	CLR	DECFLG
+	CLR	FRACCT
+	CLR	ERRFLG
+	CLR	SIGNFL
+	MOV	#1,NEWNUM
+90$:
+	RTS	PC
+
+
+; Append a digit to the fixed-point value using BQTLIB quad arithmetic.
+	.ENABL	LSB
+DIGIT:
+	TST	NEWNUM
+	BEQ	10$
+	MOV	#ZEROQ,R0
+	MOV	#CURVAL,R1
+	CALL	QCPY
+	CLR	DECFLG
+	CLR	FRACCT
+	CLR	NEWNUM
+10$:
+	TST	DECFLG
+	BNE	20$
+	MOV	#CURVAL,R0
+	MOV	#TENQ,R1
+	MOV	#TMPVAL,R2
+	CALL	$MULQ
+	MOV	#TMPVAL,R0
+	MOV	#CURVAL,R1
+	CALL	QCPY
+	MOV	KEYVAL,R0
+	MOV	#100.,R2
+	CALL	$MULL
+	BR	50$
+20$:
+	CMP	FRACCT,#2.
+	BLO	30$
+	RTS	PC
+30$:
+	MOV	KEYVAL,R0
+	MOV	#1,R2
+	TST	FRACCT
+	BNE	40$
+	MOV	#10.,R2
+40$:
+	CALL	$MULL
+	INC	FRACCT
+50$:
+	MOV	R1,DIGQ
+	MOV	R0,DIGQ+2
+	CLR	DIGQ+4
+	CLR	DIGQ+6
+	MOV	#DIGQ,R0
+	MOV	#CURVAL,R1
+	CALL	$ADDQ
+	RTS	PC
+
+; Copy one caller-owned quadword from R0 to R1.
+	.ENABL	LSB
+QCPY:
+	MOV	(R0)+,(R1)+
+	MOV	(R0)+,(R1)+
+	MOV	(R0)+,(R1)+
+	MOV	(R0),(R1)
+	RTS	PC
+
+; Enter decimal mode for the current operand.
+	.ENABL	LSB
+DECIMAL:
+	TST	NEWNUM
+	BEQ	10$
+	MOV	#ZEROQ,R0
+	MOV	#CURVAL,R1
+	CALL	QCPY
+	CLR	FRACCT
+	CLR	NEWNUM
+10$:
+	MOV	#1,DECFLG
+	RTS	PC
+
+	.END	START

@@ -1,0 +1,351 @@
+; rtvmm.mac -- VMLIB-backed RSXTERM scrollback store.
+;
+; Each terminal row is VMROWB (160) bytes. A page-class VMEM slot holds
+; VM.UPG (480) bytes: two rows and their two CLRSLT-byte color lists (384)
+; share one 512-byte VMLIB arena and one handle. The scrollback ring is
+; VMHIST rows, so VMHIST/2 handles in VMHND.
+; Pages are allocated lazily as the ring grows and then reused in place, so
+; the work file reaches its plateau at the ring size. VMLIB only keeps the
+; pages being touched in the task's free pool; the rest live in the work file
+; (64K words, 256 arenas). Row copies go through task D-space ROWBUF/SCREEN.
+
+	.MCALL	ALUN$S, CALL, RETURN
+	.INCLUDE	/VMEMDEF.MAC/
+
+VMLUN	== 4.
+E$R4	== 4
+E$R73	== 73.
+E$R76	== 76.
+S$V2	== -76
+VMRPP	== 2.			; rows per page (and their two color lists)
+VMNPG	== VMHIST/VMRPP		; page handles in VMHND
+VMRWDS	== VMROWB/2		; words per row
+
+	.PSECT	XCODE,I,RO
+
+; Initialize VMLIB and clear the page-handle table. No page is allocated
+; yet; VMSAVE allocates each one when the ring first reaches it.
+	.ENABL	LSB
+VMINIT::
+	MOV	SP,VMESP
+	CLR	VMNHD
+	CLR	VMERR
+	MOV	#1,VMSTEP
+	ALUN$S	#VMLUN,#"SY,#0
+	BCS	80$
+	MOV	#2,VMSTEP
+	MOV	#$FRHD,R0
+	CALL	$INIDM
+	MOV	R2,$FRSIZ
+	MOV	#3,VMSTEP
+	CALL	VINIT
+	BCS	80$
+	MOV	#VMHND,R2		; SELHND follows VMHND; XBUF is not zeroed
+	MOV	#VMNPG+SELNPG,R3
+10$:
+	CLR	(R2)+
+	SOB	R3,10$
+	CLC
+	RETURN
+80$:
+	MOV	R0,VMERR
+	SEC
+	RETURN
+
+; Serve GLYREQ, the loaded ReGIS sets' requests: bit 15 returns every page to
+; the pool (VFREE), bits 0 to 2 give that set its two pages (VALLOC) filled
+; with 377, so that a cell never loaded draws as a solid block, and an empty
+; name.  A set that cannot be had stays without pages and its loads are lost.
+; Called from the root between parser bytes.  Keeps all registers.
+	.ENABL	LSB
+GLYSVC::
+	MOV	R0,-(SP)
+	MOV	R1,-(SP)
+	MOV	R2,-(SP)
+	MOV	R3,-(SP)
+	MOV	R4,-(SP)
+	MOV	R5,-(SP)
+	BIT	#100000,GLYREQ
+	BEQ	20$
+	MOV	#GLYH,R2
+	MOV	#6,R3
+10$:
+	MOV	(R2),R1
+	BEQ	12$
+	CLR	(R2)
+	MOV	R2,-(SP)
+	MOV	R3,-(SP)
+	CALL	VFREE
+	MOV	(SP)+,R3
+	MOV	(SP)+,R2
+12$:
+	TST	(R2)+
+	SOB	R3,10$
+	CLR	GLYNM			; the length words of the names
+	CLR	GLYNM+12.
+	CLR	GLYNM+24.
+20$:
+	CLR	R5			; the set
+30$:
+	MOV	#1,R0
+	ASH	R5,R0
+	BIT	R0,GLYREQ
+	BEQ	60$
+	MOV	R5,R4
+	ASH	#2,R4
+	ADD	#GLYH,R4		; its two handles
+	TST	(R4)
+	BNE	60$
+	BIT	#VI.INI,VMIFLG		; no history: VM is not started yet
+	BNE	35$
+	CALL	VMINIT
+	BCS	60$
+35$:
+	JSR	PC,GLYPG
+	BCS	60$
+	MOV	R1,(R4)
+	JSR	PC,GLYPG
+	BCS	50$
+	MOV	R1,2(R4)
+	BR	60$
+50$:
+	MOV	(R4),R1			; only one page: give it back
+	CLR	(R4)
+	MOV	R5,-(SP)
+	CALL	VFREE
+	MOV	(SP)+,R5
+60$:
+	INC	R5
+	CMP	R5,#3
+	BLO	30$
+	CLR	GLYREQ
+	MOV	(SP)+,R5
+	MOV	(SP)+,R4
+	MOV	(SP)+,R3
+	MOV	(SP)+,R2
+	MOV	(SP)+,R1
+	MOV	(SP)+,R0
+	RTS	PC
+
+; A new page of cells, all 377.  Out: R1 = its handle; C set if there is none.
+; R0, R2, R3 changed; R4, R5 kept.  VFREE of a failed pair is in GLYSVC.
+	.ENABL	LSB
+GLYPG:
+	MOV	R4,-(SP)		; the VM routines keep neither
+	MOV	R5,-(SP)
+	MOV	#VM.UPG,R1
+	CALL	VALLOC
+	BCS	90$
+	MOV	R1,-(SP)		; the handle
+	MOV	#1,R0
+	CALL	VLOCK
+	BCS	80$
+	MOV	#VM.UPG/2,R2
+10$:
+	MOV	#-1,(R0)+
+	SOB	R2,10$
+	MOV	(SP),R1
+	CALL	VUNLOCK
+	CLC
+80$:
+	MOV	(SP)+,R1
+90$:
+	MOV	(SP)+,R5		; MOV leaves C alone
+	MOV	(SP)+,R4
+	RTS	PC
+
+; Normal teardown. The work file was marked for deletion by $INIVM and is
+; deleted when the task exits, so pages are not freed one by one: that would
+; fault every page in from disk just to discard it.
+	.ENABL	LSB
+VMTERM::
+	CLR	VMNHD
+	CLC
+	RETURN
+
+; Save SCREEN's top row in ring slot HSTNXT.
+	.ENABL	LSB
+VMSAVE::
+	CLR	R0
+	MOV	HSTNXT,R1
+	DIV	#VMRPP,R0		; R0=page, R1=row within page
+	MOV	R1,-(SP)
+	ASL	R0
+	ADD	#VMHND,R0
+	MOV	R0,VMHDP
+	MOV	(R0),R1
+	BNE	20$
+	MOV	#VM.UPG,R1
+	CALL	VALLOC
+	BCS	85$
+	MOV	VMHDP,R2
+	MOV	R1,(R2)
+	INC	VMNHD
+20$:
+	MOV	#1,R0
+	CALL	VLOCK
+	BCS	85$
+	MOV	(SP),R2
+	MUL	#VMROWB,R2
+	ADD	R0,R3			; R0 is the page, R1 stays the handle
+	MOV	R3,R2
+	MOV	#SCREEN,R3
+	MOV	#VMRWDS,R4
+50$:
+	MOV	(R3)+,(R2)+
+	SOB	R4,50$
+	MOV	(SP),R2			; and its color list
+	MUL	#CLRSLT,R2
+	ADD	R0,R3			; R0 is the page, R1 stays the handle
+	ADD	#VMRPP*VMROWB,R3
+	MOV	R3,R2
+	TST	CLRON
+	BNE	55$
+	CLRB	(R2)
+	BR	60$
+55$:
+	MOV	#CLRTAB,R3
+	MOV	#CLRSLT/2,R4
+56$:
+	MOV	(R3)+,(R2)+
+	SOB	R4,56$
+60$:
+	CALL	VUNLOCK
+	BCS	85$
+	TST	(SP)+
+	CLC
+	RETURN
+85$:
+	TST	(SP)+
+	MOV	#1,VMERR
+	SEC
+	RETURN
+
+; Load ring slot VMIDX into task D-space ROWBUF and point ROWPTR at it.
+; A missing page or a VMM error yields a row of blanks and carry set.
+	.ENABL	LSB
+VMGET::
+	CLR	R0
+	MOV	VMIDX,R1
+	DIV	#VMRPP,R0
+	MOV	R1,-(SP)
+	ASL	R0
+	ADD	#VMHND,R0
+	MOV	(R0),R1
+	BEQ	80$
+	CLR	R0
+	CALL	VLOCK
+	BCS	80$
+	MOV	(SP),R2
+	MUL	#VMROWB,R2
+	ADD	R0,R3			; R0 is the page, R1 stays the handle
+	MOV	R3,R2
+	MOV	#ROWBUF,R3
+	MOV	#VMRWDS,R4
+50$:
+	MOV	(R2)+,(R3)+
+	SOB	R4,50$
+	MOV	(SP),R2			; the row's color list follows the rows
+	MUL	#CLRSLT,R2
+	ADD	R0,R3			; R0 is the page, R1 stays the handle
+	ADD	#VMRPP*VMROWB,R3
+	MOV	#ROWCB,R2
+	MOV	#CLRSLT/2,R4
+55$:
+	MOV	(R3)+,(R2)+
+	SOB	R4,55$
+	CALL	VUNLOCK
+	BCS	80$
+	TST	(SP)+
+	MOV	#ROWBUF,ROWPTR
+	CLC
+	RETURN
+80$:
+	TST	(SP)+
+	MOV	#1,VMERR
+	CLRB	ROWCB
+	MOV	#ROWBUF,R0
+	MOV	#VMSTR,R1
+	MOV	#40,R2
+90$:
+	MOV	R2,(R0)+
+	SOB	R1,90$
+	MOV	#ROWBUF,ROWPTR
+	SEC
+	RETURN
+
+; Store SELBUF (SELSIZ bytes) in selection page SELCHK. The page is allocated
+; the first time and reused afterwards, like the history pages.
+	.ENABL	LSB
+SELPUT::
+	MOV	SELCHK,R0
+	ASL	R0
+	ADD	#SELHND,R0
+	MOV	R0,VMHDP
+	MOV	(R0),R1
+	BNE	10$
+	MOV	#VM.UPG,R1
+	CALL	VALLOC
+	BCS	85$
+	MOV	VMHDP,R2
+	MOV	R1,(R2)
+10$:
+	MOV	#1,R0
+	CALL	VLOCK
+	BCS	85$
+	MOV	R0,R2
+	MOV	#SELBUF,R3
+	MOV	SELSIZ,R4
+	INC	R4
+	ASR	R4
+	BEQ	30$
+20$:
+	MOV	(R3)+,(R2)+
+	SOB	R4,20$
+30$:
+	CALL	VUNLOCK
+	BCS	85$
+	CLC
+	RETURN
+85$:
+	MOV	#1,SELVMF
+	SEC
+	RETURN
+
+; Load selection page SELCHK into SELBUF; SELSIZ is the byte count to copy.
+	.ENABL	LSB
+SELGTC::
+	MOV	SELCHK,R0
+	ASL	R0
+	ADD	#SELHND,R0
+	MOV	(R0),R1
+	BEQ	85$
+	CLR	R0
+	CALL	VLOCK
+	BCS	85$
+	MOV	R0,R2
+	MOV	#SELBUF,R3
+	MOV	SELSIZ,R4
+	INC	R4
+	ASR	R4
+	BEQ	30$
+20$:
+	MOV	(R2)+,(R3)+
+	SOB	R4,20$
+30$:
+	CALL	VUNLOCK
+	BCS	85$
+	CLC
+	RETURN
+85$:
+	MOV	#1,SELVMF
+	SEC
+	RETURN
+
+; VMLIB fatal recovery restores task stack before using normal task cleanup.
+	.ENABL	LSB
+$ERMSG::
+	MOV	R1,VMERR
+	MOV	#1,VMFATL
+	MOV	VMESP,SP
+	JMP	RTEXIT

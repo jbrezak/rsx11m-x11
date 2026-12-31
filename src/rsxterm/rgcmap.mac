@@ -1,0 +1,272 @@
+; rgcmap.mac -- ReGIS output map, S(M), and the corners of S(A)
+;
+; S(Mn(spec)): map entry n gets a new color: a letter (D R G B C Y M W), an
+; HLS triple (H L S, DEC hues: blue 0, red 120, green 240) or L alone, a grey
+; (VT330/VT340 manual chapter 2; xterm's hls2rgb). The entry is an X pixel, so
+; this needs a 24 bit TrueColor screen; elsewhere it is ignored. Pixels already
+; drawn keep their color, unlike a real VT340.
+;
+; A sub-overlay: it may call the core only.
+
+	.TITLE	RGCMAP
+	.SBTTL	RSXTERM ReGIS output map
+	.IDENT	/V0.01/
+	.LIBRARY	/LB:[1,1]BQTMAC/
+	.INCLUDE	/rgdef.mac/
+
+XWDRDP	= 170.			; root depth in the XWD block
+
+	.PSECT	VTCOD,I,RO
+
+; S(Mn: the map entry the following spec is for.
+	.ENABL	LSB
+REGSMR::
+	CMP	RGDEP,#1
+	BNE	90$
+	MOV	RGVAL,R1
+	BIC	#^C17,R1
+	MOV	R1,RGMRG
+	CLR	RGMH
+	CLR	RGML
+	CLR	RGMS
+90$:	RTS	PC
+
+; A letter inside S(Mn( )): a color, or the H, L or S a number follows.
+; In:  R0 = the letter.
+	.ENABL	LSB
+REGSMC::
+	CMP	R0,#'H
+	BEQ	30$
+	CMP	R0,#'L
+	BEQ	30$
+	CMP	R0,#'S
+	BEQ	30$
+	MOV	#RGCTAB,R1
+10$:	CMP	R1,#RGCTAE
+	BHIS	90$			; 'A' and unknown letters: nothing
+	CMP	(R1),R0
+	BEQ	20$
+	ADD	#6,R1
+	BR	10$
+20$:	MOV	2(R1),R2		; pixel low, high
+	MOV	4(R1),R3
+	JMP	REGSMP
+30$:	MOVB	R0,RGOPS+2.
+90$:	RTS	PC
+
+; A digit of an H, L or S value: recompute the entry from all three.
+; In:  R1 = the key (letter high, 'S low).
+	.ENABL	LSB
+REGSMV::
+	CMP	RGDEP,#2
+	BNE	90$
+	MOV	#RGMH,R2
+	SWAB	R1
+	BIC	#^C377,R1
+	CMP	R1,#'H
+	BEQ	10$
+	MOV	#RGML,R2
+	CMP	R1,#'L
+	BEQ	10$
+	MOV	#RGMS,R2
+10$:	MOV	RGVAL,(R2)
+	JSR	PC,REGHLS
+90$:	RTS	PC
+
+; HLS to RGB in integers, percent until the last step, then the pixel.
+	.ENABL	LSB
+REGHLS:
+	MOV	RGML,R4
+	CMP	R4,#100.
+	BLOS	10$
+	MOV	#100.,R4
+10$:	MOV	RGMS,R5
+	CMP	R5,#100.
+	BLOS	15$
+	MOV	#100.,R5
+15$:	TST	R5			; no saturation: a grey
+	BNE	20$
+	MOV	R4,R1
+	JSR	PC,REGPCT		; R1 = 0..255
+	MOV	R1,R2
+	SWAB	R2
+	BIS	R1,R2
+	MOV	R1,R3
+	JMP	REGSMP
+20$:	MOV	R4,R3			; c = (100 - |2L - 100|) * S / 100
+	ASL	R3
+	SUB	#100.,R3
+	BPL	25$
+	NEG	R3
+25$:	MOV	#100.,R1
+	SUB	R3,R1
+	MUL	R5,R1			; (odd register: the low word)
+	MOV	R1,R3
+	CLR	R2
+	DIV	#100.,R2
+	MOV	R2,RGCV			; c
+	ASR	R2
+	SUB	R2,R4			; m = L - c/2
+	MOV	RGMH,R3			; h = H - 120, so that red is 0
+	ADD	#240.,R3
+	CLR	R2
+	DIV	#360.,R2
+	MOV	R3,-(SP)		; h, 0..359
+	CLR	R2			; x = c * (60 - |h % 120 - 60|) / 60
+	DIV	#120.,R2
+	SUB	#60.,R3
+	BMI	30$
+	NEG	R3
+30$:	ADD	#60.,R3
+	MUL	RGCV,R3
+	CLR	R2
+	DIV	#60.,R2
+	MOV	R2,RGCV+2.
+	CLR	RGCV+4.
+	MOV	(SP)+,R3		; sector = h / 60 picks the order
+	CLR	R2
+	DIV	#60.,R2
+	MOV	R2,R5
+	ASL	R5
+	ADD	R2,R5
+	ADD	#RGSECT,R5
+	CLR	-(SP)			; r, g, b
+	CLR	-(SP)
+	CLR	-(SP)
+	CLR	R0
+40$:	CLR	R2
+	BISB	(R5)+,R2
+	ASL	R2
+	MOV	RGCV(R2),R1
+	ADD	R4,R1
+	JSR	PC,REGPCT
+	MOV	SP,R2
+	ADD	R0,R2
+	MOV	R1,(R2)
+	ADD	#2,R0
+	CMP	R0,#6
+	BLO	40$
+	MOV	(SP)+,R3		; red: the high word
+	MOV	(SP)+,R2
+	SWAB	R2
+	BIS	(SP)+,R2		; green, blue: the low word
+	; falls into REGSMP
+
+; Give map entry RGMRG the pixel R2 (low), R3 (high).
+	.ENABL	LSB
+REGSMP:
+	CMP	XWD+XWDRDP,#24.
+	BNE	90$
+	MOV	RGMRG,R1
+	ASL	R1
+	ASL	R1
+	MOV	R2,RGOMP(R1)
+	MOV	R3,RGOMP+2.(R1)
+90$:	RTS	PC
+
+; R1 percent (0..100) to 0..255. R2 changed.
+	.ENABL	LSB
+REGPCT:
+	TST	R1
+	BPL	10$
+	CLR	R1
+10$:	CMP	R1,#100.
+	BLOS	20$
+	MOV	#100.,R1
+20$:	MOV	R3,-(SP)
+	MUL	#255.,R1
+	MOV	R1,R3
+	ADD	#50.,R3
+	CLR	R2
+	DIV	#100.,R2
+	MOV	R2,R1
+	MOV	(SP)+,R3
+	RTS	PC
+
+; S(A[x1,y1][x2,y2]), manual chapter 2: the upper left and lower right corners
+; in the program's own coordinates. One scale serves both axes, the larger that
+; keeps the area on the screen, so shapes keep their shape; a corner may be on
+; either side of the other. The drawing code works in screen positions
+; throughout: only what REGGO reads (and R(P) reports) is mapped. Sizes given
+; to T are not. A pair of corners outside 0 to RGLIM is ignored.
+;
+; REGADR: a pair inside ( ) under S. In: RGFX,RGNX,RGFY,RGNY.
+	.ENABL	LSB
+REGADR::
+	CMPB	RGOPS+1,#'A
+	BNE	90$
+	CMP	RGFX,#1			; both absolute
+	BNE	90$
+	CMP	RGFY,#1
+	BNE	90$
+	MOV	RGNX,R0			; neither past RGLIM
+	BIS	RGNY,R0
+	BIT	#^C<RGLIM>,R0
+	BNE	90$
+	TST	RGACN			; the first corner
+	BNE	10$
+	MOV	RGNX,RGAP
+	MOV	RGNY,RGAP+2.
+	INC	RGACN
+	RTS	PC
+10$:	CLR	RGACN
+	CLR	R5			; each axis: its length and way
+15$:	MOV	RGNX(R5),R0
+	SUB	RGAP(R5),R0
+	MOV	#1,RGASX(R5)
+	TST	R0
+	BPL	20$
+	NEG	R0
+	NEG	RGASX(R5)
+20$:	INC	R0
+	MOV	R0,-(SP)
+	TST	(R5)+
+	CMP	R5,#4
+	BLO	15$
+	MOV	(SP)+,R1		; R1 = the height
+	MOV	(SP)+,R0		; R0 = the width
+	MOV	R1,R2			; 800/width <= 480/height when
+	MUL	#RGMXX+1,R2		; 800*height <= 480*width
+	MOV	R0,R4
+	MUL	#RGMXY+1,R4
+	CMP	R2,R4
+	BNE	40$
+	CMP	R3,R5
+40$:	BHI	50$
+	MOV	#RGMXX+1,RGANUM		; the width decides
+	MOV	R0,RGADEN
+	BR	60$
+50$:	MOV	#RGMXY+1,RGANUM
+	MOV	R1,RGADEN
+60$:	MOV	RGAP,RGAX1
+	MOV	RGAP+2.,RGAX1+2.
+	CLR	RGAON			; [0,0][799,479] is the default
+	TST	RGAP
+	BNE	70$
+	TST	RGAP+2.
+	BNE	70$
+	CMP	RGNX,#RGMXX
+	BNE	70$
+	CMP	RGNY,#RGMXY
+	BEQ	80$
+70$:	INC	RGAON
+80$:	MOV	#100000,RGDVX		; the position stays where it is on
+	MOV	#100000,RGDVX+2.	; the screen: read it again
+90$:	RTS	PC
+
+	.PSECT	REGROD,RO,D
+; Color letters: letter, pixel low (green, blue), pixel high (red).
+RGCTAB:	.WORD	'D,0,0
+	.WORD	'B,377,0
+	.WORD	'R,0,377
+	.WORD	'G,177400,0
+	.WORD	'M,377,377
+	.WORD	'C,177777,0
+	.WORD	'Y,177400,377
+	.WORD	'W,177777,377
+RGCTAE:
+; For each sixth of the hue circle, which of c, x, 0 is red, green, blue.
+RGSECT:	.BYTE	0,1,2,	1,0,2,	2,0,1,	2,1,0,	1,2,0,	0,2,1
+	.EVEN
+	.PSECT	VTCOD
+	.END

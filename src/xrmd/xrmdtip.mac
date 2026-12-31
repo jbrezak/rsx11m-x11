@@ -1,0 +1,395 @@
+; XRMDTIP.MAC -- Tooltips for the XRMD memory map. Linked with the drawing
+; modules (OVDRW): it needs XDRAW, and the root's main loop calls it only at the
+; top level, never from inside another overlay.
+;
+; The root records the pointer events (TIPNOTE in xrmd.mac sets TIPFLG, TIPEX/Y
+; in window coordinates and TIPRX/Y on the root). TIPEVT turns them into target
+; ids (TIPHIT: the map item under the pointer) and runs the XWTTIP state machine
+; on them; TIPTMO runs it when the tip's mark time (event flag TIPEFN) expires;
+; TIPREF refreshes a shown tip after each data cycle. The tip is a title (name,
+; kind) and rows: range, size and, for a task that is active, priority and status.
+;
+; Keep the MAPX, MAPW, MAPY0, MAPY1 and MAPH values in step with xrmd.mac.
+
+	.TITLE	XRMDTIP memory map tooltip
+	.IDENT	/V1.00/
+	.LIBRARY	/SY:[X11]X11.MLB/
+	.MCALL	XWN$, XWU$, XWB$
+	.MCALL	MRKT$S, CMKT$S, CLEF$S
+	XWN$
+	XWU$
+	XWB$
+
+MAPX	= 40.
+MAPW	= 1120.
+MAPY0	= 270.
+MAPY1	= 420.
+MAPH	= 70.
+TIPEFN	= 3			; the tip's event flag
+TFMOV	= 1			; TIPFLG: pointer moved or entered
+TFPRS	= 2			; a press or a key
+TFLVE	= 4			; the pointer left the window
+ACTWRD	= 20.			; words per ACTLST record (wrmdcore.mac)
+TICKDL	= 30.			; ticks: delay, duration, grace
+TICKDU	= 300.
+TICKGR	= 30.
+
+; The strings and the kind table are data: this task has separate I and D space,
+; so they belong in a D-space PSECT, not with the code.
+	.PSECT	XTEXT,D,RO
+
+KPAR:	.ASCIZ	/partition/
+KTSK:	.ASCIZ	/task/
+KCOM:	.ASCIZ	/common/
+KDRV:	.ASCIZ	/driver/
+LRNG:	.ASCIZ	<12>/range/<11>
+LSIZ:	.ASCIZ	<12>/size/<11>
+LPRI:	.ASCIZ	<12>/priority/<11>
+LSTA:	.ASCIZ	<12>/status/<11>
+UKW:	.ASCIZ	/ KW/
+	.EVEN
+KINDS:	.WORD	KPAR,KTSK,KCOM,KDRV
+
+	.PSECT	XCODE,I,RO
+
+; Make the block, the two GCs and the metrics on the first call. C set on failure.
+	.ENABL	LSB
+TIPINI:
+	TST	TIPOK
+	BNE	80$
+	MOV	#TIPBLK,R4
+	MOV	#XU.SIZ/2,R5
+10$:
+	CLR	(R4)+
+	SOB	R5,10$
+	MOV	#TICKDL,TIPBLK+XU.DLY
+	MOV	#TICKDU,TIPBLK+XU.DUR
+	MOV	#TICKGR,TIPBLK+XU.GRC
+	MOV	CELLW,TIPBLK+XU.CW
+	MOV	CELLH,TIPBLK+XU.LH
+	MOV	FNTASC,TIPBLK+XU.ASC
+	MOV	BGPIX,TIPBLK+XU.BGP
+	MOV	BGPIX+2,TIPBLK+XU.BGP+2
+	MOV	XWD+XWDGC,TIPBLK+XU.GCT
+	MOV	XWD+XWDGC+2,TIPBLK+XU.GCT+2
+	MOV	XWBLK+XB.TSG,TIPBLK+XU.GCL
+	MOV	XWBLK+XB.TSG+2,TIPBLK+XU.GCL+2
+	MOV	XWBLK+XB.BSG,TIPBLK+XU.GCK
+	MOV	XWBLK+XB.BSG+2,TIPBLK+XU.GCK+2
+	MOV	#XWD+XWDIDB,R0
+	CALL	XIDALC
+	BCS	90$
+	MOV	R0,TIPBLK+XU.GCD
+	MOV	R1,TIPBLK+XU.GCD+2
+	MOV	#TIPBLK+XU.GCD,R4
+	MOV	#PARTPX,R5
+	JSR	PC,MAKEFG		; label text: the item-label gray, no background
+	BCS	90$
+	MOV	#XWD+XWDIDB,R0
+	CALL	XIDALC
+	BCS	90$
+	MOV	R0,TIPBLK+XU.GCB
+	MOV	R1,TIPBLK+XU.GCB+2
+	MOV	#TIPBLK+XU.GCB,R4
+	MOV	#XWD+XWDBLK,R5
+	JSR	PC,MAKEFG		; the border: the server's black pixel
+	BCS	90$
+	INC	TIPOK
+80$:
+	CLC
+90$:
+	RTS	PC
+
+; Run the state machine on the events the root noted. Press and leave cancel any
+; pointer motion noted before them; motion after them stands.
+	.ENABL	LSB
+TIPEVT::
+	JSR	PC,TIPINI
+	BCS	90$
+	BIT	#TFPRS,TIPFLG
+	BEQ	10$
+	BIC	#TFPRS,TIPFLG
+	MOV	#TIPBLK,R0
+	CALL	XWTTPR
+	JSR	PC,TIPACT
+10$:
+	BIT	#TFLVE,TIPFLG
+	BEQ	20$
+	BIC	#TFLVE,TIPFLG
+	MOV	#TIPBLK,R0
+	CALL	XWTTLV
+	JSR	PC,TIPACT
+20$:
+	BIT	#TFMOV,TIPFLG
+	BEQ	90$
+	BIC	#TFMOV,TIPFLG
+	MOV	TIPEX,R0
+	MOV	TIPEY,R1
+	JSR	PC,TIPHIT
+	MOV	#TIPBLK,R0
+	MOV	TIPRX,R2
+	MOV	TIPRY,R3
+	CALL	XWTTMV
+	JSR	PC,TIPACT
+90$:
+	RTS	PC
+
+; The tip's mark time expired.
+	.ENABL	LSB
+TIPTMO::
+	JSR	PC,TIPINI
+	BCS	90$
+	MOV	#TIPBLK,R0
+	CALL	XWTTTO
+	JSR	PC,TIPACT
+90$:
+	RTS	PC
+
+; After a data cycle: redraw a shown tip from the fresh records, or hide it if its
+; item is gone.
+	.ENABL	LSB
+TIPREF::
+	CMP	TIPBLK+XU.ST,#XUSHN
+	BNE	90$
+	MOV	TIPBLK+XU.ID,R0
+	CMP	R0,XRMCNT
+	BLOS	10$
+	MOV	#TIPBLK,R0
+	CALL	XWTTPR
+	JMP	TIPACT
+10$:
+	JMP	TIPSHW
+90$:
+	RTS	PC
+
+; Carry out what the state machine returned: R0 = action, R1 = ticks, R2 = timer
+; command.
+	.ENABL	LSB
+TIPACT:
+	MOV	R0,-(SP)
+	CMP	R2,#XUMCAN
+	BNE	10$
+	CMKT$S	#TIPEFN
+	CLEF$S	#TIPEFN
+	BR	30$
+10$:
+	CMP	R2,#XUMARM
+	BNE	30$
+	MOV	R1,-(SP)
+	CMKT$S	#TIPEFN
+	CLEF$S	#TIPEFN
+	MOV	(SP)+,R1
+	MRKT$S	#TIPEFN,R1,#1
+30$:
+	MOV	(SP)+,R0
+	CMP	R0,#XUASHW
+	BEQ	TIPSHW
+	CMP	R0,#XUAHID
+	BNE	90$
+	MOV	#XWD,R0
+	MOV	#TIPBLK,R1
+	CALL	XWTTHD
+90$:
+	RTS	PC
+
+	.ENABL	LSB
+TIPSHW:
+	MOV	TIPBLK+XU.ID,R0
+	JSR	PC,TIPCMP
+	MOV	#XWD,R0
+	MOV	#TIPBLK,R1
+	CALL	XWTTDR
+	RTS	PC
+
+; The target id (1 + the segment index) of the map item at window x R0, y R1; 0
+; for none. A main partition only counts when no task, common or driver is there.
+	.ENABL	LSB
+TIPHIT:
+	CLR	R3
+	MOV	R1,R2
+	SUB	#MAPY0,R2
+	CMP	R2,#MAPH
+	BLO	10$
+	INC	R3
+	SUB	#MAPY1,R1
+	CMP	R1,#MAPH
+	BHIS	70$
+10$:
+	SUB	#MAPX,R0
+	CMP	R0,#MAPW
+	BHIS	70$
+	MUL	#1024.,R0
+	DIV	#35.,R0			; block = x * 1024 / 35
+	MOV	XRMCNT,R5
+	BEQ	70$
+	MOV	#XRSEGS,R4
+	CLR	R1
+	CLR	R2
+20$:
+	INC	R1
+	CMP	(R4),R3
+	BNE	40$
+	CMP	R0,2(R4)
+	BLO	40$
+	MOV	2(R4),-(SP)
+	ADD	4(R4),(SP)
+	CMP	R0,(SP)+
+	BHIS	40$
+	TST	6(R4)
+	BNE	30$
+	TST	R2
+	BNE	40$
+	MOV	R1,R2
+	BR	40$
+30$:
+	MOV	R1,R2
+	BR	50$
+40$:
+	ADD	#12.,R4
+	DEC	R5
+	BNE	20$
+50$:
+	MOV	R2,R1
+	RTS	PC
+70$:
+	CLR	R1
+	RTS	PC
+
+; Build the text for target R0 in TIPTXT and point the block at it.
+	.ENABL	LSB
+TIPCMP:
+	DEC	R0
+	MUL	#12.,R0
+	ADD	#XRSEGS,R1
+	MOV	R1,R3			; the record
+	MOV	#TIPTXT,R5
+	MOV	10.(R3),R0		; the name, without its trailing blanks
+	MOV	#6.,R2
+10$:
+	MOVB	(R0)+,(R5)+
+	SOB	R2,10$
+20$:
+	CMPB	-1(R5),#40
+	BNE	30$
+	DEC	R5
+	BR	20$
+30$:
+	MOVB	#11,(R5)+
+	MOV	6.(R3),R0
+	ASL	R0
+	MOV	KINDS(R0),R0
+	JSR	PC,PUTZ
+	MOV	#LRNG,R0
+	JSR	PC,PUTZ
+	MOV	(R3),R4			; the row: 1024 KW each
+	ASH	#10.,R4
+	MOV	2(R3),R1
+	JSR	PC,DIV32
+	ADD	R0,R4			; the start, KW
+	MOV	R4,R0
+	JSR	PC,PUTD
+	MOVB	#'-,(R5)+
+	MOV	4(R3),R1
+	ADD	#31.,R1
+	JSR	PC,DIV32		; the size, KW, rounded up
+	MOV	R0,-(SP)
+	ADD	R4,R0
+	JSR	PC,PUTD
+	MOV	#UKW,R0
+	JSR	PC,PUTZ
+	MOV	#LSIZ,R0
+	JSR	PC,PUTZ
+	MOV	(SP)+,R0
+	JSR	PC,PUTD
+	MOV	#UKW,R0
+	JSR	PC,PUTZ
+	CMP	6.(R3),#1		; a task: priority and status if it is active
+	BNE	80$
+	MOV	(R3),R0
+	ASH	#15.,R0
+	ADD	2(R3),R0		; the first block of the item, on the whole map
+	MOV	ACTCNT,R2
+	BEQ	80$
+	MOV	#ACTLST,R4
+40$:
+	CMP	14.(R4),R0
+	BEQ	50$
+	ADD	#ACTWRD*2,R4
+	DEC	R2
+	BNE	40$
+	BR	80$
+50$:
+	MOV	#LPRI,R0
+	JSR	PC,PUTZ
+	MOV	8.(R4),R0
+	JSR	PC,PUTD
+	MOV	#LSTA,R0
+	JSR	PC,PUTZ
+	MOV	10.(R4),R0
+	JSR	PC,PUTO
+	MOVB	#'/,(R5)+
+	MOV	12.(R4),R0
+	JSR	PC,PUTO
+80$:
+	SUB	#TIPTXT,R5
+	MOV	R5,TIPBLK+XU.LEN
+	MOV	#TIPTXT,TIPBLK+XU.TXT
+	RTS	PC
+
+; R1 / 32, unsigned, into R0.
+DIV32:
+	CLR	R0
+	DIV	#32.,R0
+	RTS	PC
+
+; Copy the string at R0 to R5, without its zero.
+	.ENABL	LSB
+PUTZ:
+	MOVB	(R0)+,(R5)+
+	BNE	PUTZ
+	DEC	R5
+	RTS	PC
+
+; R0 unsigned as decimal digits at R5.
+	.ENABL	LSB
+PUTD:
+	MOV	R0,R1
+	CLR	R2
+10$:
+	CLR	R0
+	DIV	#10.,R0
+	ADD	#'0,R1
+	MOV	R1,-(SP)
+	INC	R2
+	MOV	R0,R1
+	BNE	10$
+20$:
+	MOV	(SP)+,R0
+	MOVB	R0,(R5)+
+	SOB	R2,20$
+	RTS	PC
+
+; R0 as six octal digits at R5.
+	.ENABL	LSB
+PUTO:
+	MOV	R0,R1
+	CLR	R0
+	ROL	R1
+	ROL	R0
+	ADD	#'0,R0
+	MOVB	R0,(R5)+
+	MOV	#5,R2
+10$:
+	CLR	R0
+	ROL	R1
+	ROL	R0
+	ROL	R1
+	ROL	R0
+	ROL	R1
+	ROL	R0
+	ADD	#'0,R0
+	MOVB	R0,(R5)+
+	SOB	R2,10$
+	RTS	PC
+
+	.END

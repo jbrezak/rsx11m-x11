@@ -1,0 +1,1381 @@
+; XCLOCK.MAC -- Minimal analog X11 clock for RSX-11M-Plus.
+; Geometry follows MIT Project Athena xclock; wire fields use X11LIB.
+; Connection, window, GC, and property setup use XWMAIN (XWLIB); the
+; transport routines come from the X11.MLB X11OPN$/X11SND$/X11SYA$/
+; X11POL$ macros over XRECV, so the task still owns its buffers.
+
+	.TITLE	XCLOCK analog clock
+	.IDENT	/V0.03/
+	.LIBRARY	/LB:[1,1]BQTMAC/
+	.MCALL	.MSG, QIOW$S, ALUN$S, GTIM$S, EXIT$S, DIR$, TLON$, TLON$S
+	.MCALL	MRKT$S, CMKT$S, WTLO$S, CLEF$S
+
+	.LIBRARY	/SY:[X11]X11.MLB/
+	.MCALL	X11EV$, X11WM$, XWN$, XWB$, XWE$, X11AT$
+	.MCALL	X11DER$
+	.MCALL	X11OPN$, X11SND$, X11SYA$, X11POL$
+	X11EV$
+	X11WM$
+	XWN$
+	XWB$
+	XWE$
+	X11AT$
+
+TCPLUN	= 1
+TCPEFN	= 1
+WAITMK	= 1002		; event flags 2 (tick) and XREFN (10.)
+TILUN	= 3
+REPLYL	= 4096.
+OUTLEN	= 512.
+TICKN	= 60.
+POLLT	= 12.
+
+	.PSECT	XDATA,D,RW
+MWID:	.BLKB	128.		; the menu font's character widths
+IOSB:	.BLKW	2
+SENDLEN:
+	.WORD	0
+ENDPT:	.BLKB	6
+DPYLEN:	.WORD	0
+DPYBUF:	.BLKB	64.
+REPLY:	.BLKB	REPLYL
+OUTBUF:	.BLKB	OUTLEN
+TIMEBUF:
+	.BLKW	8.
+STAGE:	.WORD	0
+OUTPTR:	.WORD	0
+REDRAW:	.WORD	0
+EXPCNT:	.WORD	0
+LASTSC:	.WORD	-1
+CLOSEF:	.WORD	0
+
+; XWMAIN descriptor (offsets from XWN$). Fields marked (out) are filled
+; by XWNINI. The first 16 bytes are also the XRMGET I/O block.
+XWD:	.WORD	0,0			; root window (out)
+	.WORD	SENDREQ,READX		; write and read entries
+	.WORD	REPLY,REPLYL		; reply buffer and capacity
+	.WORD	0,0			; property atom (RESOURCE_MANAGER)
+	.WORD	0,0			; colormap (out)
+	.WORD	0,0			; black pixel (out)
+	.WORD	0,0			; white pixel (out)
+	.WORD	0,0			; window ID (out)
+	.WORD	0,0			; GC ID (out)
+	.WORD	0,0,0,0,0		; ID base, ID mask, next index
+	.WORD	OUTBUF,OUTLEN		; request buffer and size
+	.WORD	XWNDEL			; flags: WM_DELETE_WINDOW
+	.WORD	RESNAM,RESCLS		; instance and class names
+	.WORD	TITLE,14.		; WM_NAME
+	.WORD	COMMAND,7.		; WM_COMMAND
+	.WORD	HOSTBUF,0		; WM_CLIENT_MACHINE (length at run time)
+	.WORD	50.,50.,200.,200.,2.	; x, y, width, height, border
+	.WORD	XHPMIN!XHPMAX!XHPBAS	; size-hint flags
+	.WORD	200.,200.,200.,200.	; minimum and maximum size
+	.WORD	0,0,200.,200.		; resize increments and base size
+	.WORD	XMSKEX!XMSKBTN,0	; event mask: Expose, ButtonPress
+	.WORD	REPLY,0			; setup reply (length out)
+	.BLKW	<XWDSIZ-XWDQRY>/2	; frame internals
+	.IF	NE,<.-XWD-XWDSIZ>
+	.ERROR	; XWD size does not match XWDSIZ
+	.ENDC
+WINL	= XWD+XWDWIN
+WINH	= WINL+2
+GCL	= XWD+XWDGC
+GCH	= GCL+2
+
+XWBLK:	.BLKW	XB.SIZ/2
+TICKIDX:
+	.WORD	0
+TICKMOD:
+	.WORD	0
+INNER:	.WORD	0
+COEFX:	.WORD	0
+COEFY:	.WORD	0
+HOURIDX:
+	.WORD	0
+MINIDX:	.WORD	0
+SECIDX:	.WORD	0
+MINSUB:	.WORD	0
+HOSTLEN:
+	.WORD	0
+HOSTBUF:
+	.BLKB	64.
+SPRM:	.BLKW	6.
+; The face is drawn off screen into a pixmap and copied to the window in one
+; request, so it never shows a blank face between a clear and the redraw.
+PIXID:	.BLKW	2			; the pixmap
+PXPRM:	.BLKW	7.			; CreatePixmap parameters
+CPYPRM:	.BLKW	12.			; CopyArea parameters
+FRECT:	.WORD	0,0,200.,200.		; the whole face
+SEGADR:	.WORD	0
+SEGCNT:	.WORD	0
+SEGBUF:	.BLKW	252.
+	.EVEN
+
+; The Maynard face (xclock*face: maynard). Six colors, a GC for each, and a
+; second pixmap that holds the finished face without the hands.
+FACE:	.WORD	0			; 0 basic, 1 maynard, 2 led12, 3 led24
+CURW:	.WORD	200.			; the window size now
+CURH:	.WORD	200.
+MAYPIX:	.BLKW	20.			; ten pixels: six Maynard, four LED
+MAYGC:	.BLKW	20.			; the ten GC IDs
+LBPIX:	.BLKW	2			; the LED face without lit segments
+PYDR:	.BLKW	2			; DPOLY's drawable
+PYCOL:	.WORD	0
+PYDX:	.WORD	0
+PYN:	.WORD	0
+LDI:	.WORD	0
+LDS:	.WORD	0
+LDMSK:	.WORD	0
+LDSOFF:	.WORD	0
+DGTS:	.BLKW	6.			; the six digits now
+LASTD:	.BLKW	6.			; and as last drawn (-1: redraw)
+LEDRCT:	.WORD	0,0,290.,100.
+HNTIN:	.BLKW	14.			; WM_NORMAL_HINTS input (X11HNT)
+HNTOUT:	.BLKW	36.
+HPRM:	.BLKW	8.			; ChangeProperty parameters
+CFGPRM:	.BLKW	4			; ConfigureWindow parameters
+BGPIX:	.BLKW	2			; the face pixmap
+GCPRM:	.BLKW	10.			; CreateGC parameters and one value
+POLYBUF:
+	.BLKW	64.			; a rotated hand polygon
+MYIDX:	.WORD	0
+MYPTR:	.WORD	0
+MYCNT:	.WORD	0
+HDSRC:	.WORD	0
+HDOUT:	.WORD	0
+HDNPT:	.WORD	0
+HDPLY:	.WORD	0
+ROTX:	.WORD	0
+; XRMAPP blocks: the query (instance and class) and a slot for the value.
+RESQRY:	.WORD	0,0,RESNAM,RESCLS,0,0
+; The face menu (button 3): a popup of XWMENU with no menu bar. A menu record
+; is title, title length, items, count; an item is label, length, accelerator,
+; length, command, flags and a spare pair. The current face is marked.
+MIFCHK	= 2
+XEB:	.WORD	MNTAB,0,200.,0,-1,STRWID,0,-1,-1,0,0,0
+	.BLKW	17.
+MNTAB:	.WORD	0,0,MIFACE,4
+MIFACE:	.WORD	TXBASC,5,0,0,1,0,0,0
+	.WORD	TXMAYN,7,0,0,2,0,0,0
+	.WORD	TXL12,11.,0,0,3,0,0,0
+	.WORD	TXL24,11.,0,0,4,0,0,0
+EVPKT:	.WORD	0
+PTRX:	.WORD	0
+PTRY:	.WORD	0
+FCSLOT:	.BLKB	128.
+	.EVEN
+
+	.PSECT	XTEXT,D,RO
+RESNAM:	.ASCIZ	/xclock/
+RESCLS:	.ASCIZ	/XClock/
+FACNAM:	.ASCIZ	/face/
+FACCLS:	.ASCIZ	/Face/
+TXBASC:	.ASCII	/Basic/
+TXMAYN:	.ASCII	/Maynard/
+TXL12:	.ASCII	/LED 12 hour/
+TXL24:	.ASCII	/LED 24 hour/
+FONTNM:	.ASCII	/variable/
+	.EVEN
+RESTAB:	.WORD	1,FACPRS,FACNAM,FACCLS
+	.WORD	0
+DPYNAM:	.ASCII	/DECW$DISPLAY/
+DPNML	=.-DPYNAM
+SETUP:	.BYTE	'l,0,11.,0,0,0,0,0,0,0,0,0
+TITLE:	.ASCII	/RSX-11M XCLOCK/
+COMMAND:
+	.ASCII	/XCLOCK/
+	.BYTE	0
+HOSTNAM:
+	.ASCII	/HOSTNAME/
+HOSTNML	=.-HOSTNAM
+	.EVEN
+TRHOST:	TLON$	,IN.TSK!IN.SES!IN.GRP,,HOSTNAM,HOSTNML,HOSTBUF,64.,HOSTLEN
+	.EVEN
+
+; Sine and negative cosine in thousandths, clockwise from 12 o'clock.
+	.PSECT	XVECT,D,RO
+VECT:
+	.WORD	0.,-1000.,105.,-995.,208.,-978.,309.,-951.,407.,-914.
+	.WORD	500.,-866.,588.,-809.,669.,-743.,743.,-669.,809.,-588.
+	.WORD	866.,-500.,914.,-407.,951.,-309.,978.,-208.,995.,-105.
+	.WORD	1000.,0.,995.,105.,978.,208.,951.,309.,914.,407.
+	.WORD	866.,500.,809.,588.,743.,669.,669.,743.,588.,809.
+	.WORD	500.,866.,407.,914.,309.,951.,208.,978.,105.,995.
+	.WORD	0.,1000.,-105.,995.,-208.,978.,-309.,951.,-407.,914.
+	.WORD	-500.,866.,-588.,809.,-669.,743.,-743.,669.,-809.,588.
+	.WORD	-866.,500.,-914.,407.,-951.,309.,-978.,208.,-995.,105.
+	.WORD	-1000.,0.,-995.,-105.,-978.,-208.,-951.,-309.,-914.,-407.
+	.WORD	-866.,-500.,-809.,-588.,-743.,-669.,-669.,-743.,-588.,-809.
+	.WORD	-500.,-866.,-407.,-914.,-309.,-951.,-208.,-978.,-105.,-995.
+	.EVEN
+
+	.PSECT	XCODE,I,RO
+; Task entry. Open the display and refresh the clock from system time.
+; The loop wakes on server data or every POLLT clock ticks (about 0.2 s),
+; redraws when the system second changes, and redraws at once on Expose.
+; Close TCP on a transport or protocol failure.
+	.ENABL	LSB
+START::
+	ALUN$S	#TILUN,#"TI
+	ALUN$S	#TCPLUN,#"TC
+	JSR	PC,OPENX
+	BCC	10$
+	JMP	90$
+10$:
+	MOV	#70.,STAGE
+	JSR	PC,GETHOST
+	MOV	HOSTLEN,XWD+XWDHLN
+	MOV	#XWD,R0
+	CALL	XWNSET
+	BCC	12$
+	MOV	R0,STAGE
+	JMP	90$
+12$:
+	MOV	#FONTNM,XWD+XWDFNM	; the menu's font (it draws no other text)
+	MOV	#8.,XWD+XWDFNL
+	MOV	#XWD,R0			; xclock*face
+	MOV	#RESQRY,R1
+	MOV	#RESTAB,R2
+	CLR	R3
+	MOV	#FCSLOT,R4
+	CALL	XRMAPP
+	JSR	PC,STARTSZ		; the window size of the chosen face
+	MOV	#75.,STAGE
+	MOV	#XWD,R0
+	MOV	#XWBLK,R1
+	CALL	XWMPIX
+	BCC	13$
+	JMP	90$
+13$:
+	JSR	PC,MAYINI		; the Maynard colors, before the window
+	BCC	14$
+	JMP	90$
+14$:
+	MOV	#80.,STAGE
+	MOV	#XWD,R0
+	CALL	XWNWIN
+	BCC	17$
+	MOV	R0,STAGE
+	JMP	90$
+17$:
+	MOV	#XWD,R0
+	MOV	#XWBLK,R1
+	CALL	XWMGC			; the face color GC clears the pixmap
+	BCC	18$
+	JMP	90$
+18$:
+	MOV	#XWD+XWDIDB,R0
+	CALL	XIDALC
+	BCC	19$
+	JMP	90$
+19$:
+	MOV	R0,PIXID
+	MOV	R1,PIXID+2
+	MOV	R0,PXPRM
+	MOV	R1,PXPRM+2.
+	MOV	WINL,PXPRM+4.
+	MOV	WINH,PXPRM+6.
+	MOV	#290.,PXPRM+8.		; wide enough for every face
+	MOV	#200.,PXPRM+10.
+	MOV	XWD+XWDRDP,PXPRM+12.
+	MOV	#OUTBUF,R0
+	MOV	#PXPRM,R1
+	CLR	R2
+	CALL	XCRPXM
+	JSR	PC,SENDREQ
+	BCC	20$
+	JMP	90$
+20$:
+	JSR	PC,MAYGCS		; a GC per color, and the face pixmap
+	BCS	90$
+	JSR	PC,MNUWID
+	BCS	90$
+	JSR	PC,SYNCX
+	BCS	90$
+	JSR	PC,DRAWBG		; the Maynard face without hands, drawn once
+	BCS	90$
+	JSR	PC,LEDBLD		; and the LED face without lit segments
+	BCS	90$
+	JSR	PC,LEDINI
+	BCS	90$
+	MOV	#100.,STAGE
+	; Draw immediately; MapWindow's Expose is intentionally not awaited.
+	JSR	PC,DRAWALL
+	BCS	90$
+	JSR	PC,SYNCX
+	BCS	90$
+	CALL	XRSTRT
+	BCS	90$
+60$:
+	JSR	PC,POLLX
+	BCS	90$
+	TST	CLOSEF
+	BNE	80$
+	TST	REDRAW
+	BNE	65$
+	MRKT$S	#2,#POLLT,#1
+	BCS	90$
+	WTLO$S	0,#WAITMK		; the tick, or data from the server
+	CMKT$S	#2
+	GTIM$S	#TIMEBUF
+	MOV	TIMEBUF+10.,R0
+	CMP	R0,LASTSC
+	BEQ	70$
+	MOV	R0,LASTSC
+65$:
+	CLR	REDRAW
+	JSR	PC,DRAWALL
+	BCS	90$
+70$:
+	BR	60$
+80$:
+	MOV	#XWD,R0
+	CALL	XWNEND
+;	.MSG	<"XCLOCK: closed after %D expose events">,<EXPCNT>
+	BR	95$
+90$:
+	X11DER$	XCLOCK,95$
+	.MSG	<"XCLOCK: setup or connection failed, stage %D">,<STAGE>
+95$:
+	QIOW$S	#IO.CLN,#TCPLUN,#TCPEFN,,#IOSB
+	EXIT$S
+
+; Read HOSTNAME for WM_CLIENT_MACHINE. HOSTLEN is zero if unavailable.
+	.ENABL	LSB
+GETHOST:
+	CLR	HOSTLEN
+	DIR$	#TRHOST
+	BCS	90$
+	TST	HOSTLEN
+	BEQ	90$
+	CMP	HOSTLEN,#64.
+	BLOS	90$
+	CLR	HOSTLEN
+90$:
+	RTS	PC
+
+; Draw the face off screen: clear the pixmap, draw the 60 minute marks and the
+; three hands into it, then copy it to the window.
+	.ENABL	LSB
+DRAWALL:
+	MOV	FACE,R0
+	BEQ	10$
+	CMP	R0,#1
+	BEQ	15$
+	JSR	PC,DRAWLD
+	BR	20$
+15$:
+	JSR	PC,DRAWMY
+	BR	20$
+10$:
+	JSR	PC,DRAWBS
+20$:
+	BCS	90$
+	TST	XEB+XE.OPN		; the face menu, over the copied face
+	BMI	80$
+	MOV	#XWD,R0
+	MOV	#XWBLK,R1
+	MOV	#XEB,R2
+	CALL	XWEDRW
+	RTS	PC
+80$:
+	CLC
+90$:
+	RTS	PC
+
+	.ENABL	LSB
+DRAWBS:
+	MOV	PIXID,SPRM
+	MOV	PIXID+2,SPRM+2.
+	MOV	XWBLK+XB.FCG,SPRM+4.
+	MOV	XWBLK+XB.FCG+2,SPRM+6.
+	MOV	#FRECT,SPRM+8.
+	MOV	#1,SPRM+10.
+	MOV	#OUTBUF,R0
+	MOV	#SPRM,R1
+	CLR	R2
+	CALL	XPFREC
+	JSR	PC,SENDREQ
+	BCS	90$
+	JSR	PC,DRAWTIK
+	BCS	90$
+	JSR	PC,DRAWHN
+	BCS	90$
+	MOV	PIXID,CPYPRM
+	MOV	PIXID+2,CPYPRM+2.
+	MOV	WINL,CPYPRM+4.
+	MOV	WINH,CPYPRM+6.
+	MOV	GCL,CPYPRM+8.
+	MOV	GCH,CPYPRM+10.
+	CLR	CPYPRM+12.
+	CLR	CPYPRM+14.
+	CLR	CPYPRM+16.
+	CLR	CPYPRM+18.
+	MOV	#200.,CPYPRM+20.
+	MOV	#200.,CPYPRM+22.
+	MOV	#OUTBUF,R0
+	MOV	#CPYPRM,R1
+	CLR	R2
+	CALL	XCPYAR
+	JMP	SENDREQ
+90$:	RTS	PC
+
+; Draw the minute marks around the clock face.
+	.ENABL	LSB
+DRAWTIK:
+	MOV	#SEGBUF,SEGADR
+	CLR	TICKIDX
+	CLR	TICKMOD
+10$:
+	MOV	TICKIDX,R4
+	ASL	R4
+	ASL	R4
+	MOV	#VECT,R5
+	ADD	R4,R5
+	MOV	(R5)+,COEFX
+	MOV	(R5),COEFY
+	MOV	#84.,INNER
+	TST	TICKMOD
+	BNE	20$
+	MOV	#76.,INNER
+20$:
+	INC	TICKMOD
+	CMP	#5.,TICKMOD
+	BNE	30$
+	CLR	TICKMOD
+30$:
+	MOV	INNER,R0
+	MOV	COEFX,R2
+	JSR	PC,MULSC
+	ADD	#100.,R0
+	MOV	SEGADR,R5
+	MOV	R0,(R5)+
+	MOV	R5,SEGADR
+	MOV	INNER,R0
+	MOV	COEFY,R2
+	JSR	PC,MULSC
+	ADD	#100.,R0
+	MOV	SEGADR,R5
+	MOV	R0,(R5)+
+	MOV	R5,SEGADR
+	MOV	#90.,R0
+	MOV	COEFX,R2
+	JSR	PC,MULSC
+	ADD	#100.,R0
+	MOV	SEGADR,R5
+	MOV	R0,(R5)+
+	MOV	R5,SEGADR
+	MOV	#90.,R0
+	MOV	COEFY,R2
+	JSR	PC,MULSC
+	ADD	#100.,R0
+	MOV	SEGADR,R5
+	MOV	R0,(R5)+
+	MOV	R5,SEGADR
+	INC	TICKIDX
+	CMP	TICKIDX,#TICKN
+	BLO	10$
+	MOV	PIXID,SPRM
+	MOV	PIXID+2,SPRM+2
+	MOV	GCL,SPRM+4
+	MOV	GCH,SPRM+6
+	MOV	#SEGBUF,SPRM+8.
+	MOV	#60.,SPRM+10.
+	MOV	#OUTBUF,R0
+	MOV	#SPRM,R1
+	CLR	R2
+	CALL	XPSEGM
+	JMP	SENDREQ
+
+; Calculate the hand angles and draw hour, minute, and second hands.
+	.ENABL	LSB
+DRAWHN:
+	JSR	PC,CALCHN
+	BR	DRAWH2
+
+; Read the time into HOURIDX, MINIDX and SECIDX (positions 0..59).
+	.ENABL	LSB
+CALCHN:
+	GTIM$S	#TIMEBUF
+	MOV	TIMEBUF+6.,R1
+	CMP	R1,#23.
+	BLOS	10$
+	CLR	R1
+10$:
+	CLR	R0
+	MOV	#12.,R2
+	DIV	R2,R0
+	MOV	R1,R4
+	MOV	TIMEBUF+8.,R1
+	CMP	R1,#59.
+	BLOS	20$
+	CLR	R1
+20$:
+	MOV	R1,MINIDX
+	CLR	R0
+	MOV	#12.,R2
+	DIV	R2,R0
+	MOV	R0,R5
+	MOV	R4,R0
+	MOV	#5.,R2
+	MUL	R2,R0
+	ADD	R5,R1
+	MOV	R1,HOURIDX
+	MOV	TIMEBUF+10.,SECIDX
+	CMP	SECIDX,#59.
+	BLOS	30$
+	CLR	SECIDX
+30$:
+	RTS	PC
+
+	.ENABL	LSB
+DRAWH2:
+	MOV	#SEGBUF,SEGADR
+	MOV	HOURIDX,R0
+	MOV	#36.,R1
+	JSR	PC,HANDSEG
+	MOV	MINIDX,R0
+	MOV	#63.,R1
+	JSR	PC,HANDSEG
+	MOV	SECIDX,R0
+	MOV	#81.,R1
+	JSR	PC,HANDSEG
+	MOV	PIXID,SPRM
+	MOV	PIXID+2,SPRM+2
+	MOV	GCL,SPRM+4
+	MOV	GCH,SPRM+6
+	MOV	#SEGBUF,SPRM+8.
+	MOV	#3,SPRM+10.
+	MOV	#OUTBUF,R0
+	MOV	#SPRM,R1
+	CLR	R2
+	CALL	XPSEGM
+	JMP	SENDREQ
+
+; R0=index into VECT, R1=hand length. Draw center-to-tip segment.
+	.ENABL	LSB
+HANDSEG:
+	MOV	R0,R3
+	ASL	R3
+	ASL	R3
+	MOV	#VECT,R4
+	ADD	R3,R4
+	MOV	(R4)+,COEFX
+	MOV	(R4),COEFY
+	MOV	R1,INNER
+	MOV	SEGADR,R5
+	MOV	#100.,(R5)+
+	MOV	#100.,(R5)+
+	MOV	INNER,R0
+	MOV	COEFX,R2
+	JSR	PC,MULSC
+	ADD	#100.,R0
+	MOV	R0,(R5)+
+	MOV	INNER,R0
+	MOV	COEFY,R2
+	JSR	PC,MULSC
+	ADD	#100.,R0
+	MOV	R0,(R5)+
+	MOV	R5,SEGADR
+	RTS	PC
+
+; R0=unsigned radius, R2=signed vector coefficient in thousandths.
+; Returns the signed, scaled product in R0; keeps $MULL's product positive.
+	.ENABL	LSB
+MULSC:
+	TST	R2
+	BPL	10$
+	NEG	R2
+	MOV	#1,R3
+	BR	20$
+10$:
+	CLR	R3
+20$:
+	MOV	R3,-(SP)
+	CALL	$MULL
+	MOV	(SP)+,R3
+	MOV	#1000.,R2
+	DIV	R2,R0
+	TST	R3
+	BEQ	30$
+	NEG	R0
+30$:
+	RTS	PC
+
+; xclock*face callback: R0 = ASCIIZ value, R3 = its length. "maynard" selects
+; the Maynard face; anything else leaves the basic face.
+	.ENABL	LSB
+FACPRS:
+	MOVB	(R0),R1
+	BIC	#^C337,R1		; fold to upper case
+	CMPB	R1,#'M
+	BNE	20$
+	MOV	#1,FACE
+	BR	90$
+20$:
+	CMPB	R1,#'L			; led12 or led24
+	BNE	90$
+	MOV	#2,FACE
+	CMPB	3(R0),#'2
+	BNE	90$
+	INC	FACE
+90$:
+	RTS	PC
+
+; Allocate the six Maynard colors (names in MAYRGB). Needs the connection and
+; no events queued, so it runs before the window is mapped. C set on failure.
+	.ENABL	LSB
+MAYINI:
+	CLR	MYIDX
+10$:
+	JSR	PC,COLNAM
+	MOV	#XWD+XWDCMP,R0
+	MOV	#XWD+XWDWR,R1
+	MOV	#7.,R3
+	CALL	X11PIX
+	BCS	90$
+	MOV	MYIDX,R2
+	ASL	R2
+	ASL	R2
+	MOV	R0,MAYPIX(R2)
+	MOV	R1,MAYPIX+2(R2)
+	INC	MYIDX
+	CMP	MYIDX,#10.
+	BLO	10$
+	CLC
+90$:
+	RTS	PC
+
+; Create a GC for each color (foreground only) and the pixmap for the face
+; without hands. C set on failure.
+	.ENABL	LSB
+MAYGCS:
+	CLR	MYIDX
+10$:
+	MOV	#XWD+XWDIDB,R0
+	CALL	XIDALC
+	BCS	90$
+	MOV	MYIDX,R2
+	ASL	R2
+	ASL	R2
+	MOV	R0,MAYGC(R2)
+	MOV	R1,MAYGC+2(R2)
+	MOV	R0,GCPRM
+	MOV	R1,GCPRM+2.
+	MOV	WINL,GCPRM+4.
+	MOV	WINH,GCPRM+6.
+	MOV	#4,GCPRM+8.		; GCForeground
+	CLR	GCPRM+10.
+	MOV	#GCPRM+16.,GCPRM+12.
+	MOV	#1,GCPRM+14.
+	MOV	MAYPIX(R2),GCPRM+16.
+	MOV	MAYPIX+2(R2),GCPRM+18.
+	MOV	#OUTBUF,R0
+	MOV	#GCPRM,R1
+	CLR	R2
+	CALL	XCRGC
+	JSR	PC,SENDREQ
+	BCS	90$
+	INC	MYIDX
+	CMP	MYIDX,#10.
+	BLO	10$
+	MOV	#XWD+XWDIDB,R0		; the face pixmap
+	CALL	XIDALC
+	BCS	90$
+	MOV	R0,BGPIX
+	MOV	R1,BGPIX+2.
+	MOV	R0,PXPRM
+	MOV	R1,PXPRM+2.
+	MOV	#OUTBUF,R0
+	MOV	#PXPRM,R1
+	CLR	R2
+	CALL	XCRPXM
+	JSR	PC,SENDREQ
+	BCS	90$
+	MOV	#XWD+XWDIDB,R0		; the LED face pixmap, 290 x 100
+	CALL	XIDALC
+	BCS	90$
+	MOV	R0,LBPIX
+	MOV	R1,LBPIX+2.
+	MOV	R0,PXPRM
+	MOV	R1,PXPRM+2.
+	MOV	#100.,PXPRM+10.
+	MOV	#OUTBUF,R0
+	MOV	#PXPRM,R1
+	CLR	R2
+	CALL	XCRPXM
+	JMP	SENDREQ
+90$:
+	RTS	PC
+
+; The name of color MYIDX, as a text pointer in R2: the six Maynard colors,
+; then the four LED colors.
+	.ENABL	LSB
+COLNAM:
+	MOV	MYIDX,R2
+	CMP	R2,#6.
+	BHIS	10$
+	ASL	R2
+	ASL	R2
+	ASL	R2
+	ADD	#MAYRGB,R2
+	BR	20$
+10$:
+	SUB	#6.,R2
+	ASL	R2
+	ASL	R2
+	ASL	R2
+	ADD	#LEDRGB,R2
+20$:
+	RTS	PC
+
+; Draw the face without hands into BGPIX: white, then every polygon of MAYNP.
+	.ENABL	LSB
+DRAWBG:
+	MOV	BGPIX,SPRM
+	MOV	BGPIX+2,SPRM+2.
+	MOV	MAYGC,SPRM+4.		; color 0 is white
+	MOV	MAYGC+2,SPRM+6.
+	MOV	#FRECT,SPRM+8.
+	MOV	#1,SPRM+10.
+	MOV	#OUTBUF,R0
+	MOV	#SPRM,R1
+	CLR	R2
+	CALL	XPFREC
+	JSR	PC,SENDREQ
+	BCS	90$
+	MOV	#MAYNP,MYPTR
+10$:
+	MOV	MYPTR,R5
+	MOV	(R5)+,R0		; color, or -1 at the end
+	BMI	80$
+	MOV	(R5)+,MYCNT		; point count
+	ASL	R0
+	ASL	R0
+	MOV	MAYGC(R0),SPRM+4.
+	MOV	MAYGC+2(R0),SPRM+6.
+	MOV	BGPIX,SPRM
+	MOV	BGPIX+2,SPRM+2.
+	MOV	R5,SPRM+8.
+	MOV	MYCNT,SPRM+10.
+	MOV	MYCNT,R1		; step past the points: 4 bytes each
+	ASL	R1
+	ASL	R1
+	ADD	R1,R5
+	MOV	R5,MYPTR
+	MOV	#OUTBUF,R0
+	MOV	#SPRM,R1
+	CLR	R2
+	CALL	XPFPLY
+	JSR	PC,SENDREQ
+	BCC	10$
+	BR	90$
+80$:
+	CLC
+90$:
+	RTS	PC
+
+; One frame of the Maynard face: copy the face, draw the hands and hub over it
+; in the pixmap, then copy the pixmap to the window.
+	.ENABL	LSB
+DRAWMY:
+	MOV	BGPIX,CPYPRM
+	MOV	BGPIX+2,CPYPRM+2.
+	MOV	PIXID,CPYPRM+4.
+	MOV	PIXID+2,CPYPRM+6.
+	MOV	MAYGC,CPYPRM+8.
+	MOV	MAYGC+2,CPYPRM+10.
+	CLR	CPYPRM+12.
+	CLR	CPYPRM+14.
+	CLR	CPYPRM+16.
+	CLR	CPYPRM+18.
+	MOV	#200.,CPYPRM+20.
+	MOV	#200.,CPYPRM+22.
+	MOV	#OUTBUF,R0
+	MOV	#CPYPRM,R1
+	CLR	R2
+	CALL	XCPYAR
+	JSR	PC,SENDREQ
+	BCS	90$
+	JSR	PC,CALCHN
+	MOV	HOURIDX,R0
+	MOV	#MAYHR,R4
+	JSR	PC,DRAWHD
+	BCS	90$
+	MOV	MINIDX,R0
+	MOV	#MAYMN,R4
+	JSR	PC,DRAWHD
+	BCS	90$
+	MOV	SECIDX,R0
+	MOV	#MAYSC,R4
+	JSR	PC,DRAWHD
+	BCS	90$
+	MOV	PIXID,SPRM		; the hub, in pixel coordinates
+	MOV	PIXID+2,SPRM+2.
+	MOV	MAYGC+4.,SPRM+4.	; color 1 is black
+	MOV	MAYGC+6.,SPRM+6.
+	MOV	#MAYHUB+2.,SPRM+8.
+	MOV	MAYHUB,SPRM+10.
+	MOV	#OUTBUF,R0
+	MOV	#SPRM,R1
+	CLR	R2
+	CALL	XPFPLY
+	JSR	PC,SENDREQ
+	BCS	90$
+	MOV	PIXID,CPYPRM
+	MOV	PIXID+2,CPYPRM+2.
+	MOV	WINL,CPYPRM+4.
+	MOV	WINH,CPYPRM+6.
+	MOV	GCL,CPYPRM+8.
+	MOV	GCH,CPYPRM+10.
+	MOV	#OUTBUF,R0
+	MOV	#CPYPRM,R1
+	CLR	R2
+	CALL	XCPYAR
+	JMP	SENDREQ
+90$:
+	RTS	PC
+
+; Draw one hand in black into PIXID. R0 = position 0..59, R4 = the template
+; (polygon count, then per polygon a point count and (along,across) pairs in
+; tenths of a pixel for a hand that points at 12). C set on failure.
+	.ENABL	LSB
+DRAWHD:
+	ASL	R0
+	ASL	R0
+	ADD	#VECT,R0
+	MOV	(R0)+,COEFX
+	MOV	(R0),COEFY
+	MOV	(R4)+,HDPLY
+10$:
+	TST	HDPLY
+	BEQ	80$
+	MOV	(R4)+,R5		; points in this polygon
+	MOV	R5,HDNPT
+	MOV	#POLYBUF,HDOUT
+20$:
+	MOV	(R4)+,R2
+	MOV	(R4)+,R3
+	JSR	PC,ROTPT
+	ADD	#100.,R0
+	ADD	#100.,R1
+	MOV	HDOUT,R3
+	MOV	R0,(R3)+
+	MOV	R1,(R3)+
+	MOV	R3,HDOUT
+	SOB	R5,20$
+	MOV	R4,HDSRC
+	MOV	PIXID,SPRM
+	MOV	PIXID+2,SPRM+2.
+	MOV	MAYGC+4.,SPRM+4.
+	MOV	MAYGC+6.,SPRM+6.
+	MOV	#POLYBUF,SPRM+8.
+	MOV	HDNPT,SPRM+10.
+	MOV	#OUTBUF,R0
+	MOV	#SPRM,R1
+	CLR	R2
+	CALL	XPFPLY
+	JSR	PC,SENDREQ
+	BCS	90$
+	MOV	HDSRC,R4
+	DEC	HDPLY
+	BR	10$
+80$:
+	CLC
+90$:
+	RTS	PC
+
+; Rotate a hand point. R2 = along the hand, R3 = across it, both in tenths of a
+; pixel; COEFX and COEFY give the direction in thousandths (screen y down).
+; Returns R0 = x and R1 = y offsets in pixels, rounded toward zero. Clobbers
+; R0-R3.
+	.ENABL	LSB
+ROTPT:
+	MOV	R3,-(SP)
+	MOV	R2,-(SP)
+	MOV	(SP),R0			; x = (along*CX - across*CY) / 10000
+	MUL	COEFX,R0
+	MOV	2(SP),R2
+	MUL	COEFY,R2
+	SUB	R3,R1
+	SBC	R0
+	SUB	R2,R0
+	DIV	#10000.,R0
+	MOV	R0,ROTX
+	MOV	(SP),R0			; y = (along*CY + across*CX) / 10000
+	MUL	COEFY,R0
+	MOV	2(SP),R2
+	MUL	COEFX,R2
+	ADD	R3,R1
+	ADC	R0
+	ADD	R2,R0
+	DIV	#10000.,R0
+	MOV	R0,R1
+	MOV	ROTX,R0
+	CMP	(SP)+,(SP)+
+	RTS	PC
+
+; A ButtonPress for the face menu. With no menu open, button 3 opens it at the
+; pointer. With it open, an item sets the face (its command less one is the
+; face number); a press anywhere else closes it. Either way the face is redrawn.
+	.ENABL	LSB
+BTNEVT:
+	MOV	EVPKT,R5
+	MOVB	(R5),R0
+	BIC	#^C177,R0
+	CMP	R0,#4			; ButtonPress
+	BNE	90$
+	MOV	XEVX(R5),PTRX
+	MOV	XEVY(R5),PTRY
+	MOVB	XEVDET(R5),R3
+	BIC	#^C377,R3
+	TST	XEB+XE.OPN
+	BPL	30$
+	CMP	R3,#3
+	BNE	90$
+	CLR	MIFACE+10.		; mark the current face
+	CLR	MIFACE+26.
+	CLR	MIFACE+42.
+	CLR	MIFACE+58.
+	MOV	FACE,R0
+	ASL	R0
+	ASL	R0
+	ASL	R0
+	ASL	R0
+	MOV	#MIFCHK,MIFACE+10.(R0)
+	MOV	#XEB,R0
+	CLR	R1
+	MOV	PTRX,R2
+	MOV	PTRY,R3
+	MOV	CURH,R4
+	JSR	PC,XWEPOP
+	BR	50$
+30$:
+	MOV	#XEB,R0
+	MOV	PTRX,R1
+	MOV	PTRY,R2
+	JSR	PC,XWEHIT
+	CMP	R0,#XEPITM
+	BNE	40$
+	MOV	#XEB,R0
+	JSR	PC,XWERUN
+	DEC	R1
+	MOV	R1,FACE
+	JSR	PC,APPLYF
+	BR	50$
+40$:
+	CMP	R0,#XEPDIS
+	BEQ	90$
+	MOV	#XEB,R0
+	JSR	PC,XWECLS
+50$:
+	INC	REDRAW
+90$:
+	RTS	PC
+
+; The window size of the face FACE: R0 = width, R1 = height.
+	.ENABL	LSB
+FACSZ:
+	MOV	#200.,R0
+	MOV	#200.,R1
+	CMP	FACE,#2
+	BLO	90$
+	MOV	LEDWH,R0
+	MOV	LEDWH+2,R1
+90$:
+	RTS	PC
+
+; Before the window exists: give the descriptor the size of the chosen face.
+	.ENABL	LSB
+STARTSZ:
+	JSR	PC,FACSZ
+	MOV	R0,CURW
+	MOV	R1,CURH
+	MOV	R0,XEB+XE.W
+	MOV	R0,XWD+XWDW
+	MOV	R1,XWD+XWDH
+	MOV	R0,XWD+XWDMNW
+	MOV	R1,XWD+XWDMNH
+	MOV	R0,XWD+XWDMXW
+	MOV	R1,XWD+XWDMXH
+	MOV	R0,XWD+XWDBW
+	MOV	R1,XWD+XWDBH
+	RTS	PC
+
+; A new face was chosen: resize the window if its size differs (new
+; WM_NORMAL_HINTS, then ConfigureWindow), and restart the LED digits. C set on
+; a write failure.
+	.ENABL	LSB
+APPLYF:
+	JSR	PC,FACSZ
+	CMP	R0,CURW
+	BNE	10$
+	CMP	R1,CURH
+	BEQ	40$
+10$:
+	MOV	R0,CURW
+	MOV	R1,CURH
+	MOV	R0,XEB+XE.W
+	MOV	#XHPMIN!XHPMAX!XHPBAS,HNTIN
+	MOV	R0,HNTIN+2
+	MOV	R1,HNTIN+4
+	MOV	R0,HNTIN+6
+	MOV	R1,HNTIN+8.
+	MOV	R0,HNTIN+14.
+	MOV	R1,HNTIN+16.
+	MOV	R0,CFGPRM+4
+	MOV	R1,CFGPRM+6
+	MOV	#HNTOUT,R0
+	MOV	#HNTIN,R1
+	CALL	X11HNT
+	MOV	WINL,HPRM
+	MOV	WINH,HPRM+2
+	MOV	#XATWNH,HPRM+4
+	CLR	HPRM+6
+	MOV	#XATWSH,HPRM+8.
+	CLR	HPRM+10.
+	MOV	#18.,HPRM+12.
+	MOV	#HNTOUT,HPRM+14.
+	MOV	#OUTBUF,R0
+	MOV	#HPRM,R1
+	CLR	R2
+	CALL	XCHP32
+	JSR	PC,SENDREQ
+	BCS	90$
+	MOV	WINL,CFGPRM
+	MOV	WINH,CFGPRM+2
+	MOV	#OUTBUF,R0
+	MOV	#CFGPRM,R1
+	CLR	R2
+	CALL	XCFGW
+	JSR	PC,SENDREQ
+	BCS	90$
+40$:
+	CMP	FACE,#2
+	BLO	80$
+	JSR	PC,LEDINI
+	RTS	PC
+80$:
+	CLC
+90$:
+	RTS	PC
+
+; Fill one polygon. R4 = a polygon (point count, then x,y words), R3 = x offset
+; to add, R2 = LED color (0 lit, 1 core, 2 ghost, 3 back); drawn into PYDR.
+; Clobbers everything. C set on a write failure.
+	.ENABL	LSB
+DPOLY:
+	MOV	R2,PYCOL
+	MOV	R3,PYDX
+	MOV	(R4)+,R5
+	MOV	R5,PYN
+	MOV	#POLYBUF,R0
+10$:
+	MOV	(R4)+,R1
+	ADD	PYDX,R1
+	MOV	R1,(R0)+
+	MOV	(R4)+,(R0)+
+	SOB	R5,10$
+	MOV	PYDR,SPRM
+	MOV	PYDR+2,SPRM+2.
+	MOV	PYCOL,R0
+	ADD	#6.,R0
+	ASL	R0
+	ASL	R0
+	MOV	MAYGC(R0),SPRM+4.
+	MOV	MAYGC+2(R0),SPRM+6.
+	MOV	#POLYBUF,SPRM+8.
+	MOV	PYN,SPRM+10.
+	MOV	#OUTBUF,R0
+	MOV	#SPRM,R1
+	CLR	R2
+	CALL	XPFPLY
+	JMP	SENDREQ
+
+; Draw the LED face without lit segments into LBPIX: the back color, a ghost
+; of all seven segments in each of the six cells, and the colon dots.
+	.ENABL	LSB
+LEDBLD:
+	MOV	LBPIX,PYDR
+	MOV	LBPIX+2,PYDR+2.
+	MOV	LBPIX,SPRM
+	MOV	LBPIX+2,SPRM+2.
+	MOV	MAYGC+36.,SPRM+4.	; color 9, the back color
+	MOV	MAYGC+38.,SPRM+6.
+	MOV	#LEDRCT,SPRM+8.
+	MOV	#1,SPRM+10.
+	MOV	#OUTBUF,R0
+	MOV	#SPRM,R1
+	CLR	R2
+	CALL	XPFREC
+	JSR	PC,SENDREQ
+	BCS	90$
+	CLR	LDI
+10$:
+	CLR	LDS
+20$:
+	MOV	LDS,R0
+	MUL	#13.,R0
+	ASL	R1
+	MOV	R1,R4
+	ADD	#LEDSEG,R4
+	MOV	LDI,R0
+	ASL	R0
+	MOV	LEDX(R0),R3
+	MOV	#2,R2
+	JSR	PC,DPOLY
+	BCS	90$
+	INC	LDS
+	CMP	LDS,#7.
+	BLO	20$
+	INC	LDI
+	CMP	LDI,#6.
+	BLO	10$
+	CLR	LDI
+30$:
+	MOV	LDI,R4
+	ASL	R4
+	MOV	R4,R0
+	ASL	R4
+	ASL	R4
+	ASL	R4
+	ADD	R0,R4			; 18 bytes a dot
+	ADD	#LEDCOL,R4
+	CLR	R3
+	CLR	R2
+	JSR	PC,DPOLY
+	BCS	90$
+	INC	LDI
+	CMP	LDI,#4
+	BLO	30$
+	CLC
+90$:
+	RTS	PC
+
+; Start the LED digits: copy the face without lit segments into PIXID and mark
+; every digit for redrawing.
+	.ENABL	LSB
+LEDINI:
+	MOV	#6.,R0
+	MOV	#LASTD,R1
+10$:
+	MOV	#-1,(R1)+
+	SOB	R0,10$
+	MOV	LBPIX,CPYPRM
+	MOV	LBPIX+2,CPYPRM+2.
+	MOV	PIXID,CPYPRM+4.
+	MOV	PIXID+2,CPYPRM+6.
+	MOV	MAYGC,CPYPRM+8.
+	MOV	MAYGC+2,CPYPRM+10.
+	CLR	CPYPRM+12.
+	CLR	CPYPRM+14.
+	CLR	CPYPRM+16.
+	CLR	CPYPRM+18.
+	MOV	LEDWH,CPYPRM+20.
+	MOV	LEDWH+2,CPYPRM+22.
+	MOV	#OUTBUF,R0
+	MOV	#CPYPRM,R1
+	CLR	R2
+	CALL	XCPYAR
+	JMP	SENDREQ
+
+; The six digits of the time into DGTS: 24 hour with leading zeros for FACE 3;
+; 12 hour (12 at midnight and noon) with a blank (10) for a leading zero for
+; FACE 2.
+	.ENABL	LSB
+CALCDG:
+	GTIM$S	#TIMEBUF
+	MOV	TIMEBUF+6.,R1
+	CMP	R1,#23.
+	BLOS	10$
+	CLR	R1
+10$:
+	CMP	FACE,#3
+	BEQ	20$
+	CLR	R0
+	MOV	#12.,R2
+	DIV	R2,R0
+	TST	R1
+	BNE	20$
+	MOV	#12.,R1
+20$:
+	CLR	R0
+	DIV	#10.,R0
+	MOV	R0,DGTS
+	MOV	R1,DGTS+2.
+	CMP	FACE,#3
+	BEQ	30$
+	TST	DGTS
+	BNE	30$
+	MOV	#10.,DGTS		; blank
+30$:
+	MOV	TIMEBUF+8.,R1
+	CMP	R1,#59.
+	BLOS	40$
+	CLR	R1
+40$:
+	CLR	R0
+	DIV	#10.,R0
+	MOV	R0,DGTS+4.
+	MOV	R1,DGTS+6.
+	MOV	TIMEBUF+10.,R1
+	CMP	R1,#59.
+	BLOS	50$
+	CLR	R1
+50$:
+	CLR	R0
+	DIV	#10.,R0
+	MOV	R0,DGTS+8.
+	MOV	R1,DGTS+10.
+	RTS	PC
+
+; One frame of an LED face: redraw each digit that changed (its cell is
+; restored from LBPIX, then the lit segments and their cores are filled), then
+; copy PIXID to the window.
+	.ENABL	LSB
+DRAWLD:
+	JSR	PC,CALCDG
+	MOV	PIXID,PYDR
+	MOV	PIXID+2,PYDR+2.
+	CLR	LDI
+10$:
+	MOV	LDI,R0
+	ASL	R0
+	MOV	DGTS(R0),R1
+	CMP	R1,LASTD(R0)
+	BEQ	60$
+	MOV	R1,LASTD(R0)
+	MOV	LBPIX,CPYPRM		; restore the cell from the face without segments
+	MOV	LBPIX+2,CPYPRM+2.
+	MOV	PIXID,CPYPRM+4.
+	MOV	PIXID+2,CPYPRM+6.
+	MOV	MAYGC,CPYPRM+8.
+	MOV	MAYGC+2,CPYPRM+10.
+	MOV	LEDX(R0),CPYPRM+12.
+	CLR	CPYPRM+14.
+	MOV	LEDX(R0),CPYPRM+16.
+	CLR	CPYPRM+18.
+	MOV	LEDCW,CPYPRM+20.
+	MOV	LEDWH+2,CPYPRM+22.
+	MOV	R1,R2
+	ASL	R2
+	MOV	LEDMSK(R2),LDMSK
+	MOV	#OUTBUF,R0
+	MOV	#CPYPRM,R1
+	CLR	R2
+	CALL	XCPYAR
+	JSR	PC,SENDREQ
+	BCS	90$
+	CLR	LDS
+20$:
+	ROR	LDMSK
+	BCC	50$
+	MOV	LDS,R0
+	MUL	#13.,R0
+	ASL	R1
+	MOV	R1,LDSOFF
+	MOV	R1,R4
+	ADD	#LEDSEG,R4
+	MOV	LDI,R0
+	ASL	R0
+	MOV	LEDX(R0),R3
+	CLR	R2
+	JSR	PC,DPOLY
+	BCS	90$
+	MOV	LDSOFF,R4
+	ADD	#LEDCOR,R4
+	MOV	LDI,R0
+	ASL	R0
+	MOV	LEDX(R0),R3
+	MOV	#1,R2
+	JSR	PC,DPOLY
+	BCS	90$
+50$:
+	INC	LDS
+	CMP	LDS,#7.
+	BLO	20$
+60$:
+	INC	LDI
+	CMP	LDI,#6.
+	BLO	10$
+	MOV	PIXID,CPYPRM
+	MOV	PIXID+2,CPYPRM+2.
+	MOV	WINL,CPYPRM+4.
+	MOV	WINH,CPYPRM+6.
+	MOV	GCL,CPYPRM+8.
+	MOV	GCH,CPYPRM+10.
+	CLR	CPYPRM+12.
+	CLR	CPYPRM+14.
+	CLR	CPYPRM+16.
+	CLR	CPYPRM+18.
+	MOV	LEDWH,CPYPRM+20.
+	MOV	LEDWH+2,CPYPRM+22.
+	MOV	#OUTBUF,R0
+	MOV	#CPYPRM,R1
+	CLR	R2
+	CALL	XCPYAR
+	JMP	SENDREQ
+90$:
+	RTS	PC
+
+; The menu font's character widths, for STRWID.  C set on failure.
+	.ENABL	LSB
+MNUWID:
+	MOV	#XWD,R0
+	MOV	#XWD+XWDFNT,R1
+	MOV	#MWID,R2
+	CALL	XWFNTW
+	RTS	PC
+
+; Width in pixels of the R1 characters at R0, in R2.  Clobbers R0.
+	.ENABL	LSB
+STRWID:
+	MOV	#MWID,R2
+	CALL	XWLWID
+	MOV	R0,R2
+	RTS	PC
+
+; Transport routines from the X11.MLB macros.
+	X11OPN$	OPENX,12.,XWD+XWDSLN
+	X11SYA$	SYNCX,<"XCLOCK: X connection read failed">
+	X11POL$	POLLX,<"XCLOCK: X connection read failed">
+READX:
+	CALLR	XRREAD
+	X11SND$	SENDREQ,SENDLEN,<"XCLOCK: write IOSB %O got %D want %D">
+
+; Event hook for SYNCX. R0=32-byte packet: an X error (type 0) or an
+; event. Errors are reported. Events go to the frame: an Expose requests an
+; immediate redraw and a close request ends the task.
+	.ENABL	LSB
+EVHOOK:
+	MOV	R0,EVPKT
+	MOV	R0,R1
+	TSTB	(R1)
+	BEQ	30$
+	MOV	#XWD,R0
+	CALL	XWNEVT
+	CMP	R0,#XWAEXP
+	BNE	10$
+	INC	REDRAW
+	INC	EXPCNT
+	BR	90$
+10$:
+	CMP	R0,#XWACLS
+	BNE	20$
+	INC	CLOSEF
+	BR	90$
+20$:
+	CMP	R0,#XWAOTH
+	BNE	90$
+	JSR	PC,BTNEVT
+	BR	90$
+30$:
+	MOVB	1(R1),R2
+	BIC	#^C377,R2
+	MOVB	10.(R1),R3
+	BIC	#^C377,R3
+	.MSG	<"XCLOCK: X error %O opcode %O">,<R2,R3>
+90$:
+	RTS	PC
+
+	.END	START

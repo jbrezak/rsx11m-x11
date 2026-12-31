@@ -1,0 +1,21 @@
+; Phase 1b X11CTL command grammar.  X11CTL is the MCR task name, not input.
+; SET takes the rest of the line as the X display name (X(7)); X11DSP checks
+; it ([protocol/]host:display[.screen]), not TPARS.
+<command> ::= <command_body>
+<command_body> ::= <show_command> | <set_display>
+; SET RESOURCES [/MERGE] file-spec is parsed by hand (x11cload.mac), not by TPARS.
+<show_command> ::= "SHOW" <whitespace> <show_item>
+<show_item> ::= <show_display> | "CLIENTS" <eos> | "CLIENT" <eos>
+               | <show_resources> | <show_fonts>
+<show_fonts> ::= "FONTS" [<font_filter>] <eos>
+<font_filter> ::= <whitespace> <font_pattern>
+<font_pattern> ::= <any_char> {<any_char>}
+<show_display> ::= "DISPLAY" {<show_display_option>} <eos>
+<show_display_option> ::= <whitespace> "/" <display_switch>
+<display_switch> ::= "SCREEN=" <digit_sequence> | "FULL"
+<show_resources> ::= "RESOURCES" [<resource_mode>] [<resource_filter>] <eos>
+<resource_mode> ::= <whitespace> "/" <resource_switch>
+<resource_switch> ::= "SCREEN" | "SCREENS"
+<resource_filter> ::= <whitespace> <identifier>
+<set_display> ::= "SET" <whitespace> "DISPLAY" <whitespace> <display_name> <eos>
+<display_name> ::= <any_char> {<any_char>}

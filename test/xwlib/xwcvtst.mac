@@ -1,0 +1,274 @@
+; XWCVTST.MAC -- Self-checking test of the XWCANV icon grid geometry.
+; Prints "XWCVTST: PASS" or one line per failed check.
+
+	.TITLE	XWCANV test
+	.IDENT	/V0.01/
+	.LIBRARY	/LB:[1,1]BQTMAC/
+	.LIBRARY	/SY:[X11]X11.MLB/
+	.MCALL	XWC$
+	.MCALL	.MSG, EXIT$S
+	XWC$
+
+; CK actual,expected,number: compare two operands.
+	.MACRO	CK	ACT,EXP,N
+	MOV	ACT,R0
+	MOV	EXP,R1
+	MOV	#N'.,R2
+	JSR	PC,CHK
+	.ENDM
+
+; CKC number,flag: the carry from the last call must equal flag (1 set).
+	.MACRO	CKC	N,FLAG
+	JSR	PC,CSET
+	MOV	#FLAG,R1
+	MOV	#N'.,R2
+	JSR	PC,CHK
+	.ENDM
+
+	.PSECT	TSTDAT,D,RW
+DESC:	.BLKB	XC.SIZ
+FAILS:	.WORD	0
+XOUT:	.WORD	0
+YOUT:	.WORD	0
+TNUM:	.WORD	0
+GOT:	.WORD	0
+WANT:	.WORD	0
+SAVE:	.WORD	0
+
+	.PSECT	TSTCOD,I,RO
+; R0 = actual, R1 = expected, R2 = check number.
+	.ENABL	LSB
+CHK:
+	CMP	R0,R1
+	BEQ	90$
+	MOV	R2,TNUM
+	MOV	R0,GOT
+	MOV	R1,WANT
+	INC	FAILS
+	.MSG	<"XWCVTST: check %P got %P want %P">,<TNUM,GOT,WANT>
+90$:
+	RTS	PC
+
+; Return R0 = 1 if the carry is set, else 0, without changing it.
+	.ENABL	LSB
+CSET:
+	MOV	#0,R0
+	BCC	90$
+	INC	R0
+90$:
+	RTS	PC
+
+; Fill the descriptor: viewport 10,20 400x300, cells 100x80, 22 items.
+	.ENABL	LSB
+SETUP:
+	MOV	#10.,DESC+XC.X
+	MOV	#20.,DESC+XC.Y
+	MOV	#400.,DESC+XC.W
+	MOV	#300.,DESC+XC.H
+	MOV	#100.,DESC+XC.CW
+	MOV	#80.,DESC+XC.CH
+	MOV	#22.,DESC+XC.CNT
+	MOV	#-1,DESC+XC.SEL
+	CLR	DESC+XC.TOP
+	MOV	#DESC,R0
+	JSR	PC,XWCLAY
+	RTS	PC
+
+	.ENABL	LSB
+START:
+	JSR	PC,SETUP
+	CKC	1,0
+	CK	DESC+XC.COL,#4,2
+	CK	DESC+XC.VIS,#3,3
+	CK	DESC+XC.TOT,#6,4
+; cell origin of item 5 (row 1, column 1): 110,100
+	MOV	#DESC,R0
+	MOV	#5,R1
+	JSR	PC,XWCCEL
+	MOV	R0,XOUT
+	MOV	R1,YOUT
+	CKC	5,0
+	CK	XOUT,#110.,6
+	CK	YOUT,#100.,7
+; item 12 is in row 3, below the three visible rows
+	MOV	#DESC,R0
+	MOV	#12.,R1
+	JSR	PC,XWCCEL
+	CKC	8,1
+; hit tests
+	MOV	#DESC,R0
+	MOV	#120.,R1
+	MOV	#45.,R2
+	JSR	PC,XWCHIT
+	MOV	R0,XOUT
+	CKC	9,0
+	CK	XOUT,#1,10
+	MOV	#DESC,R0
+	MOV	#5.,R1
+	MOV	#30.,R2
+	JSR	PC,XWCHIT
+	CKC	11,1
+	MOV	#DESC,R0
+	MOV	#450.,R1
+	MOV	#50.,R2
+	JSR	PC,XWCHIT
+	CKC	12,1
+	MOV	#DESC,R0
+	MOV	#60.,R1
+	MOV	#330.,R2
+	JSR	PC,XWCHIT
+	CKC	13,1
+; the last item and the empty cell after it
+	MOV	#DESC,R0
+	MOV	#10.,R1
+	MOV	#20.,R2
+	JSR	PC,XWCHIT
+	CK	R0,#0,14
+; select item 13 (row 3): scrolls to top row 1
+	MOV	#DESC,R0
+	MOV	#13.,R1
+	JSR	PC,XWCSEL
+	CK	R0,#3,15
+	CK	DESC+XC.TOP,#1,16
+	CK	DESC+XC.SEL,#13.,17
+	MOV	#DESC,R0
+	MOV	#13.,R1
+	JSR	PC,XWCSEL
+	CK	R0,#0,18
+	MOV	#DESC,R0
+	MOV	#22.,R1
+	JSR	PC,XWCSEL
+	CKC	19,1
+; keys
+	MOV	#DESC,R0
+	MOV	#XCKDWN,R1
+	JSR	PC,XWCKEY
+	CK	R0,#3,20
+	CK	DESC+XC.SEL,#17.,21
+	CK	DESC+XC.TOP,#2,22
+	MOV	#DESC,R0
+	MOV	#XCKEND,R1
+	JSR	PC,XWCKEY
+	CK	DESC+XC.SEL,#21.,23
+	CK	DESC+XC.TOP,#3,24
+	MOV	#DESC,R0
+	MOV	#XCKHOM,R1
+	JSR	PC,XWCKEY
+	CK	DESC+XC.SEL,#0,25
+	CK	DESC+XC.TOP,#0,26
+	MOV	#DESC,R0
+	MOV	#XCKUP,R1
+	JSR	PC,XWCKEY
+	CK	R0,#0,27
+	CK	DESC+XC.SEL,#0,28
+	MOV	#DESC,R0
+	MOV	#XCKLFT,R1
+	JSR	PC,XWCKEY
+	CK	DESC+XC.SEL,#0,29
+	MOV	#DESC,R0
+	MOV	#XCKRGT,R1
+	JSR	PC,XWCKEY
+	CK	DESC+XC.SEL,#1,30
+	MOV	#DESC,R0
+	MOV	#XCKPGD,R1
+	JSR	PC,XWCKEY
+	CK	DESC+XC.SEL,#13.,31
+	MOV	#DESC,R0
+	MOV	#XCKPGU,R1
+	JSR	PC,XWCKEY
+	CK	DESC+XC.SEL,#1,32
+; scrolling is clamped
+	MOV	#DESC,R0
+	MOV	#10.,R1
+	JSR	PC,XWCSCR
+	CK	R0,#1,33
+	CK	DESC+XC.TOP,#3,34
+	MOV	#DESC,R0
+	MOV	#1,R1
+	JSR	PC,XWCSCR
+	CK	R0,#0,35
+	MOV	#DESC,R0
+	MOV	#-10.,R1
+	JSR	PC,XWCSCR
+	CK	R0,#1,36
+	CK	DESC+XC.TOP,#0,37
+; the first key with no selection selects item 0
+	JSR	PC,SETUP
+	MOV	#DESC,R0
+	MOV	#XCKRGT,R1
+	JSR	PC,XWCKEY
+	CK	DESC+XC.SEL,#0,38
+; a narrower view gives one column; no items is an error for keys
+	MOV	#50.,DESC+XC.W
+	MOV	#DESC,R0
+	JSR	PC,XWCLAY
+	CK	DESC+XC.COL,#1,39
+	CK	DESC+XC.TOT,#22.,40
+	CLR	DESC+XC.CNT
+	MOV	#DESC,R0
+	MOV	#XCKDWN,R1
+	JSR	PC,XWCKEY
+	CKC	41,1
+; a zero cell size is rejected
+	CLR	DESC+XC.CW
+	MOV	#DESC,R0
+	JSR	PC,XWCLAY
+	CKC	42,1
+; an action the routine does not define changes nothing, selected or not
+	JSR	PC,SETUP
+	MOV	#DESC,R0
+	MOV	#99.,R1
+	JSR	PC,XWCKEY
+	MOV	R0,SAVE
+	CKC	43,0
+	CK	SAVE,#0,44
+	CK	DESC+XC.SEL,#-1,45
+	MOV	#5,R1
+	MOV	#DESC,R0
+	JSR	PC,XWCSEL
+	MOV	#DESC,R0
+	MOV	#99.,R1
+	JSR	PC,XWCKEY
+	MOV	R0,SAVE
+	CKC	46,0
+	CK	SAVE,#0,47
+	CK	DESC+XC.SEL,#5,48
+	MOV	#DESC,R0
+	MOV	#-1,R1
+	JSR	PC,XWCKEY
+	CK	DESC+XC.SEL,#5,49
+; a stale selection (past the count) selects the last item
+	JSR	PC,SETUP
+	MOV	#30.,DESC+XC.SEL
+	MOV	#DESC,R0
+	MOV	#XCKLFT,R1
+	JSR	PC,XWCKEY
+	CK	DESC+XC.SEL,#21.,50
+; a descriptor without a layout is refused, not divided by zero
+	CLR	DESC+XC.COL
+	MOV	#DESC,R0
+	MOV	#1,R1
+	JSR	PC,XWCCEL
+	CKC	51,1
+	MOV	#DESC,R0
+	MOV	#1,R1
+	JSR	PC,XWCSEL
+	CKC	52,1
+	MOV	#DESC,R0
+	MOV	#XCKDWN,R1
+	JSR	PC,XWCKEY
+	CKC	53,1
+	MOV	#DESC,R0
+	MOV	#20.,R1
+	MOV	#30.,R2
+	JSR	PC,XWCHIT
+	CKC	54,1
+	TST	FAILS
+	BNE	80$
+	.MSG	<"XWCVTST: PASS">
+	EXIT$S
+80$:
+	.MSG	<"XWCVTST: FAIL %P">,<FAILS>
+	EXIT$S
+
+	.END	START

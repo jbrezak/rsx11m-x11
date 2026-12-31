@@ -1,0 +1,251 @@
+; XRECV.MAC -- select-style X11 receive.
+;
+; IO.RAS announces arriving data by setting an event flag, so a client can
+; wait for the server and its timer together with WTLO$.  Packets are then
+; read without blocking until none is left (the PU.RBL receive option).
+;
+; Public interface (the connection is LUN 1, in binary mode):
+;   XRSTRT  Arm the notification, after the setup reply has been read.
+;           C set on failure.
+;   XRPEND  C clear if a packet is waiting (XRREAD will return it) or the
+;           connection has failed.  C set if nothing has arrived.
+;   XRREAD  R0=buffer, R1=byte count: wait for exactly that many bytes.
+;           C set if the connection failed.
+;   XREFN   Event flag set when data arrives.  The client clears it BEFORE
+;           draining with XRPEND, then waits on it.
+;   XRSTS   After a failure, the IOSB status word of the failing read
+;           (401 = closed by the server).
+;
+; With the PU.RXP connection option a read that returns only part of what was
+; asked for also completes with status 401, so the byte count decides.
+;
+; The connection stays in the no-wait receive mode (PU.RBL) from XRSTRT on,
+; so XRPEND is a single read: it takes whatever has arrived, up to RBUFSZ
+; bytes, and a burst of events (a wheel flick) is drained in very few QIOs.
+; XRREAD hands the bytes out as the client asks for them. A read that must wait
+; (XRWAIT) never blocks in a QIO: it waits on the event flag XREFN, and a
+; packet cut short by a read is finished that way when it is asked for.
+;
+; XRACNT counts the AST notifications and XRRCNT the QIOs this module issues
+; (16 bit, wrapping), for the clients to report.
+;
+; XRPEND and XRREAD preserve R0-R5.
+
+	.TITLE	XRECV X11 receive
+	.IDENT	/V0.04/
+	.LIBRARY	/LB:[1,1]BQTMAC/
+	.MCALL	QIOW$S, SETF$S, CLEF$S, WTSE$S, ASTX$S
+
+XRLUN	= 1		; TCP LUN
+XRQEF	= 11.		; event flag of this module's QIOs
+XREFN	== 10.		; "data arrived" event flag
+PU.RBL	= 10000		; receive without blocking
+PU.KAF	= 200		; keep-alive probes on an idle connection
+PKTSZ	= 32.
+RBUFSZ	= 96.		; most bytes one XRPEND takes: 3 packets. RSXTERM's data
+				; plus extension must stay under 4096 words (the PTYCOM
+				; window), which leaves room for no more than this
+IS.EOF	= 401		; status word: closed by the other end
+
+	.PSECT	XDATA,D,RW
+XRIOSB:	.BLKW	2
+XROPT:	.WORD	0		; connection options (blocking), read by XRSTRT
+XRERR:	.WORD	0		; connection failed
+XRSTS::	.WORD	0		; status word of the failing read
+XRACNT::.WORD	0		; AST notifications taken
+XRRCNT::.WORD	0		; QIOs issued by this module
+XRNB:	.WORD	0		; the options with PU.RBL set
+XRARR:	.WORD	0		; data may be waiting: set by the AST, and by a read
+				; that filled its buffer; cleared before each read
+XRHLD:	.WORD	0		; bytes of XRBUF not yet taken
+XRPTR:	.WORD	0		; next of them
+XRBUF:	.BLKB	RBUFSZ
+
+	.PSECT	XCODE,I,RO
+
+	.ENABL	LSB
+XRSTRT::
+	CLR	XRERR
+	CLR	XRHLD
+	QIOW$S	#IO.OPG,#XRLUN,#XRQEF,,#XRIOSB
+	BCS	80$
+	TSTB	XRIOSB
+	BMI	80$
+	MOV	XRIOSB+2,XROPT		; the connection's options do not change
+	BIS	#PU.KAF,XROPT		; and notice a server that has gone away
+	MOV	XROPT,XRNB
+	BIS	#PU.RBL,XRNB
+	QIOW$S	#IO.OPS,#XRLUN,#XRQEF,,#XRIOSB,,<XRNB,#0>
+	BCS	80$
+	TSTB	XRIOSB
+	BMI	80$
+	CLR	XRACNT
+	CLR	XRRCNT
+	MOV	#1,XRARR		; data may have arrived already
+	QIOW$S	#IO.RAS,#XRLUN,#XRQEF,,#XRIOSB,,<#XRAST,#0>
+	BCS	80$
+	TSTB	XRIOSB
+	BMI	80$
+	SETF$S	#XREFN			; data may have arrived before this
+	CLC
+	BR	90$
+80$:
+	SEC
+90$:
+	RETURN
+
+; IO.RAS AST: (SP)=the user parameter.
+	.ENABL	LSB
+XRAST:
+	INC	XRACNT
+	MOV	#1,XRARR
+	SETF$S	#XREFN
+	TST	(SP)+
+	ASTX$S
+
+	.ENABL	LSB
+XRPEND::
+	MOV	R0,-(SP)
+	MOV	R1,-(SP)
+	MOV	R2,-(SP)
+	TST	XRHLD
+	BNE	80$
+	TST	XRERR
+	BNE	80$
+	TST	XRNB			; not armed yet: the connection is blocking,
+	BEQ	85$			; so there is nothing to poll
+	TST	XRARR			; nothing has arrived since a read found
+	BEQ	85$			; none: no QIO at all
+	CLR	XRARR			; (an arrival during the read sets it again)
+	INC	XRRCNT
+	QIOW$S	#IO.RLB,#XRLUN,#XRQEF,,#XRIOSB,,<#XRBUF,#RBUFSZ>
+	MOV	XRIOSB,R1
+	MOV	XRIOSB+2,R2
+	CMP	R2,#RBUFSZ
+	BLO	5$
+	MOV	#1,XRARR		; the buffer was filled: there may be more
+5$:
+	TSTB	R1
+	BMI	65$
+	TST	R2
+	BNE	60$
+	CMP	R1,#IS.EOF		; 401 means closed only with no data:
+	BEQ	65$			; PU.RXP also returns it with part
+	BR	85$			; nothing buffered
+60$:
+	MOV	#XRBUF,XRPTR
+	MOV	R2,XRHLD
+	CMP	R2,#PKTSZ
+	BHIS	80$
+	MOV	#XRBUF,R0		; the rest of the packet is in flight
+	ADD	R2,R0
+	MOV	#PKTSZ,R1
+	SUB	R2,R1
+	CALL	XRWAIT
+	BCS	70$
+	MOV	#PKTSZ,XRHLD
+	BR	80$
+65$:
+	MOV	R1,XRSTS
+70$:
+	INC	XRERR
+80$:
+	CLC
+	BR	90$
+85$:
+	SEC
+90$:
+	MOV	(SP)+,R2		; MOV keeps carry
+	MOV	(SP)+,R1
+	MOV	(SP)+,R0
+	RETURN
+
+	.ENABL	LSB
+XRREAD::
+	MOV	R0,-(SP)
+	MOV	R1,-(SP)
+	MOV	R2,-(SP)
+10$:
+	TST	R1
+	BEQ	80$
+	TST	XRHLD
+	BEQ	20$
+	MOV	XRPTR,R2
+	MOVB	(R2)+,(R0)+
+	MOV	R2,XRPTR
+	DEC	XRHLD
+	DEC	R1
+	BR	10$
+20$:
+	TST	XRERR
+	BNE	85$
+	CALL	XRWAIT
+	BR	90$
+80$:
+	CLC
+	BR	90$
+85$:
+	SEC
+90$:
+	MOV	(SP)+,R2		; MOV keeps carry
+	MOV	(SP)+,R1
+	MOV	(SP)+,R0
+	RETURN
+
+; Read exactly R1 (nonzero) bytes to R0.  C set on failure.  Before XRSTRT the
+; connection is in blocking mode and the read simply blocks.  After it the
+; connection stays in the no-wait mode (PU.RBL): a read that finds nothing does
+; not block in a QIO that holds system pool until data arrives; the task waits
+; for the IO.RAS event flag XREFN instead, clearing it before each read so that
+; an arrival between the read and the wait is not lost.  XREFN is set again on
+; the way out, since the clear may have swallowed the wake for later packets.
+	.ENABL	LSB
+XRWAIT:
+	TST	XRNB
+	BNE	40$
+10$:
+	INC	XRRCNT
+	QIOW$S	#IO.RLB,#XRLUN,#XRQEF,,#XRIOSB,,<R0,R1>
+	BCS	80$
+	TSTB	XRIOSB
+	BMI	80$
+	MOV	XRIOSB+2,R2
+	BEQ	80$
+	ADD	R2,R0
+	SUB	R2,R1
+	BHI	10$
+	CLC
+	RETURN
+80$:
+	MOV	XRIOSB,XRSTS
+	INC	XRERR
+	SEC
+	RETURN
+40$:
+	CLEF$S	#XREFN
+	INC	XRRCNT
+	QIOW$S	#IO.RLB,#XRLUN,#XRQEF,,#XRIOSB,,<R0,R1>
+	BCS	70$
+	TSTB	XRIOSB
+	BMI	70$
+	MOV	XRIOSB+2,R2
+	BNE	50$
+	CMP	XRIOSB,#IS.EOF		; nothing buffered; 401 with no data
+	BEQ	70$			; means the server closed
+	WTSE$S	#XREFN			; wait for the arrival notification
+	BR	40$
+50$:
+	ADD	R2,R0
+	SUB	R2,R1
+	BHI	40$
+	SETF$S	#XREFN
+	CLC
+	RETURN
+70$:
+	MOV	XRIOSB,XRSTS
+	INC	XRERR
+	SETF$S	#XREFN
+	SEC
+	RETURN
+
+	.END

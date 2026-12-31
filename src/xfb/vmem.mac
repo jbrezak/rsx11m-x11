@@ -1,0 +1,796 @@
+;======================================================================
+; VMEM.MAC - reusable virtual-memory handles above stock VMLIB
+;
+; The initial implementation supplies one 64-byte slab class.  Public
+; handles are VMLIB virtual addresses to the 60-byte payload following a
+; four-byte allocator prefix.  No public routine retains or accepts a REAL
+; mapping.  See doc/vmm.md Phase 3.
+;======================================================================
+
+        .TITLE  VMEM - reusable VMLIB handle allocator
+        .IDENT  /V00.01/
+        .ENABL  LC
+
+        .LIBRARY /LB:[1,1]BQTMAC/
+        .MCALL  CALL,RETURN
+;       .MCALL  .MSG
+;
+; Optional SMB allocation-leak tracing can be enabled with VMTRC.  It logs
+; VALLOC/VFREE handles and caller addresses.  Keep it disabled in XFB; the
+; production client's test harness reports allocator state with VMSTAT.
+;VMTRC = 1
+        .IF DF VMTRC
+        .MCALL  .MSG
+        .ENDC
+        .INCLUDE /VMEMDEF.MAC/
+
+VH.TAG  = -4                    ; prefix relative to returned payload REAL
+VH.STA  = -2
+VH.M64  = 052615                ; 64-byte-class prefix validation magic
+VH.M12  = 052616                ; 128-byte-class prefix validation magic
+VH.MPG  = 052617                ; page-class prefix validation magic
+VH.FRE  = 0
+VH.ALC  = 1
+VM.LRO  = VM.SSZ*<VM.NSL-1>   ; last slot REAL byte displacement
+VM.LVO  = <VM.SSZ/2>*<VM.NSL-1>+<VM.HSZ/2>
+P$GLOK  = 6                    ; mrkpg.mac resident-page lock byte
+
+        .IF NDF VMROOT
+        .PSECT  VMDATA,D,RW
+VMIFLG: .WORD   0
+VMFH64: .WORD   0
+VMFH12: .WORD   0
+VMAREN: .WORD   0
+VMFREE: .WORD   0
+VMA12:  .WORD   0
+VMF12:  .WORD   0
+VMFHPG: .WORD   0
+VMAPG:  .WORD   0
+VMFPG:  .WORD   0
+VMLPG:  .WORD   0
+VMLIVE: .WORD   0
+VML64:  .WORD   0
+VML12:  .WORD   0
+VMHIGH: .WORD   0
+VMALCT: .BLKW   2              ; low, high
+VMFRCT: .BLKW   2              ; low, high
+; Lock-trace staging.  Uncomment with VLDBG/VUDBG and .MCALL .MSG below.
+;VLVA:   .WORD   0
+;VLCNT:  .WORD   0
+;VLPC:   .WORD   0
+        .IF DF VMTRC
+VTVA:   .WORD   0
+VTPC:   .WORD   0
+        .ENDC
+        .EVEN
+        .ENDC
+
+        .PSECT  CODE,I,RO
+
+; VINIT - initialize the task-global virtual handle layer.
+;
+; Input:  R1 = top-of-task address returned by the preceding $INIDM
+; Output: C clear, R0=0 on success
+;         C set, R0=VE.NIN on a repeated call
+;         otherwise the documented $INIVM failure result is preserved
+;
+        .ENABL  LSB
+VINIT::
+        BIT     #VI.INI,VMIFLG
+        BNE     80$
+        CLR     VMIFLG
+        CLR     VMFH64
+        CLR     VMFH12
+        CLR     VMAREN
+        CLR     VMFREE
+        CLR     VMA12
+        CLR     VMF12
+        CLR     VMFHPG
+        CLR     VMAPG
+        CLR     VMFPG
+        CLR     VMLPG
+        CLR     VMLIVE
+        CLR     VML64
+        CLR     VML12
+        CLR     VMHIGH
+        CLR     VMALCT
+        CLR     VMALCT+2
+        CLR     VMFRCT
+        CLR     VMFRCT+2
+        CALL    $INIVM
+        BCS     90$
+        CLR     R1              ; one-time legacy $ALSVB large-block prime
+        CALL    $ALSVB
+        MOV     #VI.INI,VMIFLG
+        CLR     R0
+        CLC
+        RETURN
+80$:    MOV     #VE.NIN,R0
+        SEC
+90$:    RETURN
+
+; VALLOC - allocate an unlocked virtual handle.
+;
+; Input:  R1 = requested payload bytes (1..VM.USZ)
+; Output: C clear, R1 = payload VADDR; R0=0
+;         C set, R0 = VE.NIN or VE.SIZ
+;         VMLIB fatal allocation failures follow the task's $ERMSG path
+;
+        .ENABL  LSB
+        .IF DF VMTRC
+VALLOC::
+        CALL    VALLO0
+        BCS     91$
+        MOV     R1,VTVA
+        MOV     (SP),VTPC
+        .MSG    <"VAL va=%P pc=%P">,<VTVA,VTPC>
+        CLC
+91$:    RETURN
+VALLO0:
+        .IFF
+VALLOC::
+        .ENDC
+        BIT     #VI.INI,VMIFLG
+        BNE     10$
+        MOV     #VE.NIN,R0
+        SEC
+        RETURN
+10$:
+        TST     R1
+        BEQ     80$
+        CMP     R1,#VM.USZ
+        BHI     VAL128
+15$:
+        TST     VMFH64
+        BEQ     40$
+
+        MOV     VMFH64,R1
+        MOV     R1,-(SP)        ; returned payload VADDR/unlock token
+        CALL    $CVLOK
+        BCS     75$
+        CMP     VH.TAG(R0),#VH.M64
+        BNE     70$
+        TST     VH.STA(R0)
+        BNE     70$
+        MOV     (R0),VMFH64
+        MOV     #VH.ALC,VH.STA(R0)
+        MOV     R0,R2
+        MOV     #VM.USZ/2,R3
+20$:    CLR     (R2)+
+        SOB     R3,20$
+        DEC     VMFREE
+        INC     VMLIVE
+        INC     VML64
+        CALL    VMHWM
+        CALL    VMIALC
+        MOV     (SP),R1
+        CALL    $WRMPG
+        CALL    $UNLPG
+        MOV     (SP)+,R1
+        CLR     R0
+        CLC
+        RETURN
+
+40$:    MOV     #512.,R1
+        CALL    $ALVRT
+        BCC     45$
+        RETURN
+45$:
+        MOV     R1,-(SP)        ; arena base VADDR
+        CALL    $CVLOK
+        BCS     75$
+        MOV     R0,R2
+        ADD     #VM.LRO,R2
+        MOV     (SP),R3
+        ADD     #VM.LVO,R3
+        MOV     #VM.NSL-1,R4
+50$:    MOV     #VH.M64,(R2)
+        MOV     #VH.FRE,2(R2)
+        MOV     VMFH64,VM.HSZ(R2)
+        MOV     R3,VMFH64
+        INC     VMFREE
+        SUB     #VM.SSZ,R2
+        SUB     #VM.SSZ/2,R3
+        SOB     R4,50$
+        MOV     #VH.M64,(R2)    ; slot zero is returned allocated
+        MOV     #VH.ALC,2(R2)
+        MOV     R2,R4
+        ADD     #VM.HSZ,R4
+        MOV     #VM.USZ/2,R3
+55$:    CLR     (R4)+
+        SOB     R3,55$
+        INC     VMAREN
+        INC     VMLIVE
+        INC     VML64
+        CALL    VMHWM
+        CALL    VMIALC
+        MOV     (SP),R1
+        CALL    $WRMPG
+        CALL    $UNLPG
+        MOV     (SP)+,R1
+        ADD     #VM.HSZ/2,R1
+        CLR     R0
+        CLC
+        RETURN
+
+70$:    MOV     (SP),R1
+        CALL    $UNLPG
+75$:    TST     (SP)+
+        MOV     #VE.BAD,R0
+        SEC
+        RETURN
+80$:    MOV     #VE.SIZ,R0
+        SEC
+        RETURN
+
+; VAL128 - 128-byte-class allocation path.  Entered only from VALLOC after
+; the common initialization/range checks; returned handles still name only
+; the payload and never expose a REAL mapping.
+        .ENABL  LSB
+VAL128:
+        CMP     R1,#VM.U128
+        BHI     VALPG
+        TST     VMFH12
+        BEQ     40$
+        MOV     VMFH12,R1
+        MOV     R1,-(SP)
+        CALL    $CVLOK
+        BCS     75$
+        CMP     VH.TAG(R0),#VH.M12
+        BNE     70$
+        TST     VH.STA(R0)
+        BNE     70$
+        MOV     (R0),VMFH12
+        MOV     #VH.ALC,VH.STA(R0)
+        MOV     R0,R2
+        MOV     #VM.U128/2,R3
+20$:    CLR     (R2)+
+        SOB     R3,20$
+        DEC     VMF12
+        INC     VMLIVE
+        INC     VML12
+        CALL    VMHWM
+        CALL    VMIALC
+        MOV     (SP),R1
+        CALL    $WRMPG
+        CALL    $UNLPG
+        MOV     (SP)+,R1
+        CLR     R0
+        CLC
+        RETURN
+40$:    MOV     #512.,R1
+        CALL    $ALVRT
+        BCS     75$
+        MOV     R1,-(SP)
+        CALL    $CVLOK
+        BCS     75$
+        MOV     R0,R2
+        ADD     #384.,R2
+        MOV     (SP),R3
+        ADD     #194.,R3
+        MOV     #VM.N128-1,R4
+50$:    MOV     #VH.M12,(R2)
+        MOV     #VH.FRE,2(R2)
+        MOV     VMFH12,VM.HSZ(R2)
+        MOV     R3,VMFH12
+        INC     VMF12
+        SUB     #VM.S128,R2
+        SUB     #VM.S128/2,R3
+        SOB     R4,50$
+        MOV     #VH.M12,(R2)
+        MOV     #VH.ALC,2(R2)
+        MOV     R2,R4
+        ADD     #VM.HSZ,R4
+        MOV     #VM.U128/2,R3
+55$:    CLR     (R4)+
+        SOB     R3,55$
+        INC     VMA12
+        INC     VMLIVE
+        INC     VML12
+        CALL    VMHWM
+        CALL    VMIALC
+        MOV     (SP),R1
+        CALL    $WRMPG
+        CALL    $UNLPG
+        MOV     (SP)+,R1
+        ADD     #VM.HSZ/2,R1
+        CLR     R0
+        CLC
+        RETURN
+70$:    MOV     (SP),R1
+        CALL    $UNLPG
+75$:    TST     (SP)+
+        MOV     #VE.BAD,R0
+        SEC
+        RETURN
+80$:    MOV     #VE.SIZ,R0
+        SEC
+        RETURN
+
+; VALPG - page-class allocation: one 480-byte payload per 512-byte arena.
+; Entered only from VAL128 for sizes above VM.U128. The handle names the
+; payload; no REAL mapping is exposed. Freed pages are reused before
+; another arena is requested, so the work file plateaus at peak demand.
+        .ENABL  LSB
+VALPG:
+        CMP     R1,#VM.UPG
+        BHI     80$
+        TST     VMFHPG
+        BEQ     40$
+        MOV     VMFHPG,R1
+        MOV     R1,-(SP)
+        CALL    $CVLOK
+        BCS     75$
+        CMP     VH.TAG(R0),#VH.MPG
+        BNE     70$
+        TST     VH.STA(R0)
+        BNE     70$
+        MOV     (R0),VMFHPG
+        MOV     #VH.ALC,VH.STA(R0)
+        MOV     R0,R2
+        MOV     #VM.UPG/2,R3
+20$:    CLR     (R2)+
+        SOB     R3,20$
+        DEC     VMFPG
+        INC     VMLIVE
+        INC     VMLPG
+        CALL    VMHWM
+        CALL    VMIALC
+        MOV     (SP),R1
+        CALL    $WRMPG
+        CALL    $UNLPG
+        MOV     (SP)+,R1
+        CLR     R0
+        CLC
+        RETURN
+40$:    MOV     #512.,R1
+        CALL    $ALVRT
+        BCC     45$
+        RETURN
+45$:    MOV     R1,-(SP)        ; arena base VADDR
+        CALL    $CVLOK
+        BCS     75$
+        MOV     #VH.MPG,(R0)    ; the one slot is returned allocated
+        MOV     #VH.ALC,2(R0)
+        MOV     R0,R4
+        ADD     #VM.HSZ,R4
+        MOV     #VM.UPG/2,R3
+55$:    CLR     (R4)+
+        SOB     R3,55$
+        INC     VMAPG
+        INC     VMLIVE
+        INC     VMLPG
+        CALL    VMHWM
+        CALL    VMIALC
+        MOV     (SP),R1
+        CALL    $WRMPG
+        CALL    $UNLPG
+        MOV     (SP)+,R1
+        ADD     #VM.HSZ/2,R1
+        CLR     R0
+        CLC
+        RETURN
+70$:    MOV     (SP),R1
+        CALL    $UNLPG
+75$:    TST     (SP)+
+        MOV     #VE.BAD,R0
+        SEC
+        RETURN
+80$:    MOV     #VE.SIZ,R0
+        SEC
+        RETURN
+
+; VLOCK - map and lock one allocated handle.
+;
+; Input: R0=zero for read, nonzero for write; R1=payload VADDR.
+; Output: C clear/R0=REAL, or C set/R0=VE.*.  Write intent marks the
+;         VMLIB page dirty before returning the REAL mapping.
+;
+        .ENABL  LSB
+VLOCK::
+        BIT     #VI.INI,VMIFLG
+        BEQ     85$
+        MOV     R0,-(SP)        ; retain intent across $CVLOK
+        MOV     R1,-(SP)
+        CALL    $CVLOK
+        BCS     75$
+        CMP     VH.TAG(R0),#VH.M64
+        BEQ     15$
+        CMP     VH.TAG(R0),#VH.M12
+        BEQ     15$
+        CMP     VH.TAG(R0),#VH.MPG
+        BNE     70$
+15$:
+        CMP     VH.STA(R0),#VH.ALC
+        BNE     70$
+;       CALL    VLDBG           ; temporary post-lock balance trace
+        TST     4(SP)           ; saved caller read/write intent
+        BEQ     60$
+        MOV     R0,-(SP)
+        MOV     2(SP),R1
+        CALL    $WRMPG
+        BCS     65$
+        MOV     (SP)+,R0
+        BR      60$
+65$:    TST     (SP)+        ; Discard REAL address before unlock path
+        BR      70$
+60$:
+        MOV     (SP),R1
+        TST     (SP)+
+        TST     (SP)+
+        CLC
+        RETURN
+70$:    MOV     (SP),R1
+        CALL    $UNLPG
+75$:
+        TST     (SP)+
+        TST     (SP)+
+80$:    MOV     #VE.BAD,R0
+        SEC
+        RETURN
+85$:    MOV     #VE.NIN,R0
+        SEC
+        RETURN
+
+; VUNLOCK - page-management wrapper for allocated VADDRs.
+;
+        .ENABL  LSB
+VUNLOCK::
+        BIT     #VI.INI,VMIFLG
+        BNE     10$
+        MOV     #VE.NIN,R0
+        SEC
+        RETURN
+10$:
+;       CALL    VUDBG           ; temporary pre-unlock balance trace
+        CALL    $UNLPG
+        RETURN
+
+; VFREE - return one unlocked payload VADDR to VALLOC.
+;
+; Input: R1=payload VADDR. Output: C clear/R0=0, or C set/R0=VE.*.
+;
+        .ENABL  LSB
+VFREE::
+        .IF DF VMTRC
+        MOV     R1,VTVA
+        MOV     (SP),VTPC
+        .MSG    <"VFR va=%P pc=%P">,<VTVA,VTPC>
+        .ENDC
+        BIT     #VI.INI,VMIFLG
+        BNE     2$
+        JMP     85$
+2$:     TST     R1
+        BNE     3$
+        JMP     80$
+3$:     MOV     R1,-(SP)
+        MOV     (SP),R1
+        CALL    $CVLOK
+        BCC     4$
+        JMP     70$
+4$:     CMP     VH.TAG(R0),#VH.M64
+        BEQ     12$
+        CMP     VH.TAG(R0),#VH.M12
+        BEQ     30$
+        CMP     VH.TAG(R0),#VH.MPG
+        BEQ     38$
+        BR      65$
+12$:
+        TST     VH.STA(R0)
+        BEQ     60$
+        CMP     VH.STA(R0),#VH.ALC
+        BNE     65$
+        MOV     R0,R2
+        MOV     #VM.USZ/2,R3
+20$:    CLR     (R2)+
+        SOB     R3,20$
+        MOV     VMFH64,(R0)
+        MOV     #VH.FRE,VH.STA(R0)
+        MOV     (SP),VMFH64
+        DEC     VMLIVE
+        DEC     VML64
+        INC     VMFREE
+        CALL    VMIFRE
+        MOV     (SP),R1
+        CALL    $WRMPG
+        CALL    $UNLPG
+        TST     (SP)+
+        CLR     R0
+        CLC
+        RETURN
+30$:    TST     VH.STA(R0)
+        BEQ     60$
+        CMP     VH.STA(R0),#VH.ALC
+        BNE     65$
+        MOV     R0,R2
+        MOV     #VM.U128/2,R3
+35$:    CLR     (R2)+
+        SOB     R3,35$
+        MOV     VMFH12,(R0)
+        MOV     #VH.FRE,VH.STA(R0)
+        MOV     (SP),VMFH12
+        DEC     VMLIVE
+        DEC     VML12
+        INC     VMF12
+        CALL    VMIFRE
+        MOV     (SP),R1
+        CALL    $WRMPG
+        CALL    $UNLPG
+        TST     (SP)+
+        CLR     R0
+        CLC
+        RETURN
+38$:    TST     VH.STA(R0)
+        BEQ     60$
+        CMP     VH.STA(R0),#VH.ALC
+        BNE     65$
+        MOV     R0,R2
+        MOV     #VM.UPG/2,R3
+39$:    CLR     (R2)+
+        SOB     R3,39$
+        MOV     VMFHPG,(R0)
+        MOV     #VH.FRE,VH.STA(R0)
+        MOV     (SP),VMFHPG
+        DEC     VMLIVE
+        DEC     VMLPG
+        INC     VMFPG
+        CALL    VMIFRE
+        MOV     (SP),R1
+        CALL    $WRMPG
+        CALL    $UNLPG
+        TST     (SP)+
+        CLR     R0
+        CLC
+        RETURN
+60$:    MOV     #VE.DBL,R2
+        BR      67$
+65$:    MOV     #VE.BAD,R2
+67$:    MOV     (SP),R1
+        CALL    $UNLPG
+        MOV     R2,R0
+70$:    TST     (SP)+
+        SEC
+        RETURN
+80$:    MOV     #VE.BAD,R0
+        SEC
+        RETURN
+85$:    MOV     #VE.NIN,R0
+        SEC
+        RETURN
+
+; VMLEAN omits VMSTAT and VMWALK for clients that do not report allocator
+; state (RSXTERM: the code sits in an overlay with no room to spare).
+        .IF NDF VMLEAN
+; VMSTAT - snapshot counters and independently walk the free list.
+;
+; Input: R0=&VMS.SIZ-byte resident caller buffer. Output: buffer filled.
+; The walk never dirty-marks free pages.
+;
+        .ENABL  LSB
+VMSTAT::
+        MOV     R1,-(SP)
+        MOV     R2,-(SP)
+        MOV     R3,-(SP)
+        MOV     R4,-(SP)
+        MOV     R5,-(SP)
+        MOV     R0,R5
+        MOV     VMIFLG,VMS.FLG(R5)
+        MOV     VMAREN,VMS.ARE(R5)
+        MOV     VMA12,VMS.A12(R5)
+        MOV     VMFREE,VMS.FRE(R5)
+        MOV     VMF12,VMS.F12(R5)
+        MOV     VMLIVE,VMS.LIV(R5)
+        MOV     VMHIGH,VMS.HIW(R5)
+        MOV     VMALCT,VMS.ALC(R5)
+        MOV     VMALCT+2,VMS.ALC+2(R5)
+        MOV     VMFRCT,VMS.RLS(R5)
+        MOV     VMFRCT+2,VMS.RLS+2(R5)
+        MOV     VMAPG,VMS.APG(R5)
+        MOV     VMFPG,VMS.FPG(R5)
+        CLR     VMS.ERR(R5)
+        MOV     VMFH64,R1
+        MOV     #VMAREN,R2
+        MOV     #VMFREE,R3
+        MOV     #VML64,R4
+        MOV     #VH.M64,R0
+        CALL    VMWALK
+        BCC     10$
+        CMP     R0,#2
+        BNE     5$
+        BIS     #VS.C64,VMS.FLG(R5)
+        BR      6$
+5$:    BIS     #VS.L64,VMS.FLG(R5)
+6$:
+        INC     VMS.ERR(R5)
+10$:    MOV     VMFH12,R1
+        MOV     #VMA12,R2
+        MOV     #VMF12,R3
+        MOV     #VML12,R4
+        MOV     #VH.M12,R0
+        CALL    VMWALK
+        BCC     20$
+        CMP     R0,#2
+        BNE     15$
+        BIS     #VS.C12,VMS.FLG(R5)
+        BR      16$
+15$:   BIS     #VS.L12,VMS.FLG(R5)
+16$:
+        INC     VMS.ERR(R5)
+20$:    MOV     VMFHPG,R1
+        MOV     #VMAPG,R2
+        MOV     #VMFPG,R3
+        MOV     #VMLPG,R4
+        MOV     #VH.MPG,R0
+        CALL    VMWALK
+        BCC     25$
+        CMP     R0,#2
+        BNE     21$
+        BIS     #VS.CPG,VMS.FLG(R5)
+        BR      22$
+21$:    BIS     #VS.LPG,VMS.FLG(R5)
+22$:
+        INC     VMS.ERR(R5)
+25$:    MOV     R5,R0
+        MOV     (SP)+,R5
+        MOV     (SP)+,R4
+        MOV     (SP)+,R3
+        MOV     (SP)+,R2
+        MOV     (SP)+,R1
+        CLC
+        RETURN
+
+; VMWALK - independently validate one internal free list.  All arguments
+; are allocator-private; VALLOC callers never see a class or a free head.
+; In: R1=head VADDR, R2=&arena count, R3=&free count, R4=&live count,
+;     (SP)=expected prefix magic.  Out: carry clear if list/counts agree.
+        .ENABL  LSB
+VMWALK:
+        MOV     R0,-(SP)
+        MOV     R5,-(SP)
+        CLR     R5
+10$:    TST     R1
+        BEQ     40$
+        MOV     (R2),R0
+        ; class slot count follows the expected magic on the caller stack.
+        CMP     2(SP),#VH.MPG
+        BEQ     20$
+        CMP     2(SP),#VH.M64
+        BNE     15$
+        ASL     R0
+        ASL     R0
+        ASL     R0
+        BR      20$
+15$:    ASL     R0
+        ASL     R0
+20$:    CMP     R5,R0
+        BHIS    60$
+        MOV     R1,-(SP)
+        CALL    $CVLOK
+        BCS     55$
+        CMP     VH.TAG(R0),4(SP)
+        BNE     50$
+        TST     VH.STA(R0)
+        BNE     50$
+        MOV     (R0),R1
+        CALL    $UNLPG
+        TST     (SP)+
+        INC     R5
+        BR      10$
+40$:    CMP     R5,(R3)
+        BNE     65$
+        MOV     (R2),R0
+        CMP     2(SP),#VH.MPG
+        BEQ     46$
+        CMP     2(SP),#VH.M64
+        BNE     45$
+        ASL     R0
+        ASL     R0
+        ASL     R0
+        BR      46$
+45$:    ASL     R0
+        ASL     R0
+46$:    ADD     (R4),R5
+        CMP     R5,R0
+        BNE     65$
+        MOV     (SP)+,R5
+        TST     (SP)+
+        CLC
+        RETURN
+50$:    CALL    $UNLPG
+55$:    TST     (SP)+
+60$:    MOV     (SP)+,R5
+        TST     (SP)+
+        MOV     #1,R0
+        SEC
+        RETURN
+65$:    MOV     (SP)+,R5
+        TST     (SP)+
+        MOV     #2,R0
+        SEC
+        RETURN
+
+        .ENDC
+
+; Internal counter helpers.  R0-R5 and caller carry are otherwise irrelevant.
+
+        .ENABL  LSB
+VMHWM:
+        CMP     VMHIGH,VMLIVE
+        BHIS    90$
+        MOV     VMLIVE,VMHIGH
+90$:    RETURN
+
+        .ENABL  LSB
+VMIALC:
+        INC     VMALCT
+        BNE     90$
+        INC     VMALCT+2
+90$:    RETURN
+
+        .ENABL  LSB
+VMIFRE:
+        INC     VMFRCT
+        BNE     90$
+        INC     VMFRCT+2
+90$:    RETURN
+
+; Temporary VLOCK/VUNLOCK accounting diagnostics.  Keep the calls, staging
+; words, .MCALL, and routines commented in normal builds.  VLDBG records the
+; post-$CVLOK count; VUDBG records the pre-$UNLPG count.  A VUDBG count of
+; zero proves an unmatched unlock that would underflow P$GLOK to 377.
+;
+; Enable with:
+;
+;       .MCALL  .MSG
+;
+;       .ENABL  LSB
+;VLDBG:
+;       MOV     R0,-(SP)
+;       MOV     R1,-(SP)
+;       MOV     R2,-(SP)
+;       MOV     R3,-(SP)
+;       MOV     R1,VLVA
+;       MOV     16(SP),VLPC     ; VLOCK caller; intent/VADDR are also stacked
+;       CLR     VLCNT
+;       CALL    $FNDPG
+;       BCS     10$
+;       BISB    P$GLOK(R0),VLCNT
+;       BR      20$
+;10$:   MOV     #377,VLCNT
+;20$:   MOV     R4,-(SP)
+;       MOV     R5,-(SP)
+;       .MSG    <"VLK va=%P cnt=%P pc=%P">,<VLVA,VLCNT,VLPC>
+;       MOV     (SP)+,R5
+;       MOV     (SP)+,R4
+;       MOV     (SP)+,R3
+;       MOV     (SP)+,R2
+;       MOV     (SP)+,R1
+;       MOV     (SP)+,R0
+;90$:   RETURN
+;
+;       .ENABL  LSB
+;VUDBG:
+;       MOV     R0,-(SP)
+;       MOV     R1,-(SP)
+;       MOV     R2,-(SP)
+;       MOV     R3,-(SP)
+;       MOV     R1,VLVA
+;       MOV     12(SP),VLPC     ; VUNLOCK caller with CALL linkage
+;       CLR     VLCNT
+;       CALL    $FNDPG
+;       BCS     10$
+;       BISB    P$GLOK(R0),VLCNT
+;       BR      20$
+;10$:   MOV     #377,VLCNT
+;20$:   MOV     R4,-(SP)
+;       MOV     R5,-(SP)
+;       .MSG    <"VUL va=%P cnt=%P pc=%P">,<VLVA,VLCNT,VLPC>
+;       MOV     (SP)+,R5
+;       MOV     (SP)+,R4
+;       MOV     (SP)+,R3
+;       MOV     (SP)+,R2
+;       MOV     (SP)+,R1
+;       MOV     (SP)+,R0
+;90$:   RETURN
+
+        .END

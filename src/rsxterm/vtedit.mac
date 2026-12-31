@@ -1,0 +1,222 @@
+; vtedit.mac -- erasing and editing
+;
+; ED, EL, ICH, DCH, IL, DL and the screen-array shifts under them.
+
+	.TITLE	VTEDIT
+	.SBTTL	RSXTERM VT edit
+	.IDENT	/V0.02/
+	.LIBRARY	/LB:[1,1]BQTMAC/
+	.INCLUDE	/vtdef.mac/
+
+	.PSECT	VTCOD,I,RO
+
+; ; VPERAS -- ED (CSI J) and EL (CSI K).
+; ; In:  R0 = the final byte, R3 = Ps (0 to the end, 1 from the start, 2 all),
+; ;      VPSEL nonzero for the selective forms (CSI ? J, CSI ? K).
+; ; The range is [R1,R2) in the screen array.  Erased cells keep only their
+; ; line attribute, except that rows ED erases completely go back to single
+; ; width, as on a VT (not with selective erase).  Uses R0-R2, R4, R5.
+; Clear CSI J/K ranges without moving the live cursor.
+	.ENABL	LSB
+VPERAS::
+	CMP	R3,#2			; only 0, 1 and 2 are known
+	BHI	90$
+	CMP	R0,#'J			; ED or EL?
+	BNE	40$
+	MOV	#1,DRALL		; ED: repaint everything
+	MOV	ROWS,R0			; R2 = one past the last cell
+	MUL	#ROWBYT,R0
+	ADD	#SCREEN,R1
+	MOV	R1,R2			; of the screen
+	MOV	#SCREEN,R1		; R1 = its first cell
+	TST	R3			; Ps = 0?
+	BNE	20$
+	MOV	CURPTR,R1		; from the cursor to the end
+	BR	60$
+20$:	CMP	R3,#1			; Ps = 1?
+	BNE	60$
+	MOV	CURPTR,R2		; from the start through the
+	ADD	#CELSIZ,R2		; cursor cell; else all
+	BR	60$
+40$:	MOV	VTROW,R0		; EL: only this row changes
+	BISB	#DRDIRT,DRROWS(R0)
+	MOV	CURPTR,R1		; R1 = the start of the row
+	MOV	VTCOL,R0
+	ASL	R0
+	SUB	R0,R1
+	MOV	COLS,R2			; R2 = its end
+	ASL	R2
+	ADD	R1,R2
+	TST	R3			; Ps = 0: from the cursor
+	BNE	50$
+	MOV	CURPTR,R1
+	BR	70$
+50$:	CMP	R3,#1			; Ps = 1: through the cursor
+	BNE	70$
+	MOV	CURPTR,R2
+	ADD	#CELSIZ,R2
+	BR	70$
+60$:	TST	VPSEL			; ED: selective erase keeps them
+	BNE	70$
+	MOV	#SCREEN,R0		; R0 = the next row
+62$:	MOV	R0,R4			; R4 = this one
+	ADD	#ROWBYT,R0
+	CMP	R4,R1			; does the range start after it?
+	BLO	64$
+	MOV	COLS,R5
+	ASL	R5
+	ADD	R4,R5			; R5 = the end of its visible cells
+	CMP	R5,R2			; the range ends inside it, or before
+	BHI	70$
+	MOV	COLS,R5
+63$:	BIC	#VPLNM,(R4)+		; a whole row: single width
+	SOB	R5,63$
+64$:	CMP	R0,R2
+	BLO	62$
+; ; VPERNG -- erase the cells [R1,R2) as an erasure does (ECH comes in here).
+VPERNG::
+70$:	CLR	VPWRAP			; cancels a pending wrap
+	TST	CLRON			; color in use?
+	BEQ	80$
+	JSR	PC,CLERAB		; cell colors: CLCUR bg
+80$:	CMP	R1,R2			; cell by cell to R2
+	BHIS	90$
+	TST	VPSEL			; selective erase?
+	BEQ	85$
+	BIT	#VPPBIT,(R1)		; yes: skip protected cells
+	BNE	86$
+85$:	BIC	#^C<VPLNM>,(R1)		; drop everything but the line
+	BIS	#40,(R1)		; attribute, leaving a space
+86$:	TST	(R1)+			; next cell
+	BR	80$
+90$:	CLR	VPSEL			; the selective flag is one shot
+	RTS	PC
+
+; ; VPEDIT -- ICH (@), DCH (P), IL (L) and DL (M).
+; ; In: R0 = the final byte, R3 = the count, at least 1.
+; ; VPCHFT and VPLSFT take R2 = the count and R3 = 1 to insert, 0 to delete.
+; Dispatch ICH/DCH or IL/DL. Count R3 is already defaulted to one.
+	.ENABL	LSB
+VPEDIT::
+	CLR	VPWRAP
+	MOV	R3,R2			; R2 = count
+	CLR	R3			; R3 = delete, unless ...
+	CMP	R0,#'@			; ICH
+	BNE	10$
+	INC	R3			; ... it inserts characters
+	BR	VPCHFT
+10$:	CMP	R0,#'P			; DCH
+	BNE	20$
+	BR	VPCHFT			; delete characters
+20$:	CMP	R0,#'L			; IL
+	BNE	30$
+	INC	R3			; inserts lines
+30$:	JSR	PC,VPMARG		; IL and DL work only with the
+	CMP	VTROW,R4		; cursor inside the margins
+	BLO	90$
+	CMP	VTROW,R5
+	BHIS	90$
+	MOV	VTROW,R4		; and shift from the cursor row
+	BR	VPLSFT			; down to the lower margin
+90$:	RTS	PC
+
+; Shift within the visible portion of the cursor row.
+; ; VPCHFT -- shift the rest of the cursor row by R2 cells (ICH, DCH).
+	.ENABL	LSB
+VPCHFT::
+	TST	CLRON			; the color list moves too
+	BEQ	5$
+	JSR	PC,CLCSFT
+5$:	MOV	VTROW,R0		; this row needs redrawing
+	BISB	#DRDIRT,DRROWS(R0)
+	MOV	CURPTR,R0		; R0 = the cursor cell
+	MOV	COLS,R1			; R1 = one past the row's end
+	SUB	VTCOL,R1
+	ASL	R1
+	ADD	R0,R1
+	ASL	R2			; the count in bytes
+	BR	VPSHFT			; the common shift
+
+; Shift rows R4 through R5 exclusive by R2 lines, inserting if R3 set.
+; ; VPLSFT -- shift rows R4 to R5 (exclusive) by R2 lines; R3 = 1 inserts.
+	.ENABL	LSB
+VPLSFT::
+	MOV	R5,R0			; no more lines than the region
+	SUB	R4,R0
+	CMP	R2,R0
+	BLOS	10$
+	MOV	R0,R2			; has
+10$:	TST	CLRON			; the color lists move too
+	BEQ	15$
+	JSR	PC,CLLSFT
+15$:	MOV	#1,DRALL		; redraw the whole window
+	MOV	R2,R0			; the count in bytes
+	MUL	#ROWBYT,R0
+	MOV	R1,R2			; keep it in R2
+	MUL	#ROWBYT,R5		; R1 = the end offset,
+	MOV	R4,R1			; R0 = the start offset
+	MUL	#ROWBYT,R1
+	MOV	R1,R0
+	ADD	#SCREEN,R0		; as screen addresses
+	MOV	R5,R1
+	ADD	#SCREEN,R1
+	BR	VPSHFT
+
+; ; VPSHFT -- the shift itself, on the screen array.
+; ; In: R0 = first byte, R1 = one past the last, R2 = bytes to shift by,
+; ;     R3 nonzero to insert (move up), zero to delete (move down).
+; Shift [R0,R1) by at most R2 bytes. Insert right if R3 is set.
+; Copy in the overlap-safe direction, then blank the vacated cells.
+	.ENABL	LSB
+VPSHFT:
+	MOV	R1,R4			; R4 = the length of the range
+	SUB	R0,R4
+	CMP	R2,R4			; shifting by all of it (or
+	BLOS	10$
+	MOV	R4,R2			; more) just blanks it
+10$:	TST	R2
+	BEQ	90$			; nothing to do
+	TST	R3			; insert or delete?
+	BNE	40$
+	MOV	R0,R4			; delete: copy from R0+count
+	ADD	R2,R4
+20$:	CMP	R4,R1			; down to R0, low to high
+	BHIS	30$
+	MOV	(R4)+,(R0)+
+	BR	20$
+30$:	MOV	#40,(R0)+		; then blank the tail
+	CMP	R0,R1
+	BLO	30$
+	BR	90$
+40$:	MOV	R1,R4			; insert: copy up, high to low,
+	SUB	R2,R4			; so nothing is overwritten
+50$:	CMP	R4,R0
+	BLOS	60$
+	MOV	-(R4),-(R1)		; before it has been moved
+	BR	50$
+60$:	MOV	#40,(R0)+		; then blank the gap at R0
+	CMP	R0,R1
+	BLO	60$
+90$:	RTS	PC
+
+; REP (CSI b): the last graphic R3 more times, not past the end of the row
+; (xterm goes on to the next).  In the core because PUTCHAR may load the color
+; overlay.
+	.ENABL	LSB
+VPREP::
+	TST	VPLAST
+	BEQ	90$
+	MOV	COLS,R2
+	SUB	VTCOL,R2
+	CMP	R3,R2
+	BLOS	10$
+	MOV	R2,R3
+10$:	MOV	R3,-(SP)
+	JSR	PC,VPLNR
+	MOV	VPLAST,R0
+	JSR	PC,PUTCHAR
+	MOV	(SP)+,R3
+	SOB	R3,10$
+90$:	RTS	PC
+
+	.END

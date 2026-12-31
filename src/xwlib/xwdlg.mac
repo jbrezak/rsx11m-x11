@@ -1,0 +1,184 @@
+; XWDLG.MAC -- Dialog box: a caller-drawn body, a separator and a button row.
+; Reentrant, code only. The caller owns the dialog block (XWK$ in X11.MLB).
+; See doc/xwlib.md 11.2. The block's button fields sit where XWG$'s do, so the
+; drawing, pointer and key routines are the XWMSG ones.
+;
+; XWDLAY  R0 = dialog block. From the buttons present (XK.FLG: XKBOK, XKBCAN,
+;         XKBHLP), the body size (XK.BDW, XK.BDH) and the font fields (XK.WFN,
+;         XK.LH, XK.ASC, XK.BTW, XK.CHW) computes the window size (XK.W, XK.H),
+;         the body's left and top (XK.BX, XK.BY0: XGMAR, 10), the separator and
+;         button row tops, the equal button size and each button's left, and
+;         the default button (XK.DEF, kept if it names a present button, else
+;         OK,
+;         else Cancel, else Help). Clears the words XWG$ uses for its message
+;         and symbol, so the XWMSG routines draw none. C set (nothing changed)
+;         if
+;         no button is present. All registers are preserved. No I/O.
+;
+; XWDDRW  = XWGDRW: draws the separator and the buttons present (the default
+; one
+;         outlined, in the states XK.FO, FC, FH). R0 = frame descriptor, R1 =
+;         Motif block, R2 = dialog block. The body is drawn by the caller (a
+;         tab
+;         view: XWTDRW).
+; XWDEVT  = XWGEVT: R0 = block, R1 = x, R2 = y, R3 = XQEDN, XQEMV or XQEUP;
+;         returns R0 = the button activated (XKBOK, XKBCAN, XKBHLP or 0) and
+;         R1 = the buttons to redraw.
+; XWDKEY  = XWGKEY: R0 = block, R1 = 0 (Return), 1 (Escape) or 2 (F1); returns
+;         R0 = the button that key activates, or 0.
+
+	.TITLE	XWDLG dialog box
+	.IDENT	/V0.01/
+	.LIBRARY	/SY:[X11]X11.MLB/
+	.MCALL	XWK$, XWG$
+	XWK$
+	XWG$
+	.PSECT	XWCODE,I,RO
+
+	.ENABL	LSB
+XWDLAY::
+	MOV	R5,-(SP)
+	MOV	R4,-(SP)
+	MOV	R3,-(SP)
+	MOV	R2,-(SP)
+	MOV	R1,-(SP)
+	MOV	R0,-(SP)
+	MOV	R0,R5
+	MOV	XK.FLG(R5),R3
+	BIC	#^C7,R3
+	BNE	2$
+	JMP	95$
+2$:
+	CLR	XK.KND(R5)		; the XWG$ message and symbol words stay zero
+	CLR	XK.RS0(R5)
+	CLR	XK.RS1(R5)
+	CLR	32.(R5)
+	CLR	34.(R5)
+	CLR	36.(R5)
+	MOV	R5,R0
+	ADD	#70.,R0
+	MOV	#6,R1
+4$:
+	CLR	(R0)+
+	SOB	R1,4$
+	MOV	XK.DEF(R5),R0		; the default button
+	BEQ	10$
+	BIT	R0,R3
+	BNE	40$
+10$:
+	MOV	#XKBOK,R0
+	BIT	R0,R3
+	BNE	40$
+	MOV	#XKBCAN,R0
+	BIT	R0,R3
+	BNE	40$
+	MOV	#XKBHLP,R0
+40$:
+	MOV	R0,XK.DEF(R5)
+	MOV	#XGMAR,XK.BX(R5)
+	MOV	#XGMAR,XK.BY0(R5)
+	MOV	XK.BDH(R5),R0
+	ADD	#XGMAR+XGMAR,R0
+	MOV	R0,XK.SPY(R5)
+	ADD	#2+XGMAR,R0
+	MOV	R0,XK.BY(R5)		; R0 = the button row top
+; The buttons: size, and how many.
+	MOV	XK.CHW(R5),R1
+	ASL	R1
+	MOV	R1,R2
+	ASL	R1
+	ADD	R2,R1			; R1 = 6 characters
+	MOV	XK.BTW(R5),R2
+	CMP	R2,R1
+	BHIS	50$
+	MOV	R1,R2
+50$:
+	ADD	#XGMAR+XGMAR,R2
+	MOV	R2,XK.BW(R5)		; R2 = button width
+	MOV	XK.LH(R5),R1
+	ADD	#XGMAR,R1
+	MOV	R1,XK.BHT(R5)
+	ADD	R1,R0
+	ADD	#XGMAR,R0
+	MOV	R0,XK.H(R5)
+	CLR	R4			; R4 = buttons
+	BIT	#XKBOK,R3
+	BEQ	60$
+	INC	R4
+60$:
+	BIT	#XKBCAN,R3
+	BEQ	64$
+	INC	R4
+64$:
+	BIT	#XKBHLP,R3
+	BEQ	68$
+	INC	R4
+68$:
+	MOV	R4,R0
+	CLR	R1
+70$:
+	ADD	R2,R1
+	ADD	#XGMAR,R1
+	SOB	R0,70$
+	SUB	#XGMAR,R1		; R1 = the width of the row
+	MOV	XK.BDW(R5),R0
+	CMP	R1,R0
+	BLOS	80$
+	MOV	R1,R0
+80$:
+	ADD	#XGMAR+XGMAR,R0
+	MOV	R0,XK.W(R5)
+	SUB	R1,R0
+	ASR	R0			; R0 = left of the first button
+	CLR	XK.XOK(R5)
+	CLR	XK.XCN(R5)
+	CLR	XK.XHP(R5)
+	BIT	#XKBOK,R3
+	BEQ	82$
+	MOV	R0,XK.XOK(R5)
+	ADD	R2,R0
+	ADD	#XGMAR,R0
+82$:
+	BIT	#XKBCAN,R3
+	BEQ	84$
+	MOV	R0,XK.XCN(R5)
+	ADD	R2,R0
+	ADD	#XGMAR,R0
+84$:
+	BIT	#XKBHLP,R3
+	BEQ	90$
+	MOV	R0,XK.XHP(R5)
+90$:
+	MOV	(SP)+,R0
+	MOV	(SP)+,R1
+	MOV	(SP)+,R2
+	MOV	(SP)+,R3
+	MOV	(SP)+,R4
+	MOV	(SP)+,R5
+	CLC
+	RTS	PC
+95$:
+	MOV	(SP)+,R0
+	MOV	(SP)+,R1
+	MOV	(SP)+,R2
+	MOV	(SP)+,R3
+	MOV	(SP)+,R4
+	MOV	(SP)+,R5
+	SEC
+	RTS	PC
+
+; The rest are the XWMSG routines: the block's button fields have the same
+; offsets.
+	.ENABL	LSB
+XWDDRW::
+	JMP	XWGDRW
+
+	.ENABL	LSB
+XWDEVT::
+	JMP	XWGEVT
+
+	.ENABL	LSB
+XWDKEY::
+	JMP	XWGKEY
+
+	.END

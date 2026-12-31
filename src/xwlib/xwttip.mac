@@ -1,0 +1,649 @@
+; XWTTIP.MAC -- Tooltip: the state machine and the tip window.
+; Reentrant, code only. All state lives in the caller's tip block (XWU$, XU.*)
+; and the frame descriptor (XWN$). The library reads no clock and starts no
+; timer: the state routines return what the client should do.
+;
+; XWTTMV  R0 = tip block, R1 = target id under the pointer (0 for none), R2 and
+;         R3 = pointer x and y on the root. Returns R0 = action (XUANON, XUASHW,
+;         XUAHID), R1 = ticks, R2 = timer command (XUMKEP, XUMARM with R1
+;         ticks, XUMCAN). Clobbers R0-R3.
+; XWTTPR  R0 = tip block. A button or key press, a scroll, a menu or dialog:
+;         hide the tip, suppress the current target. Returns as XWTTMV.
+; XWTTLV  R0 = tip block. The pointer left the window. Returns as XWTTMV.
+; XWTTTO  R0 = tip block. The mark time expired. Returns as XWTTMV.
+; XWTTDR  R0 = frame descriptor, R1 = tip block. Lays out XU.TXT, places the tip
+;         beside the pointer and draws it in an override-redirect, save-under
+;         window (replacing one already shown). C set on failure. Clobbers
+;         R0-R5.
+; XWTTHD  R0 = frame descriptor, R1 = tip block. Removes the window. C set on
+;         failure. XWTTEN is the same entry, for the client's shutdown.
+;
+; Text: lines split by LF. In line 1 a TAB splits the title (left, XU.GCT) from
+; the kind (right, XU.GCD). In every other line a TAB splits the label (left,
+; XU.GCD) from the value (right, XU.GCT). A line without a TAB is all left side.
+
+	.TITLE	XWTTIP tooltip
+	.IDENT	/V0.01/
+	.LIBRARY	/SY:[X11]X11.MLB/
+	.MCALL	XWN$, XWU$
+	XWN$
+	XWU$
+	.PSECT	XWCODE,I,RO
+
+; The frame of XWTTDR: parameter block 0-31, values 32-47, four rectangles
+; 48-79, then line count, widest label, widest value, widest row in characters,
+; the baseline, the text pointer and count, the line length and tab offset.
+TDNL	= 80.
+TDWL	= 82.
+TDWV	= 84.
+TDMC	= 86.
+TDYC	= 88.
+TDTP	= 90.
+TDTL	= 92.
+TDLN	= 94.
+TDTB	= 96.
+TDFRM	= 98.
+TDDSC	= 98.
+TDBLK	= 100.
+PADX	= 10.			; border 1, bevel 1, padding 8
+PADY	= 7.			; border 1, bevel 1, padding 5
+GAPC	= 2.			; characters between a label and its value
+
+; Common returns. R0 = action, R1 = ticks, R2 = timer command.
+	.ENABL	LSB
+XWTTMV::
+	MOV	R2,XU.PX(R0)
+	MOV	R3,XU.PY(R0)
+	MOV	XU.ST(R0),R2
+	BEQ	10$
+	CMP	R2,#XUARM
+	BEQ	20$
+	CMP	R2,#XUSHN
+	BEQ	30$
+	TST	R1			; grace: any target shows at once
+	BEQ	91$
+	BR	60$
+10$:
+	TST	R1			; idle
+	BNE	12$
+	CLR	XU.SUP(R0)
+	CLR	XU.ID(R0)
+	BR	91$
+12$:
+	CMP	R1,XU.SUP(R0)
+	BEQ	91$
+	CLR	XU.SUP(R0)
+	BR	50$
+20$:
+	CMP	R1,XU.ID(R0)		; armed
+	BEQ	91$
+	TST	R1
+	BNE	50$
+	BR	70$
+30$:
+	CMP	R1,XU.ID(R0)		; shown
+	BEQ	91$
+	TST	R1
+	BNE	60$
+	BR	80$
+50$:
+	MOV	R1,XU.ID(R0)		; arm the delay over a target
+	MOV	#XUARM,XU.ST(R0)
+	MOV	XU.DLY(R0),R1
+	MOV	#XUMARM,R2
+	CLR	R0
+	RTS	PC
+60$:
+	MOV	R1,XU.ID(R0)		; show at once, for the duration
+	MOV	#XUSHN,XU.ST(R0)
+	MOV	XU.DUR(R0),R1
+	MOV	#XUMARM,R2
+	MOV	#XUASHW,R0
+	RTS	PC
+70$:
+	CLR	XU.ID(R0)		; armed over nothing now: idle, cancel
+	CLR	XU.ST(R0)
+	MOV	#XUMCAN,R2
+	CLR	R0
+	RTS	PC
+80$:
+	CLR	XU.ID(R0)		; hide, then the grace interval
+	MOV	#XUGRC,XU.ST(R0)
+	MOV	XU.GRC(R0),R1
+	MOV	#XUMARM,R2
+	MOV	#XUAHID,R0
+	RTS	PC
+91$:
+	CLR	R0
+	CLR	R1
+	CLR	R2
+	RTS	PC
+
+	.ENABL	LSB
+XWTTPR::
+	MOV	XU.ID(R0),XU.SUP(R0)
+	MOV	XU.ST(R0),R1
+	CLR	XU.ST(R0)
+	CLR	R0
+	CLR	R2
+	TST	R1
+	BEQ	90$
+	MOV	#XUMCAN,R2
+	CMP	R1,#XUSHN
+	BNE	90$
+	MOV	#XUAHID,R0
+90$:
+	CLR	R1
+	RTS	PC
+
+	.ENABL	LSB
+XWTTLV::
+	MOV	XU.ST(R0),R1
+	CLR	XU.ID(R0)
+	CLR	XU.SUP(R0)
+	CMP	R1,#XUARM
+	BEQ	70$
+	CMP	R1,#XUSHN
+	BEQ	80$
+	CLR	R0
+	CLR	R1
+	CLR	R2
+	RTS	PC
+70$:
+	CLR	XU.ST(R0)
+	MOV	#XUMCAN,R2
+	CLR	R0
+	CLR	R1
+	RTS	PC
+80$:
+	MOV	#XUGRC,XU.ST(R0)
+	MOV	XU.GRC(R0),R1
+	MOV	#XUMARM,R2
+	MOV	#XUAHID,R0
+	RTS	PC
+
+	.ENABL	LSB
+XWTTTO::
+	MOV	XU.ST(R0),R1
+	CMP	R1,#XUARM
+	BEQ	20$
+	CMP	R1,#XUSHN
+	BEQ	30$
+	CMP	R1,#XUGRC
+	BNE	90$
+	CLR	XU.ST(R0)		; the grace interval is over
+90$:
+	CLR	R0
+	CLR	R1
+	CLR	R2
+	RTS	PC
+20$:
+	MOV	#XUSHN,XU.ST(R0)	; the delay ran out: show
+	MOV	XU.DUR(R0),R1
+	MOV	#XUMARM,R2
+	MOV	#XUASHW,R0
+	RTS	PC
+30$:
+	CLR	XU.ST(R0)		; the duration ran out: hide, stay away
+	MOV	XU.ID(R0),XU.SUP(R0)
+	CLR	R1
+	CLR	R2
+	MOV	#XUAHID,R0
+	RTS	PC
+
+; One line of text at R3 with R2 bytes left. Out: R0 = length up to LF or the
+; end, R1 = offset of the first TAB (the length if none). R2 and R3 are kept.
+	.ENABL	LSB
+XTLINE:
+	MOV	R2,-(SP)
+	MOV	R3,-(SP)
+	CLR	R1
+10$:
+	TST	R2
+	BEQ	30$
+	MOVB	(R3),R0
+	CMPB	R0,#12
+	BEQ	30$
+	CMPB	R0,#11
+	BNE	20$
+	TST	R1
+	BNE	20$
+	MOV	R3,R1
+20$:
+	INC	R3
+	DEC	R2
+	BR	10$
+30$:
+	MOV	R3,R0
+	SUB	(SP),R0
+	TST	R1
+	BEQ	40$
+	SUB	(SP),R1
+	BR	50$
+40$:
+	MOV	R0,R1
+50$:
+	MOV	(SP)+,R3
+	MOV	(SP)+,R2
+	RTS	PC
+
+; Send the request in R0/R1 through the descriptor's write entry.
+	.MACRO	TDSEND	DSC
+	MOV	DSC(SP),R2
+	JSR	PC,@XWDWR(R2)
+	.ENDM
+
+	.ENABL	LSB
+XWTTDR::
+	MOV	R5,-(SP)
+	MOV	R4,-(SP)
+	MOV	R3,-(SP)
+	MOV	R2,-(SP)
+	MOV	R1,-(SP)
+	MOV	R0,-(SP)
+	SUB	#TDFRM,SP
+	MOV	TDBLK(SP),R4
+	MOV	XU.TXT(R4),R3
+	MOV	XU.LEN(R4),R2
+	CLR	TDNL(SP)
+	CLR	TDWL(SP)
+	CLR	TDWV(SP)
+	CLR	TDMC(SP)
+10$:
+	TST	R2
+	BLE	40$
+	JSR	PC,XTLINE
+	INC	TDNL(SP)
+	MOV	R0,R4			; the line length
+	SUB	R1,R0			; the value length
+	BEQ	12$
+	DEC	R0
+12$:
+	CMP	TDNL(SP),#1
+	BNE	14$
+	ADD	R1,R0			; the title row: title, gap, kind
+	ADD	#GAPC,R0
+	CMP	R0,TDMC(SP)
+	BLOS	16$
+	MOV	R0,TDMC(SP)
+	BR	16$
+14$:
+	CMP	R1,TDWL(SP)
+	BLOS	15$
+	MOV	R1,TDWL(SP)
+15$:
+	CMP	R0,TDWV(SP)
+	BLOS	16$
+	MOV	R0,TDWV(SP)
+16$:
+	INC	R4
+	ADD	R4,R3
+	SUB	R4,R2
+	BR	10$
+40$:
+	TST	TDNL(SP)
+	BNE	42$
+	JMP	95$
+42$:
+	MOV	TDWL(SP),R0
+	ADD	TDWV(SP),R0
+	ADD	#GAPC,R0
+	CMP	R0,TDMC(SP)
+	BLOS	44$
+	MOV	R0,TDMC(SP)
+44$:
+	MOV	TDBLK(SP),R4
+	MOV	TDMC(SP),R1
+	MOV	XU.CW(R4),R0
+	JSR	PC,TDMUL
+	ADD	#2*PADX,R0
+	MOV	R0,XU.W(R4)		; width
+	MOV	TDNL(SP),R1
+	MOV	XU.LH(R4),R0
+	JSR	PC,TDMUL
+	ADD	#2*PADY,R0
+	CMP	TDNL(SP),#1
+	BLOS	46$
+	ADD	#4.,R0
+46$:
+	MOV	R0,XU.H(R4)		; height
+	MOV	TDDSC(SP),R5
+	MOV	XU.PX(R4),R0		; beside the pointer, clear of the cursor
+	ADD	#8.,R0
+	MOV	R0,R1
+	ADD	XU.W(R4),R1
+	CMP	R1,XWDSCW(R5)
+	BLE	48$
+	MOV	XWDSCW(R5),R0
+	SUB	XU.W(R4),R0
+	SUB	#2,R0
+	BGE	48$
+	CLR	R0
+48$:
+	MOV	R0,XU.X(R4)
+	MOV	XU.PY(R4),R0
+	ADD	#16.,R0
+	MOV	R0,R1
+	ADD	XU.H(R4),R1
+	CMP	R1,XWDSCH(R5)
+	BLE	49$
+	MOV	XU.PY(R4),R0		; no room below: above the pointer
+	SUB	XU.H(R4),R0
+	SUB	#8.,R0
+	BGE	49$
+	CLR	R0
+49$:
+	MOV	R0,XU.Y(R4)
+	MOV	XU.WIN(R4),R0		; the window id, allocated once
+	BIS	XU.WIN+2(R4),R0
+	BNE	50$
+	MOV	R5,R0
+	ADD	#XWDIDB,R0
+	CALL	XIDALC
+	BCC	491$
+	JMP	96$
+491$:
+	MOV	TDBLK(SP),R4
+	MOV	R0,XU.WIN(R4)
+	MOV	R1,XU.WIN+2(R4)
+50$:
+	MOV	TDBLK(SP),R4
+	MOV	TDDSC(SP),R5
+	TST	XU.MAP(R4)
+	BEQ	52$
+	MOV	XU.WIN(R4),(SP)		; replace the tip already shown
+	MOV	XU.WIN+2(R4),2(SP)
+	MOV	XWDOBF(R5),R0
+	MOV	SP,R1
+	CLR	R2
+	CALL	XDESTW
+	TDSEND	TDDSC
+	BCC	52$
+	JMP	96$
+52$:
+	MOV	TDBLK(SP),R4
+	MOV	TDDSC(SP),R5
+	MOV	XU.WIN(R4),(SP)		; CreateWindow: override-redirect, save-under
+	MOV	XU.WIN+2(R4),2(SP)
+	MOV	XWDROT(R5),4(SP)
+	MOV	XWDROT+2(R5),6(SP)
+	MOV	XU.X(R4),8.(SP)
+	MOV	XU.Y(R4),10.(SP)
+	MOV	XU.W(R4),12.(SP)
+	MOV	XU.H(R4),14.(SP)
+	CLR	16.(SP)
+	MOV	#1,18.(SP)
+	CLR	20.(SP)
+	CLR	22.(SP)
+	MOV	#^X0E02,24.(SP)		; background, override, save-under, events
+	CLR	26.(SP)
+	MOV	SP,R0
+	ADD	#32.,R0
+	MOV	R0,28.(SP)
+	MOV	#4,30.(SP)
+	MOV	XU.BGP(R4),32.(SP)
+	MOV	XU.BGP+2(R4),34.(SP)
+	MOV	#1,36.(SP)
+	CLR	38.(SP)
+	MOV	#1,40.(SP)
+	CLR	42.(SP)
+	CLR	44.(SP)			; no events: the tip never takes input
+	CLR	46.(SP)
+	MOV	XWDOBF(R5),R0
+	MOV	SP,R1
+	CLR	R2
+	CALL	XCRWIN
+	TDSEND	TDDSC
+	BCC	101$
+	JMP	96$
+101$:
+	MOV	TDBLK(SP),R4
+	MOV	TDDSC(SP),R5
+	MOV	XU.WIN(R4),(SP)
+	MOV	XU.WIN+2(R4),2(SP)
+	MOV	XWDOBF(R5),R0
+	MOV	SP,R1
+	CLR	R2
+	CALL	XMAPW
+	TDSEND	TDDSC
+	BCC	102$
+	JMP	96$
+102$:
+	MOV	TDBLK(SP),R4
+	MOV	#1,XU.MAP(R4)
+	CLR	48.(SP)			; the black border
+	CLR	50.(SP)
+	MOV	XU.W(R4),R0
+	DEC	R0
+	MOV	R0,52.(SP)
+	MOV	XU.H(R4),R0
+	DEC	R0
+	MOV	R0,54.(SP)
+	MOV	#XU.GCB,R3
+	MOV	#1,R2
+	MOV	#XPYREC,R1
+	JSR	PC,TDFIL
+	BCC	103$
+	JMP	96$
+103$:
+	MOV	TDBLK(SP),R4
+	MOV	#1,48.(SP)		; light shadow: top and left
+	MOV	#1,50.(SP)
+	MOV	XU.W(R4),R0
+	SUB	#2,R0
+	MOV	R0,52.(SP)
+	MOV	#1,54.(SP)
+	MOV	#1,56.(SP)
+	MOV	#1,58.(SP)
+	MOV	#1,60.(SP)
+	MOV	XU.H(R4),R0
+	SUB	#2,R0
+	MOV	R0,62.(SP)
+	MOV	#XU.GCL,R3
+	MOV	#2,R2
+	MOV	#XPFREC,R1
+	JSR	PC,TDFIL
+	BCC	104$
+	JMP	96$
+104$:
+	MOV	TDBLK(SP),R4
+	MOV	#1,48.(SP)		; dark shadow: bottom and right
+	MOV	XU.H(R4),R0
+	SUB	#2,R0
+	MOV	R0,50.(SP)
+	MOV	XU.W(R4),R0
+	SUB	#2,R0
+	MOV	R0,52.(SP)
+	MOV	#1,54.(SP)
+	MOV	R0,56.(SP)
+	MOV	#1,58.(SP)
+	MOV	#1,60.(SP)
+	MOV	XU.H(R4),R0
+	SUB	#2,R0
+	MOV	R0,62.(SP)
+	MOV	#XU.GCK,R3
+	MOV	#2,R2
+	MOV	#XPFREC,R1
+	JSR	PC,TDFIL
+	BCC	105$
+	JMP	96$
+105$:
+	MOV	TDBLK(SP),R4		; the text, line by line
+	MOV	XU.TXT(R4),TDTP(SP)
+	MOV	XU.LEN(R4),TDTL(SP)
+	MOV	XU.ASC(R4),R0
+	ADD	#PADY,R0
+	MOV	R0,TDYC(SP)
+	CLR	TDNL(SP)
+60$:
+	TST	TDTL(SP)
+	BLE	95$
+	MOV	TDTP(SP),R3
+	MOV	TDTL(SP),R2
+	JSR	PC,XTLINE
+	MOV	R0,TDLN(SP)
+	MOV	R1,TDTB(SP)
+	MOV	TDTP(SP),R0		; the left side
+	MOV	#PADX,R2
+	MOV	#XU.GCD,R3
+	TST	TDNL(SP)
+	BNE	62$
+	MOV	#XU.GCT,R3
+62$:
+	JSR	PC,TDPUT
+	BCC	106$
+	JMP	96$
+106$:
+	MOV	TDLN(SP),R5		; the right side, flush right
+	SUB	TDTB(SP),R5
+	BLE	66$
+	DEC	R5
+	BLE	66$
+	MOV	TDBLK(SP),R4
+	MOV	XU.CW(R4),R0
+	MOV	R5,R1
+	JSR	PC,TDMUL
+	MOV	XU.W(R4),R2
+	SUB	#PADX,R2
+	SUB	R0,R2
+	MOV	R5,R1
+	MOV	TDTP(SP),R0
+	ADD	TDTB(SP),R0
+	INC	R0
+	MOV	#XU.GCT,R3
+	TST	TDNL(SP)
+	BNE	64$
+	MOV	#XU.GCD,R3
+64$:
+	JSR	PC,TDPUT
+	BCC	107$
+	JMP	96$
+107$:
+66$:
+	MOV	TDLN(SP),R0
+	INC	R0
+	ADD	R0,TDTP(SP)
+	SUB	R0,TDTL(SP)
+	MOV	TDBLK(SP),R4
+	MOV	TDYC(SP),R0
+	ADD	XU.LH(R4),R0
+	TST	TDNL(SP)
+	BNE	68$
+	ADD	#4.,R0
+68$:
+	MOV	R0,TDYC(SP)
+	INC	TDNL(SP)
+	BR	60$
+95$:
+	ADD	#TDFRM,SP
+	MOV	(SP)+,R0
+	MOV	(SP)+,R1
+	MOV	(SP)+,R2
+	MOV	(SP)+,R3
+	MOV	(SP)+,R4
+	MOV	(SP)+,R5
+	CLC
+	RTS	PC
+96$:
+	ADD	#TDFRM,SP
+	MOV	(SP)+,R0
+	MOV	(SP)+,R1
+	MOV	(SP)+,R2
+	MOV	(SP)+,R3
+	MOV	(SP)+,R4
+	MOV	(SP)+,R5
+	SEC
+	RTS	PC
+
+; R0 = R0 * R1 (small values). Clobbers R1.
+	.ENABL	LSB
+TDMUL:
+	MUL	R1,R0
+	MOV	R1,R0
+	RTS	PC
+
+; Fill or outline the rectangles at 48 in the XWTTDR frame: R1 = encoder (XPFREC
+; or XPYREC), R2 = count, R3 = offset in the tip block of the GC. Frame offsets
+; are 2 more here (the return address).
+	.ENABL	LSB
+TDFIL:
+	MOV	R1,R5
+	MOV	TDBLK+2(SP),R4
+	MOV	XU.WIN(R4),2(SP)
+	MOV	XU.WIN+2(R4),4(SP)
+	ADD	R3,R4
+	MOV	(R4),6(SP)
+	MOV	2(R4),8.(SP)
+	MOV	SP,R0
+	ADD	#2+48.,R0
+	MOV	R0,10.(SP)
+	MOV	R2,12.(SP)
+	MOV	TDDSC+2(SP),R4
+	MOV	XWDOBF(R4),R0
+	MOV	SP,R1
+	ADD	#2,R1
+	CLR	R2
+	JSR	PC,(R5)
+	MOV	TDDSC+2(SP),R2
+	JSR	PC,@XWDWR(R2)
+	RTS	PC
+
+; One PolyText8 (no background fill, so the GCs need a foreground only): R0 = text, R1 = count (nothing if not positive), R2 = x,
+; R3 = offset in the tip block of the GC. The baseline is the frame's TDYC.
+	.ENABL	LSB
+TDPUT:
+	TST	R1
+	BLE	80$
+	MOV	R0,R5
+	MOV	TDBLK+2(SP),R4
+	MOV	XU.WIN(R4),2(SP)
+	MOV	XU.WIN+2(R4),4(SP)
+	ADD	R3,R4
+	MOV	(R4),6(SP)
+	MOV	2(R4),8.(SP)
+	MOV	R2,10.(SP)
+	MOV	TDYC+2(SP),12.(SP)
+	MOV	R1,14.(SP)
+	MOV	R5,16.(SP)
+	MOV	TDDSC+2(SP),R4
+	MOV	XWDOBF(R4),R0
+	MOV	SP,R1
+	ADD	#2,R1
+	CLR	R2
+	CALL	XPTX8
+	MOV	TDDSC+2(SP),R2
+	JSR	PC,@XWDWR(R2)
+	RTS	PC
+80$:
+	CLC
+	RTS	PC
+
+	.ENABL	LSB
+XWTTHD::
+XWTTEN::
+	MOV	R1,R4
+	TST	XU.MAP(R4)
+	BEQ	80$
+	CLR	XU.MAP(R4)
+	MOV	R0,-(SP)
+	SUB	#4,SP
+	MOV	XU.WIN(R4),(SP)
+	MOV	XU.WIN+2(R4),2(SP)
+	MOV	4(SP),R5
+	MOV	XWDOBF(R5),R0
+	MOV	SP,R1
+	CLR	R2
+	CALL	XDESTW
+	MOV	4(SP),R2
+	JSR	PC,@XWDWR(R2)
+	BCS	70$
+	ADD	#6,SP
+80$:
+	CLC
+	RTS	PC
+70$:
+	ADD	#6,SP
+	SEC
+	RTS	PC
+
+	.END

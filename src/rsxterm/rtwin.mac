@@ -1,0 +1,636 @@
+; rtwin.mac -- X window setup and terminal rendering.
+
+; GC indices from the base XID. Text indices match the cell attribute.
+GCTCNT	= 4.
+GCSCRO	= 4.
+GCCURS	= 5.
+
+; Create the rendition, scroll and cursor graphics contexts.
+	.ENABL	LSB
+MAKEGC:
+	MOV	WINL,GPRM+4.
+	MOV	WINH,GPRM+6.
+	MOV	#XGCMASK,GPRM+8.
+	CLR	GPRM+10.
+	MOV	#GCVAL,GPRM+12.
+	MOV	#3,GPRM+14.
+	CLR	GCIDX
+10$:
+	MOV	GCIDX,R0
+	CALL	GCRES
+	MOV	R0,GPRM
+	MOV	R1,GPRM+2.
+	MOV	#BLACKL,R2
+	MOV	#WHITEL,R3
+	BIT	#1,GCIDX
+	BEQ	20$
+	MOV	#WHITEL,R2
+	MOV	#BLACKL,R3
+20$:
+	MOV	(R2)+,GCVAL
+	MOV	(R2),GCVAL+2.
+	MOV	(R3)+,GCVAL+4.
+	MOV	(R3),GCVAL+6.
+	MOV	#FONTL,R2
+	BIT	#2,GCIDX
+	BEQ	30$
+	MOV	#BFONTL,R2
+30$:
+	MOV	(R2)+,GCVAL+8.
+	MOV	(R2),GCVAL+10.
+	CALL	SENDGC
+	BCS	90$
+	INC	GCIDX
+	CMP	GCIDX,#GCTCNT
+	BLO	10$
+	MOV	#GCSCRO,R0
+	CALL	GCRES
+	MOV	R0,GPRM
+	MOV	R1,GPRM+2.
+	MOV	#XGXCPY,CURVAL
+	MOV	#XGCFUN,GPRM+8.
+	MOV	#CURVAL,GPRM+12.
+	MOV	#1,GPRM+14.
+	CALL	SENDGC
+	BCS	90$
+	MOV	#GCCURS,R0
+	CALL	GCRES
+	MOV	R0,CURGL
+	MOV	R1,CURGH
+	MOV	R0,GPRM
+	MOV	R1,GPRM+2.
+	MOV	#XGCFUN!XGCFGR,GPRM+8.
+	MOV	#XGXOR,CURVAL
+	MOV	WHITEL,CURVAL+4.
+	MOV	WHITEH,CURVAL+6.
+	MOV	BLACKL,R0
+	XOR	R0,CURVAL+4.
+	MOV	BLACKH,R0
+	XOR	R0,CURVAL+6.
+	MOV	#CURVAL,GPRM+12.
+	MOV	#2,GPRM+14.
+	BR	SENDGC
+90$:
+	RTS	PC
+
+; Map a GC index in R0 to its XID in R0/R1.
+	.ENABL	LSB
+GCRES::
+	MOV	GCH,R1
+	ADD	GCL,R0
+	ADC	R1
+	RTS	PC
+
+; Text width in the menu font, for XWMENU and the dialog's widgets: R0 = text,
+; R1 = length -> R2 = pixels.  Clobbers R0, R1 and R3.
+	.ENABL	LSB
+UIWID::
+	CLR	R2
+	TST	R1
+	BEQ	90$
+10$:
+	CLR	R3
+	BISB	(R0)+,R3
+	SUB	#32.,R3
+	CMP	R3,#92.
+	BHIS	20$
+	MOVB	UIWTAB(R3),R3
+	BR	30$
+20$:
+	MOV	#7,R3
+30$:
+	ADD	R3,R2
+	SOB	R1,10$
+90$:
+	RTS	PC
+
+; Encode and send the GC described by GPRM.
+	.ENABL	LSB
+SENDGC::
+	MOV	#OUTBUF,R0
+	MOV	#GPRM,R1
+	CLR	R2
+	CALL	XCRGC
+	JMP	SENDREQ
+
+; The VT overlay cannot call the ReGIS segment (a sibling): it calls this.
+REGBYT::
+	CALL	REGPAR
+; Then what the loaded ReGIS sets asked of the VM overlay (GLYSVC).
+GLYCHK::
+	TST	GLYREQ
+	BEQ	10$
+	CALL	GLYSVC
+10$:
+	RTS	PC
+
+; Redraw text, input, cursor, and scrollbar for the current viewport.
+; Carry set reports failure to send a drawing request.
+	.ENABL	LSB
+DRAWUI:
+	CLR	PTHOLD
+	CLR	TXSIZE
+	INC	TXDRAW
+	CALL	SELERAS
+	JSR	PC,DRAWFR
+	MOV	#0,TXDRAW
+	BCS	90$
+	JSR	PC,TXFLUS
+	BCS	90$
+	TST	SELVIS
+	BEQ	90$
+	JMP	SELUPD
+90$:	RTS	PC
+
+; Encode one frame, using the caller's selected send mode.
+	.ENABL	LSB
+DRAWFR:
+	CALL	DRCURS
+	BCC	5$
+	JMP	90$
+5$:	JSR	PC,GLYCHK		; RIS: give the sets' pages back
+	TST	RGPW			; ReGIS: restore the rows' picture
+	BEQ	7$
+	MOV	#-2,R0
+	CALL	REGBYT
+7$:	CALL	DRCOPY
+	BCC	6$
+	JMP	90$
+6$:	TST	DRCLR			; after a resize: wipe the strips outside the cells
+	BEQ	10$
+	CLR	DRCLR
+	MOV	WINL,RPRM
+	MOV	WINH,RPRM+2.
+	CLR	RPRM+4.
+	CLR	RPRM+6.
+	MOV	WINW,RPRM+8.
+	MOV	WINHGT,RPRM+10.
+	CLR	RPRM+12.
+	MOV	#OUTBUF,R0
+	MOV	#RPRM,R1
+	CLR	R2
+	CALL	XCLRAR
+	JSR	PC,SENDREQ
+	BCS	90$
+10$:
+	MOV	ASCENT,R0
+	ADD	#4.,R0
+	MOV	R0,ROWY
+	CLR	ROWIDX
+	20$:
+	CMP	ROWIDX,ROWS
+	BHIS	40$
+	MOV	ROWIDX,R0
+	TST	DRALL
+	BNE	25$
+	BITB	#DRDIRT,DRROWS(R0)
+	BEQ	30$
+25$:	CLRB	DRROWS(R0)
+	JSR	PC,GETROW
+	MOV	WINL,RPRM
+	MOV	WINH,RPRM+2.
+	CALL	DRRUN
+	BCS	90$
+30$:
+	ADD	CELLH,ROWY
+	INC	ROWIDX
+	BR	20$
+40$:
+	TST	STSTAT			; the status line, if any
+	BEQ	41$
+	JSR	PC,STLDRW
+41$:
+	CLR	DRALL
+	BIT	#TF.RNE,VTINFL
+	BNE	150$
+	TST	ECHOCT
+	BEQ	150$
+	MOV	WINL,RPRM
+	MOV	WINH,RPRM+2.
+	MOV	GCL,RPRM+4.
+	MOV	GCH,RPRM+6.
+	MOV	VTCOL,R0
+	MUL	CELLW,R0
+	ADD	TEXTX,R1
+	MOV	R1,RPRM+8.
+	MOV	VTROW,R0
+	MUL	CELLH,R0
+	ADD	ASCENT,R1
+	ADD	#4.,R1
+	MOV	R1,RPRM+10.
+	MOV	ECHOCT,RPRM+12.
+	MOV	#ECHO,RPRM+14.
+	CALL	SENDTX
+	BCS	90$
+150$:
+	TST	VIEWBACK
+	BNE	160$
+	TST	CURVIS
+	BEQ	160$
+	JSR	PC,CURDRAW
+	BCS	90$
+160$:
+	TST	SBW
+	BEQ	190$
+	TST	DRSBAR
+	BEQ	190$
+	CLR	DRSBAR
+	JSR	PC,DRSBCL
+	BCS	90$
+165$:
+	JSR	PC,SBDRAW			; the Motif bar (XWSCROL)
+	BR	90$
+190$:
+	CLC
+90$:
+	RTS	PC
+
+; Before a text run is sent: for a run in the normal GC (the default
+; background) drop its trailing spaces, which would only hide the picture,
+; by shortening the byte count in RPRM+12. Leading and interior spaces stay
+; opaque.
+; Out: C set if nothing is left to draw.
+	.ENABL	LSB
+REGSKP::
+	TST	RGPW			; no picture: nothing to protect
+	BEQ	90$
+	CLR	R0			; the default GC's ID
+	JSR	PC,GCRES
+	CMP	R0,RPRM+4.		; is this run drawn with it?
+	BNE	90$
+	CMP	R1,RPRM+6.
+	BNE	90$
+	MOV	RPRM+12.,R2		; R2 = byte count
+	BEQ	90$
+	MOV	RPRM+14.,R3		; R3 = text
+	ADD	R2,R3			; one past the last byte
+10$:	CMPB	-(R3),#40		; back over trailing spaces
+	BNE	20$
+	SOB	R2,10$
+	CLR	RPRM+12.
+	SEC				; all spaces: nothing to draw
+	RTS	PC
+20$:	MOV	R2,RPRM+12.		; the shortened count
+90$:	CLC
+	RTS	PC
+
+; Encode and send the text run described by RPRM.
+	.ENABL	LSB
+SENDTX:
+	TST	RGPW			; ReGIS: skip a blank run over the picture
+	BEQ	5$
+	MOV	R1,-(SP)		; REGSKP uses R0-R3; the old REGPAR kept R1-R5
+	MOV	R2,-(SP)
+	MOV	R3,-(SP)
+	JSR	PC,REGSKP		; in the root: SENDTX is reached from the VT
+	MOV	(SP)+,R3		; overlays (CLROW, DBLROW), and REGBYT would
+	MOV	(SP)+,R2		; load the ReGIS segment over its caller
+	MOV	(SP)+,R1		; (MOV keeps C)
+	BCC	5$
+	CLC
+	RTS	PC
+5$:
+	MOV	#OUTBUF,R0
+	MOV	#RPRM,R1
+	CLR	R2
+	CALL	XIMTXT
+	JMP	SENDREQ
+
+; R0 = 1 if the cell at (R1) is a Special Graphics byte (200 to 237), else 0.
+DRCLS:
+	MOVB	(R1),R0
+	BIC	#^C340,R0
+	CMP	R0,#200
+	BEQ	10$
+	CLR	R0
+	RTS	PC
+10$:	MOV	#1,R0
+	RTS	PC
+
+; Render runs of cells sharing the same normal, inverse or bold GC.
+	.ENABL	LSB
+DRRUN::
+	MOV	ROWPTR,R0
+	MOV	(R0),R0
+	BIT	DBLMSK,R0		; a double-size row (when its fonts are open)
+	BEQ	5$
+	JMP	DBLROW
+5$:
+	TST	CLRON
+	BEQ	DRRUN6
+	JMP	CLROW			; rows with colors: split at the color changes
+DRRUN6::
+	MOV	TEXTX,RPRM+8.
+	MOV	ROWY,RPRM+10.
+	MOV	COLS,R0
+	ASL	R0
+	ADD	ROWPTR,R0
+	MOV	R0,RUNEND
+DRRUNL::
+10$:
+	MOV	ROWPTR,R1
+	MOVB	1(R1),R4
+	JSR	PC,DRCLS
+	MOV	R0,R3			; R3 = 1 for a Special Graphics run
+	MOV	#RUNCHR,R2
+20$:
+	MOVB	(R1),(R2)+
+	ADD	#CELSIZ,R1
+	CMP	R1,RUNEND
+	BEQ	30$
+	CMPB	1(R1),R4
+	BNE	30$
+	JSR	PC,DRCLS
+	CMP	R0,R3
+	BEQ	20$
+30$:
+	MOV	R3,RUNSPC
+	MOV	R1,ROWPTR
+	SUB	#RUNCHR,R2
+	MOV	R2,RPRM+12.
+	MUL	CELLW,R2
+	MOV	R3,ULRECT+4.
+	MOV	R4,RUNATT
+	MOV	#RUNCHR,RPRM+14.
+	BIT	#VPABLK,R4
+	BEQ	40$
+	MOV	ROWIDX,R0
+	BISB	#DRBLNK,DRROWS(R0)
+	TST	BLINK
+	BEQ	40$
+	MOV	#BLANKS,RPRM+14.
+	BIC	#VPAUND,RUNATT
+40$:
+	MOV	R4,R0
+	BIC	#^CVPGCMS,R0
+	CALL	GCRES
+	TST	CLPC
+	BEQ	41$
+	JSR	PC,CLGC			; a color piece: the color GC, its pixels set
+41$:	MOV	R0,RPRM+4.
+	MOV	R1,RPRM+6.
+	TST	RUNSPC
+	BEQ	42$
+	CMP	RPRM+14.,#RUNCHR	; a blinking run in its off phase is blanks
+	BNE	42$
+	JSR	PC,SENDSP
+	BR	43$
+42$:
+	CALL	SENDTX
+43$:
+	BCS	90$
+	BIT	#VPABLD,RUNATT
+	BEQ	35$
+	TST	RUNSPC			; no synthetic bold for 16-bit glyphs
+	BNE	35$
+	TST	SYNBOLD
+	BEQ	35$
+	INC	RPRM+8.
+	MOV	#OUTBUF,R0
+	MOV	#RPRM,R1
+	CLR	R2
+	CALL	XPTX8
+	CALL	SENDREQ
+	DEC	RPRM+8.
+	BCS	90$
+35$:
+	BIT	#VPAUND,RUNATT
+	BEQ	50$
+	CALL	DRUND
+	BCS	90$
+50$:
+	CMP	ROWPTR,RUNEND
+	BEQ	80$
+	ADD	ULRECT+4.,RPRM+8.
+	BR	10$
+80$:
+	CLC
+90$:
+	RTS	PC
+
+; Underline one visible text run with its own foreground.
+	.ENABL	LSB
+DRUND:
+	MOV	RPRM+8.,ULRECT
+	MOV	ROWY,R0
+	CMP	CELLH,ASCENT
+	BHI	10$
+	DEC	R0
+10$:
+	MOV	R0,ULRECT+2.
+	MOV	#1,ULRECT+6.
+	MOV	WINL,ULPRM
+	MOV	WINH,ULPRM+2.
+	MOV	RPRM+4.,ULPRM+4.
+	MOV	RPRM+6.,ULPRM+6.
+	MOV	#ULRECT,ULPRM+8.
+	MOV	#1,ULPRM+10.
+	MOV	#OUTBUF,R0
+	MOV	#ULPRM,R1
+	CLR	R2
+	CALL	XPFREC
+	JMP	SENDREQ
+
+; Toggle the blink phase and invalidate only rows with blinking cells.
+	.ENABL	LSB
+DRBLKI:
+	COM	BLINK
+	MOV	#DRROWS,R0
+	MOV	ROWS,R1
+10$:
+	BITB	#DRBLNK,(R0)
+	BEQ	20$
+	BISB	#DRDIRT,(R0)
+20$:
+	INC	R0
+	SOB	R1,10$
+90$:
+	RTS	PC
+
+; Arm the cursor tick when something needs it; the main loop calls this before
+; it waits. The tick serves three things: the cursor's blink (cursorBlink on,
+; no child running, and the focus unless blinkOnlyWithFocus is off), a redraw
+; held back by jump scroll (PTHOLD), a bell flash to take down (BELLF), and
+; rows with blinking cells (DRBLNK).
+; With none of them the loop waits for X and host events alone. The tick path
+; clears TARMED, so a change of any of these is seen on the next pass. When the
+; tick is not needed the cursor is left steady and shown.
+; Out: C set if MRKT$ or the redraw failed. Preserves R0, R1.
+	.ENABL	LSB
+TICKARM:
+	TST	TARMED
+	BNE	80$			; a tick is pending
+	TST	PTHOLD
+	BNE	50$
+	TST	BELLF			; a bell flash to take down
+	BNE	50$
+	TST	CURBLK
+	BEQ	10$
+	TST	CHILDRUN
+	BNE	10$
+	TST	FOCUS
+	BNE	50$
+	TST	BLKFOC
+	BEQ	50$
+10$:
+	MOV	R0,-(SP)
+	MOV	R1,-(SP)
+	MOV	#DRROWS,R0
+	MOV	ROWS,R1
+20$:
+	BITB	#DRBLNK,(R0)+
+	BNE	40$
+	SOB	R1,20$
+	MOV	(SP)+,R1
+	MOV	(SP)+,R0
+	TST	CURVIS			; a cursor caught in its off phase
+	BNE	80$
+	MOV	#1,CURVIS
+	JSR	PC,DRAWUI
+	RTS	PC
+40$:
+	MOV	(SP)+,R1
+	MOV	(SP)+,R0
+50$:
+	MRKT$S	#CURTEFN,TICKIV,#1
+	BCS	90$
+	MOV	#1,TARMED
+80$:
+	CLC
+90$:
+	RTS	PC
+
+; Remove the old XOR cursor before mutating the frame. Repaint when the
+; viewport changes or when scrolling consumes the whole frame.
+	.ENABL	LSB
+DRCURS:
+	TST	DROLD
+	BMI	5$
+	CALL	CURXOR
+	BCS	90$
+5$:
+	CMP	VIEWBACK,DRVIEW
+	BEQ	10$
+	MOV	VIEWBACK,DRVIEW
+	MOV	#1,DRALL
+	MOV	#1,DRSBAR
+10$:	CMP	HISTCNT,DRHIST
+	BEQ	20$
+	MOV	HISTCNT,DRHIST
+	MOV	#1,DRSBAR
+20$:	CMP	DRSCNT,ROWS
+	BLO	25$
+	MOV	#1,DRALL
+25$:	MOV	DROLD,R0
+	MOV	#-1,DROLD
+	SUB	DRSCNT,R0
+	CMP	R0,ROWS
+	BHIS	30$
+	BISB	#DRDIRT,DRROWS(R0)
+30$:	TST	VIEWBACK
+	BNE	80$
+	TST	CURVIS
+	BEQ	80$
+	MOV	VTROW,R0
+	MOV	R0,DROLD
+	BISB	#DRDIRT,DRROWS(R0)
+80$:	CLC
+90$:	RTS	PC
+
+; Copy intact rows up before drawing the shifted dirty rows.
+; GraphicsExpose events cause a full repaint if source pixels were lost.
+	.ENABL	LSB
+DRCOPY:
+	MOV	DRSCNT,R0
+	CLR	DRSCNT
+	TST	R0
+	BEQ	80$
+	TST	DRALL
+	BNE	80$
+	MOV	ROWS,R3
+	SUB	R0,R3
+	MUL	CELLH,R3
+	MOV	R3,CPPRM+22.
+	MUL	CELLH,R0
+	ADD	#4.,R1
+	MOV	R1,CPPRM+14.
+	MOV	#4.,CPPRM+18.
+	MOV	TEXTX,CPPRM+12.
+	MOV	TEXTX,CPPRM+16.
+	MOV	COLS,R3
+	MUL	CELLW,R3
+	MOV	R3,CPPRM+20.
+	MOV	WINL,CPPRM
+	MOV	WINH,CPPRM+2.
+	MOV	WINL,CPPRM+4.
+	MOV	WINH,CPPRM+6.
+	MOV	#GCSCRO,R0
+	CALL	GCRES
+	MOV	R0,CPPRM+8.
+	MOV	R1,CPPRM+10.
+	MOV	#OUTBUF,R0
+	MOV	#CPPRM,R1
+	CLR	R2
+	CALL	XCPYAR
+	JMP	SENDREQ
+80$:
+	CLC
+90$:
+	RTS	PC
+
+; Invalidate the rows intersecting the current Expose rectangle.
+; Carry set on the last event in the server's exposure batch.
+	.ENABL	LSB
+DREXPO:
+	MOV	#1,DRSBAR
+	MOV	#REPLY+10.,R0
+	CLR	R1
+	CALL	X11G16
+	MOV	R0,-(SP)
+	MOV	#REPLY+14.,R0
+	CLR	R1
+	CALL	X11G16
+	MOV	(SP)+,R1
+	ADD	R1,R0
+	MOV	#4.,R2
+	CLR	R3
+10$:	CMP	R3,ROWS
+	BHIS	30$
+	CMP	R2,R0
+	BHIS	30$
+	ADD	CELLH,R2
+	CMP	R2,R1
+	BLOS	20$
+	BISB	#DRDIRT,DRROWS(R3)
+20$:	INC	R3
+	BR	10$
+30$:	MOV	#REPLY+16.,R0
+	CLR	R1
+	CALL	X11G16
+	TST	R0
+	BNE	40$
+	SEC
+	BR	90$
+40$:	CLC
+90$:	RTS	PC
+
+; Clear only the scrollbar strip before changing its thumb.
+	.ENABL	LSB
+DRSBCL:
+	MOV	WINL,RPRM
+	MOV	WINH,RPRM+2.
+	CLR	RPRM+4.
+	CMP	SBMODE,#1
+	BEQ	10$
+	MOV	WINW,R0
+	SUB	SBW,R0
+	MOV	R0,RPRM+4.
+10$:	CLR	RPRM+6.
+	MOV	SBW,RPRM+8.
+	MOV	WINHGT,RPRM+10.
+	CLR	RPRM+12.
+	MOV	#OUTBUF,R0
+	MOV	#RPRM,R1
+	CLR	R2
+	CALL	XCLRAR
+	JMP	SENDREQ

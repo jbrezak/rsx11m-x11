@@ -1,0 +1,164 @@
+; xdata.mac -- read-only strings kept in the supervisor library X11RES, and
+; the routines that copy them out (X11RES phase 2).
+;
+; The strings are in the library's own I-space and no task keeps a copy.  A
+; supervisor-mode routine can read them only by mapping the supervisor D APR
+; for their window to supervisor I-space (MSDS$S), copying, and restoring the
+; mapping at once, so the task's own data are not visible in that window while
+; the copy runs.  Rules, all from the PoC (doc/x11lib-supervisor-poc.md):
+;   - this module is LAST in the library link: APR 0 cannot be remapped, and
+;     a library of more than one APR keeps the data in the highest one;
+;   - $DSW is read as @#$DSW, because the library is position independent;
+;   - the destination must not lie in the remapped window (error 2) and the
+;     mapping is restored on every path;
+;   - nothing is written to library storage.
+	.TITLE	XDATA X11RES read-only data and copy-out
+	.IDENT	/V0.01/
+	.MCALL	MSDS$S
+	.PSECT	XCODE,I,RO
+
+XQBUFS	= 24.			; bytes XRMCQ needs: the longest name pair
+XDNITM	= 2.			; items in ITAB
+
+; XGETD: copy an item out of the library data.
+;   In:  R0 = item number, R1 = destination, R2 = its size in bytes
+;   Out: C clear: R0 = bytes copied.  C set: R0 = 1 bad item, 2 destination
+;        too small or in the remapped window, 3 data in APR 0, 4 MSDS$ failed.
+;   R1-R5 are preserved.  Items: 0 "foreground" and "Foreground", 1
+;   "background" and "Background" (two ASCIZ strings, instance then class).
+	.ENABL	LSB
+XGETD::
+	MOV	R1,-(SP)
+	MOV	R2,-(SP)
+	MOV	R3,-(SP)
+	MOV	R4,-(SP)
+	MOV	R5,-(SP)
+	CMP	R0,#XDNITM
+	BLO	10$
+	MOV	#1,R0
+	BR	80$
+10$:
+	MOV	R0,-(SP)		; the item
+	MOV	PC,R3
+20$:
+	ADD	#ITAB-20$,R3		; R3 = the address of ITAB (PI code)
+	MOV	R3,R4
+	BIC	#17777,R4		; the APR window holding the data
+	BNE	30$
+	MOV	#3,R0
+	BR	75$
+30$:
+	MOV	R1,R5
+	BIC	#17777,R5		; the window of the destination start ...
+	CMP	R5,R4
+	BEQ	35$
+	MOV	R1,R5
+	ADD	R2,R5
+	DEC	R5
+	BIC	#17777,R5		; ... and of its last byte
+	CMP	R5,R4
+	BNE	40$
+35$:
+	MOV	#2,R0
+	BR	75$
+40$:
+	SWAB	R4
+	ASH	#-5.,R4			; the APR number (a logical shift)
+	MOV	#200,R5
+	ASH	R4,R5			; its bit in the MSDS$ mask
+	MSDS$S	#100000			; read the mapping
+	BCS	70$
+	MOV	@#$DSW,R4
+	BIC	#377,R4
+	MOV	R4,-(SP)		; the old mapping
+	BIS	R5,R4
+	MSDS$S	R4			; our APR to supervisor I-space
+	BCS	66$
+	MOV	2(SP),R0		; the item
+	ASL	R0
+	ASL	R0
+	ADD	R3,R0			; its ITAB entry
+	MOV	(R0)+,R4
+	ADD	R3,R4			; the source
+	MOV	(R0),R5			; its length
+	CMP	R5,R2
+	BHI	50$
+	MOV	R5,R0
+	BEQ	45$
+42$:
+	MOVB	(R4)+,(R1)+
+	SOB	R5,42$
+45$:
+	CLR	R5			; status: ok
+	BR	60$
+50$:
+	MOV	#2,R0
+	MOV	#1,R5			; status: error
+60$:
+	MOV	(SP)+,R4		; the old mapping
+	MSDS$S	R4			; restore
+	TST	(SP)+			; the item
+	TST	R5
+	BNE	80$
+	CLC
+	BR	90$
+66$:
+	TST	(SP)+			; the old mapping
+70$:
+	MOV	#4,R0
+75$:
+	TST	(SP)+			; the item
+80$:
+	SEC
+90$:
+	MOV	(SP)+,R5
+	MOV	(SP)+,R4
+	MOV	(SP)+,R3
+	MOV	(SP)+,R2
+	MOV	(SP)+,R1
+	RTS	PC
+	.DSABL	LSB
+
+; XRMCQ: set up an XRMFND query for a standard color resource.
+;   In:  R0 = the XRMFND query block, R1 = 0 foreground or 1 background,
+;        R2 = a buffer of XQBUFS bytes (outside the top APR window)
+;   Out: C clear: the buffer holds the instance and class names, and words 8.
+;        and 10. of the block point at them.  C set: R0 = the XGETD error.
+;   R3-R5 are preserved; R0-R2 are not.
+	.ENABL	LSB
+XRMCQ::
+	MOV	R3,-(SP)
+	MOV	R0,-(SP)		; the query block
+	MOV	R1,R0			; the item
+	MOV	R2,R1			; the destination
+	MOV	#XQBUFS,R2
+	JSR	PC,XGETD
+	BCS	90$
+	MOV	R1,R3
+10$:
+	TSTB	(R3)+
+	BNE	10$			; R3 = the class name
+	MOV	(SP),R2
+	MOV	R1,8.(R2)		; instance
+	MOV	R3,10.(R2)		; class
+	CLC
+90$:
+	MOV	(SP)+,R2		; (MOV leaves the carry: TST would clear it)
+	MOV	(SP)+,R3
+	RTS	PC
+	.DSABL	LSB
+
+; The data.  Item table: offset of the item from ITAB and its length.
+	.EVEN
+ITAB:
+	.WORD	DAT0-ITAB,DAT1-DAT0
+	.WORD	DAT1-ITAB,DAT2-DAT1
+DAT0:
+	.ASCIZ	/foreground/
+	.ASCIZ	/Foreground/
+DAT1:
+	.ASCIZ	/background/
+	.ASCIZ	/Background/
+DAT2:
+	.EVEN
+	.END

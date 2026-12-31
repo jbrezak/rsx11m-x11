@@ -1,0 +1,85 @@
+; XATOM.MAC -- InternAtom request encoder.
+; Reentrant, code only. No I/O and no static data. Kept apart from XSEL so
+; a client that overlays the selection code can keep this resident for the
+; window frame (XWMAIN), which interns the ICCCM protocol atoms.
+; ABI: R0=request buffer, R1=parameter block, R2=byte order.
+; Return: R0=request buffer, R1=request length.
+;
+; XINATM: 00 name pointer, 02 name byte count, 04 only-if-exists.
+
+	.TITLE	XATOM InternAtom encoder
+	.IDENT	/V0.01/
+	.LIBRARY	/SY:[X11]X11.MLB/
+	.MCALL	X11OP$
+	X11OP$
+	.PSECT	XCODE,I,RO
+
+; InternAtom; its fixed part includes two unused bytes before the name.
+	.ENABL	LSB
+XINATM::
+	MOV	R2,-(SP)
+	MOV	R1,-(SP)
+	MOV	R0,-(SP)
+	MOV	R0,-(SP)
+	MOV	4(SP),R4
+	MOV	2(R4),R3
+	ADD	#3.,R3
+	BIC	#3,R3
+	ASR	R3
+	ASR	R3
+	ADD	#2.,R3
+	MOV	(SP),R0
+	MOV	#XOPINT,R1
+	MOV	4(R4),R2
+	MOV	6(SP),R4
+	CALL	X11RQ
+	MOV	R0,(SP)
+	MOV	4(SP),R4
+	MOV	2(R4),R1
+	MOV	(SP),R0
+	MOV	6(SP),R2
+	JSR	PC,X11P16
+	MOV	R0,(SP)
+	MOV	#2.,R5
+10$:
+	TST	R5
+	BEQ	20$
+	CLRB	(R0)+
+	DEC	R5
+	BR	10$
+20$:
+	MOV	R0,(SP)
+	MOV	4(SP),R4
+	MOV	(R4),R4
+	MOV	4(SP),R5
+	MOV	2(R5),R5
+	MOV	(SP),R0
+30$:
+	TST	R5
+	BEQ	40$
+	MOVB	(R4)+,(R0)+
+	DEC	R5
+	BR	30$
+40$:
+	MOV	R0,(SP)
+	MOV	4(SP),R4
+	MOV	2(R4),R0
+	CALL	X11PAD
+	MOV	R0,R5
+	MOV	(SP),R0
+50$:
+	TST	R5
+	BEQ	60$
+	CLRB	(R0)+
+	DEC	R5
+	BR	50$
+60$:
+	MOV	R0,(SP)
+	MOV	(SP),R1
+	MOV	2(SP),R0
+	SUB	R0,R1
+	MOV	2(SP),R0
+	ADD	#8.,SP
+	RTS	PC
+
+	.END

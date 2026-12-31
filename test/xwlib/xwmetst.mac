@@ -1,0 +1,288 @@
+; XWMETST.MAC -- Self-checking test of the XWMENU menu bar and menus: title
+; layout, dropdown size, hit test and key navigation (drawing needs an X server).
+; Prints "XWMETST: PASS" or one line per failed check.
+
+	.TITLE	XWMENU test
+	.IDENT	/V0.01/
+	.LIBRARY	/LB:[1,1]BQTMAC/
+	.LIBRARY	/SY:[X11]X11.MLB/
+	.MCALL	XWE$
+	.MCALL	.MSG, EXIT$S
+	XWE$
+
+; CK actual,expected,number: compare two operands.
+	.MACRO	CK	ACT,EXP,N
+	MOV	ACT,R0
+	MOV	EXP,R1
+	MOV	#N'.,R2
+	JSR	PC,CHK
+	.ENDM
+
+	.PSECT	TSTDAT,D,RW
+BLK:	.BLKB	XE.SIZ
+FAILS:	.WORD	0
+TNUM:	.WORD	0
+GOT:	.WORD	0
+WANT:	.WORD	0
+SAVE0:	.WORD	0
+SAVE1:	.WORD	0
+HOOKN:	.WORD	-1
+; the menus: File (Open ^M, Parent, a separator, Exit), View (Icon selected,
+; List), Help (About), which sits at the right edge
+TFILE:	.ASCII	/File/
+TVIEW:	.ASCII	/View/
+THELP:	.ASCII	/Help/
+TOPEN:	.ASCII	/Open/
+TPAR:	.ASCII	/Parent/
+TEXIT:	.ASCII	/Exit/
+TACC:	.ASCII	/^M/
+TICON:	.ASCII	/Icon/
+TLIST:	.ASCII	/List/
+TABT:	.ASCII	/About/
+	.EVEN
+MTAB:	.WORD	TFILE,4,IFILE,4
+	.WORD	TVIEW,4,IVIEW,2
+	.WORD	THELP,4,IHELP,1
+IFILE:	.WORD	TOPEN,4,TACC,2,101.,0,0,0
+	.WORD	TPAR,6,0,0,102.,0,0,0
+	.WORD	0,0,0,0,0,XEFSEP,0,0
+	.WORD	TEXIT,4,0,0,103.,0,0,0
+IVIEW:	.WORD	TICON,4,0,0,201.,XEFCHK,0,0
+	.WORD	TLIST,4,0,0,202.,0,0,0
+IHELP:	.WORD	TABT,5,0,0,301.,0,0,0
+
+	.PSECT	TSTCOD,I,RO
+; R0 = actual, R1 = expected, R2 = check number.
+	.ENABL	LSB
+CHK:
+	CMP	R0,R1
+	BEQ	90$
+	MOV	R2,TNUM
+	MOV	R0,GOT
+	MOV	R1,WANT
+	INC	FAILS
+	.MSG	<"XWMETST: check %P got %P want %P">,<TNUM,GOT,WANT>
+90$:
+	RTS	PC
+
+; Text width: six pixels a character. R0 = text, R1 = length -> R2.
+	.ENABL	LSB
+WID:
+	MOV	R1,R2
+	ASL	R2
+	ADD	R1,R2
+	ASL	R2
+	RTS	PC
+
+; Menu open hook: records the index; the View menu then has one item.
+	.ENABL	LSB
+HOOK:
+	MOV	R0,HOOKN
+	CMP	R0,#1
+	BNE	90$
+	MOV	#1,MTAB+14.
+90$:
+	RTS	PC
+
+; The block: 1000 wide, 22 high, Help at the right, no hook.
+	.ENABL	LSB
+SETUP:
+	MOV	#MTAB,BLK+XE.TAB
+	MOV	#3,BLK+XE.CNT
+	MOV	#1000.,BLK+XE.W
+	MOV	#22.,BLK+XE.H
+	MOV	#2,BLK+XE.RGT
+	MOV	#WID,BLK+XE.WFN
+	CLR	BLK+XE.HOK
+	MOV	#2,MTAB+14.
+	MOV	#-1,BLK+XE.OPN
+	MOV	#-1,BLK+XE.SEL
+	MOV	#BLK,R0
+	JSR	PC,XWELAY
+	RTS	PC
+
+; OPEN n: XWEOPN on menu n.
+	.MACRO	OPEN	N
+	MOV	#BLK,R0
+	MOV	#N,R1
+	JSR	PC,XWEOPN
+	.ENDM
+
+; HIT x,y: XWEHIT; R0 = part, R1 = index.
+	.MACRO	HIT	X,Y
+	MOV	#BLK,R0
+	MOV	#X,R1
+	MOV	#Y,R2
+	JSR	PC,XWEHIT
+	.ENDM
+
+; KEY k: XWEKEY; R0 = result, R1 = command.
+	.MACRO	KEY	K
+	MOV	#BLK,R0
+	MOV	#K,R1
+	JSR	PC,XWEKEY
+	.ENDM
+
+	.ENABL	LSB
+START:
+; titles: 4 characters at 6 pixels is 24, plus 16 is 40; File at 8, View at 48,
+; Help at the right edge: 1000 - 8 - 40
+	JSR	PC,SETUP
+	CK	BLK+XE.MW,#40.,1
+	CK	BLK+XE.MX,#8.,2
+	CK	BLK+XE.MX+2.,#48.,3
+	CK	BLK+XE.MX+4.,#952.,4
+; File: the widest row is Open and its accelerator, 24 + 12 + 24 = 60, and 32
+; more; the height is 4 + 20 + 20 + 8 + 20; it sits under its title
+	OPEN	0
+	CK	BLK+XE.OPN,#0,5
+	CK	BLK+XE.SEL,#-1,6
+	CK	BLK+XE.DW,#92.,7
+	CK	BLK+XE.DH,#72.,8
+	CK	BLK+XE.DX,#8.,9
+; Help is at the right edge, so its dropdown is pulled back inside the bar:
+; 30 + 32 = 62 wide, and 996 - 62 = 934
+	OPEN	2
+	CK	BLK+XE.DW,#62.,10
+	CK	BLK+XE.DX,#934.,11
+; the hook runs before the menu opens and may change the item count
+	MOV	#HOOK,BLK+XE.HOK
+	OPEN	1
+	CK	HOOKN,#1,12
+	CK	BLK+XE.DH,#24.,13
+	CLR	BLK+XE.HOK
+	MOV	#2,MTAB+14.
+; closing
+	MOV	#BLK,R0
+	JSR	PC,XWECLS
+	CK	BLK+XE.OPN,#-1,14
+	CK	BLK+XE.SEL,#-1,15
+; the bar: a title, the gap after the titles, the area under the bar
+	HIT	10.,5.
+	MOV	R0,SAVE0
+	MOV	R1,SAVE1
+	CK	SAVE0,#XEPBAR,16
+	CK	SAVE1,#0,17
+	HIT	50.,5.
+	MOV	R1,SAVE1
+	CK	SAVE1,#1,18
+	HIT	500.,5.
+	MOV	R0,SAVE0
+	CK	SAVE0,#XEPNON,19
+	HIT	960.,10.
+	MOV	R1,SAVE1
+	CK	SAVE1,#2,20
+; with File open: its items, the separator, below the last item, off to the side
+	OPEN	0
+	HIT	20.,30.
+	MOV	R0,SAVE0
+	MOV	R1,SAVE1
+	CK	SAVE0,#XEPITM,21
+	CK	SAVE1,#0,22
+	HIT	20.,50.
+	MOV	R1,SAVE1
+	CK	SAVE1,#1,23
+	HIT	20.,66.
+	MOV	R0,SAVE0
+	MOV	R1,SAVE1
+	CK	SAVE0,#XEPDIS,24
+	CK	SAVE1,#2,25
+	HIT	20.,80.
+	MOV	R0,SAVE0
+	MOV	R1,SAVE1
+	CK	SAVE0,#XEPITM,26
+	CK	SAVE1,#3,27
+	HIT	20.,95.
+	MOV	R0,SAVE0
+	CK	SAVE0,#XEPNON,28
+	HIT	200.,30.
+	MOV	R0,SAVE0
+	CK	SAVE0,#XEPNON,29
+; keys: Down arms Open, then Parent, then skips the separator to Exit, then wraps
+	KEY	XEKDWN
+	CK	BLK+XE.SEL,#0,30
+	KEY	XEKDWN
+	CK	BLK+XE.SEL,#1,31
+	KEY	XEKDWN
+	CK	BLK+XE.SEL,#3,32
+	KEY	XEKDWN
+	CK	BLK+XE.SEL,#0,33
+; Up from the first item wraps to the last
+	KEY	XEKUP
+	CK	BLK+XE.SEL,#3,34
+; a disabled item is skipped
+	MOV	#XEFDIS,IFILE+16.+10.
+	KEY	XEKDWN
+	CK	BLK+XE.SEL,#0,35
+	KEY	XEKDWN
+	CK	BLK+XE.SEL,#3,36
+	CLR	IFILE+16.+10.
+; Right opens the next menu (nothing armed), Left goes back, wrapping at the ends
+	KEY	XEKRGT
+	CK	BLK+XE.OPN,#1,37
+	CK	BLK+XE.SEL,#-1,38
+	KEY	XEKLFT
+	CK	BLK+XE.OPN,#0,39
+	KEY	XEKLFT
+	CK	BLK+XE.OPN,#2,40
+	KEY	XEKRGT
+	CK	BLK+XE.OPN,#0,41
+; Return with nothing armed does nothing; armed it runs the command and closes
+	KEY	XEKRET
+	MOV	R0,SAVE0
+	CK	SAVE0,#XERNON,42
+	CK	BLK+XE.OPN,#0,43
+	KEY	XEKDWN
+	KEY	XEKRET
+	MOV	R0,SAVE0
+	MOV	R1,SAVE1
+	CK	SAVE0,#XERRUN,44
+	CK	SAVE1,#101.,45
+	CK	BLK+XE.OPN,#-1,46
+; Escape closes
+	OPEN	1
+	KEY	XEKESC
+	MOV	R0,SAVE0
+	CK	SAVE0,#XERCLS,47
+	CK	BLK+XE.OPN,#-1,48
+; a key that is not an action does nothing
+	OPEN	0
+	KEY	99.
+	MOV	R0,SAVE0
+	CK	SAVE0,#XERNON,49
+	CK	BLK+XE.OPN,#0,50
+; R5 is kept
+	MOV	#12345.,R5
+	MOV	#BLK,R0
+	MOV	#XEKDWN,R1
+	JSR	PC,XWEKEY
+	MOV	R5,SAVE0
+	CK	SAVE0,#12345.,51
+; a popup in a block with no menu bar: the first record, at the pointer
+	CLR	BLK+XE.CNT
+	MOV	#1000.,BLK+XE.W
+	MOV	#BLK,R0
+	CLR	R1
+	MOV	#100.,R2
+	MOV	#50.,R3
+	MOV	#400.,R4
+	JSR	PC,XWEPOP
+	CK	BLK+XE.DX,#100.,52
+	CK	BLK+XE.DY,#50.,53
+	HIT	120.,62.
+	MOV	R0,SAVE0
+	MOV	R1,SAVE1
+	CK	SAVE0,#XEPITM,54
+	CK	SAVE1,#0,55
+	HIT	20.,5.
+	MOV	R0,SAVE0
+	CK	SAVE0,#XEPNON,56
+	TST	FAILS
+	BNE	80$
+	.MSG	<"XWMETST: PASS">
+	EXIT$S
+80$:
+	.MSG	<"XWMETST: FAIL %P">,<FAILS>
+	EXIT$S
+
+	.END	START

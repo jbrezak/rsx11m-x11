@@ -1,0 +1,171 @@
+; PTYCOM -- Resident TTUS port and ownership directory.
+; TTUS calls run at the kernel alias of this region.
+	.TITLE	PTYCOM
+	.IDENT	/V00.01/
+	.LIBRARY	/LB:[1,1]EXEMC/
+	.MCALL	PRTDF$, UCBDF$, TCBDF$
+	PRTDF$
+	UCBDF$	,,TTDEF
+	TCBDF$
+	.INCLUDE	/PTYDEF.MAC/
+
+PTALIS	= 20000
+	.PSECT	PORT,I,RW
+PTID::	.WORD	PI.LVL,PTVEC-PTID
+	JMP	PSTART
+	JMP	PABORT
+	JMP	PRESUM
+	JMP	PSTOP
+	JMP	PHANG
+	JMP	PUNIT
+	JMP	PUNIT
+	JMP	PCON
+	JMP	POFF
+	JMP	PUNIT
+	JMP	PUNIT
+	JMP	PUNIT
+
+; Dispatch vectors preceding and following the main entry per PRTDF$.
+PTSRC::	.BLKW	8.
+	.WORD	PXSEND-PTALIS,PXFREE-PTALIS
+PTVEC::	.WORD	PXINIT-PTALIS,PXCANC-PTALIS
+	.WORD	PXTIMO-PTALIS,PXPOWR-PTALIS
+	.WORD	PXKRB-PTALIS,PXUCB-PTALIS
+PTIN::	.WORD	0
+PTOUT::	.WORD	0
+PTFORK::.WORD	0
+PTSET::	.WORD	0
+PTHUP::	.WORD	0
+
+PTABI::	.WORD	PTVERS
+PTLIVE::.WORD	0
+PTCNT::	.WORD	0
+PTBIAS::.WORD	0
+PTDATA::.WORD	0
+PTSLOT::.BLKB	PTMAX*PS.LEN
+
+; RSXVEC.STB supplies offsets. PTYINI resolves them through GI.VEC.
+PVECT::	.WORD	0
+PXMAPP:	.WORD	$MPPRO
+PXCTL::	.WORD	$CTLST
+PXDEV::	.WORD	$DEVHD
+PXMASK::.WORD	$FMSK2
+PXNAME::.WORD	$SRNAM
+PXALOC::.WORD	$ALOCB
+PXSETF::.WORD	$SETF
+PXACT::	.WORD	$ACTHD
+PVLEN	== <.-PVECT>/2
+
+; Pass the Executive dispatch to the equivalent TTDRV entry at APR5.
+	.ENABL	LSB
+PXSEND:	MOV	PTSRC,-(SP)
+	BR	PXCALL
+	.ENABL	LSB
+PXFREE:	MOV	PTSRC+2,-(SP)
+	BR	PXCALL
+	.ENABL	LSB
+PXINIT:	MOV	PTSRC+4,-(SP)
+	BR	PXCALL
+	.ENABL	LSB
+PXCANC:	MOV	PTSRC+6,-(SP)
+	BR	PXCALL
+	.ENABL	LSB
+PXTIMO:	MOV	PTSRC+10,-(SP)
+	BR	PXCALL
+	.ENABL	LSB
+PXPOWR:	MOV	PTSRC+12,-(SP)
+	BR	PXCALL
+	.ENABL	LSB
+PXKRB:	MOV	PTSRC+14,-(SP)
+	BR	PXCALL
+	.ENABL	LSB
+PXUCB:	MOV	PTSRC+16,-(SP)
+	.ENABL	LSB
+PXCALL:	MOV	2(SP),-(SP)
+	MOV	PTBIAS,4(SP)
+	JMP	@PXMAPP
+
+; TTUS output and modem callbacks. R5 returns at U.TSTA.
+	.ENABL	LSB
+PSTART:	MOV	R0,-(SP)
+	MOV	#PE.OUT,R0
+	BR	PEVENT
+	.ENABL	LSB
+PABORT:	MOV	R0,-(SP)
+	MOV	#PE.ABO,R0
+	BR	PEVENT
+	.ENABL	LSB
+PRESUM:	MOV	R0,-(SP)
+	MOV	#PE.OUT,R0
+	BR	PEVENT
+	.ENABL	LSB
+PSTOP:	MOV	R0,-(SP)
+	MOV	#PE.STP,R0
+	BR	PEVENT
+	.ENABL	LSB
+PHANG:	MOV	R0,-(SP)
+	MOV	#PE.HUP,R0
+
+; Latch a port event only for the corresponding owned slot.
+	.ENABL	LSB
+PEVENT:	MOV	R1,-(SP)
+	MOV	R2,-(SP)
+	MOV	PTCNT,R2
+	BEQ	90$
+	MOV	#PTSLOT-PTALIS,R1
+10$:	CMP	R5,PS.UCB(R1)
+	BEQ	20$
+	ADD	#PS.LEN,R1
+	SOB	R2,10$
+	BR	90$
+20$:	CMP	PS.STA(R1),#PTBUSY
+	BNE	90$
+	CMP	R0,#PE.OUT
+	BNE	30$
+	BIC	#PE.STP,PS.EVT(R1)
+30$:	BIS	R0,PS.EVT(R1)
+; Wake the owner: set its event flag from system state ($SETF: R0=flag,
+; R5=TCB), as TELNETD's TNSTAX unstops its daemon.  The owner may have exited
+; without closing the slot (a trap, a kill): its TCB is then pool again and $SETF
+; would write through whatever the block holds.  Only a TCB that is on the active
+; task list is used (the Executive's own scan: $ACTHD through T.ACTL to the null
+; link); otherwise the slot forgets the owner and the claim-time sweep reclaims it.
+	MOV	PS.TCB(R1),R0
+	BEQ	90$
+	MOV	R3,-(SP)
+	MOV	R4,-(SP)
+	MOV	R5,-(SP)
+	MOV	@PXACT,R2		; first TCB of the active task list
+	MOV	#256.,R3		; bound: a damaged list cannot hold the callback
+40$:	TST	R2
+	BEQ	60$			; not on the list: the owner is gone
+	CMP	R2,R0
+	BEQ	50$
+	MOV	T.ACTL(R2),R2
+	SOB	R3,40$
+	BR	60$
+50$:	MOV	R0,R5
+	MOV	#PTEFN,R0
+	JSR	PC,@PXSETF
+	BR	70$
+60$:	CLR	PS.TCB(R1)
+70$:	MOV	(SP)+,R5
+	MOV	(SP)+,R4
+	MOV	(SP)+,R3
+90$:	MOV	(SP)+,R2
+	MOV	(SP)+,R1
+	MOV	(SP)+,R0
+	ADD	#U.TSTA,R5
+	RTS	PC
+
+; TTUS controller and unit lifecycle callbacks.
+	.ENABL	LSB
+PCON:	RTS	PC
+	.ENABL	LSB
+POFF:	CLR	PTLIVE
+	RTS	PC
+	.ENABL	LSB
+PUNIT:	ADD	#U.TSTA,R5
+	RTS	PC
+
+	.END

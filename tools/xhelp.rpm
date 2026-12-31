@@ -1,0 +1,35 @@
+-NAME
+XHELP
+X11 help viewer for RSX-11M-Plus
+-VERSION
+V01.00
+-DESCR
+; XHELP, a help viewer for X11, and HLPIDX, which builds the help index
+; LB:[1,2]HELP.IDX at install time and daily at 03:00.  HELP XHELP
+; describes it.  Run BOOT after the TCP/IP stack is up.
+-DEP
+X11
+-FILES
+LB:[X11]XHELP.TSK=SY:[X11]XHELP.TSK(XHPTSK)
+LB:[X11]HLPIDX.TSK=SY:[X11]HLPIDX.TSK(HLXTSK)
+'$HLP'=SY:[X11]XHELP.HLP(XHPHLP)
+-PREI
+        .TESTFILE LB:[000000]X11.DIR
+        .IF <FILERR> = 1 .EXIT
+        UFD LB:[X11]
+        .IF <EXSTAT> > 1 .EXIT <ERROR>
+-BOOT
+.; install the help index builder
+        .IFINS HLPIDX .GOTO HLPOK
+        INS LB:[X11]HLPIDX
+        .IF <EXSTAT> <> 1 .GOTO BOOTER
+.HLPOK:
+.; build the help index now and every day at 03:00 (no command line:
+.; HLPIDX then uses LB:[1,2]HELP.IDX=LB:[1,2])
+        RUN HLPIDX
+        RUN HLPIDX 03:00:00/RSI=24H
+        .EXIT
+.BOOTER:
+        .DISABLE QUIET
+; XHELP installation or startup failed.
+        .EXIT <ERROR>

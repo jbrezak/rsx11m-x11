@@ -1,0 +1,976 @@
+; rtsetc.mac -- the Set-Up dialog by way of a worker task.
+;
+; Choosing Set-Up spawns the prototype task ...RTT (rtsetw.mac), which holds
+; the dialog and exits when it closes.  The worker has no X connection: this
+; segment passes it the window's events, and writes to the X socket the
+; requests it sends back.  Both ways by variable-length send data.
+;
+; State, all in the root: SUOPEN (-1 asking where the window is, 1 worker
+; spawned); SUOLD, SUNEW the terminal's x, y until the worker says hello;
+; SUBTNS the worker's name (0 until hello) and at SUBTNS+4 bit 0 worker
+; gone, bit 1 window made.
+
+	.TITLE	RTSETC set-up worker client
+	.IDENT	/V0.01/
+	.LIBRARY	/LB:[1,1]BQTMAC/
+	.LIBRARY	/SY:[X11]X11.MLB/
+	.MCALL	X11EV$, XWN$, SPWN$S, VSDA$S, VRCD$S, SRDA$S, USTP$S, GTSK$S
+	.MCALL	CLEF$S, .MSG
+	X11EV$
+	XWN$
+
+SUEFN	= 9.
+IDDLG	= 32.
+IDGC	= 28.
+GCCURS	= 5.			; the cursor's GC (rtwin.mac)
+XGCFGR	= 4.
+XOFFS	= 10000.
+XSBLFT	= 1
+XHPALL	= 368.			; the size hints' flags, as rtinit.mac
+KMN	= 256.			; KEYMAP: the plain half (rtdata.mac)
+XEVRPY	= 1
+XEVKEY	= 2
+RXMAX	= 248.			; data words: with the sender, fits OUTBUF
+; message types
+MHELLO	= 1			; worker: here
+MINIT	= 2			; terminal: what to draw, and where
+MEVENT	= 3			; terminal: an event
+MREQ	= 4			; worker: X requests
+MOUT	= 5			; worker: bytes for the terminal
+MEND	= 6			; worker: closed
+MQUIT	= 7			; terminal: exiting
+MPING	= 8.			; worker: are you there?
+MPONG	= 9.			; terminal: yes
+MSET	= 10.			; worker: the chosen values
+NVAL	= 34.			; bytes: 32 settings, the light flag, pad
+; A received message: the sender's name, then from OUTBUF+4 the type, +6 the
+; byte count, +8 the data.
+
+	.PSECT	XCODE,I,RO
+
+; In: R0 = the event type, SUREQ bits (1 open, 2 event, 4 exit, 100
+; messages).
+; Out: C set.  R0 kept.
+	.ENABL	LSB
+SUEVT::
+	MOV	R0,-(SP)
+	MOV	SUREQ,R5
+	CLR	SUREQ
+	CLEF$S	#SUEFN
+	MOV	R5,-(SP)		; the requests: SUMSGS and SUCLS use R5
+	TST	SUOPEN
+	BLE	10$
+	JSR	PC,SUMSGS
+	TST	SUOPEN
+	BLE	10$
+	BIT	#1,SUBTNS+4
+	BEQ	10$
+	JSR	PC,SUCLS		; the worker has gone
+10$:
+	MOV	(SP)+,R5
+	BIC	#^C77,R5
+	CMP	R5,#4
+	BNE	15$
+	JSR	PC,SUEXIT
+	BR	90$
+15$:
+	CMP	R5,#1
+	BNE	20$
+	TST	SUOPEN
+	BNE	90$
+	JSR	PC,SUASK
+	MOV	#-2,SUOPEN		; two replies to come
+	BR	90$
+20$:
+	CMP	R5,#2
+	BNE	90$
+	TST	SUOPEN
+	BEQ	90$
+	BGT	30$
+	CMP	(SP),#XEVRPY
+	BNE	90$
+	CMP	SUOPEN,#-2
+	BNE	25$
+	MOV	REPLY+8.,SUATM		; InternAtom's (the high word is 0)
+	INC	SUOPEN
+	BR	90$
+25$:
+	JSR	PC,SUSPWN
+	BR	90$
+30$:
+	MOV	(SP),R0
+	JSR	PC,SUFWD
+90$:
+	MOV	(SP)+,R0
+	SEC
+	RTS	PC
+
+; The terminal is exiting: tell the worker, if there is one.
+	.ENABL	LSB
+SUEXIT:
+	TST	SUOPEN
+	BLE	90$
+	TST	SUBTNS
+	BEQ	90$
+	MOV	#OUTBUF,R2
+	MOV	#MQUIT,(R2)+
+	JSR	PC,SUSEND
+90$:
+	RTS	PC
+
+; Where is the terminal's window?  (The reply's x is offset so that it is not
+; taken for the text window's ID.)
+	.ENABL	LSB
+SUASK:
+	MOV	#OUTBUF,R0		; InternAtom "_MOTIF_WM_HINTS", built
+	MOV	#16.,(R0)+		; here to spare data space
+	MOV	#6,(R0)+
+	MOV	#15.,(R0)+
+	CLR	(R0)+
+	MOV	#"_M,(R0)+
+	MOV	#"OT,(R0)+
+	MOV	#"IF,(R0)+
+	MOV	#"_W,(R0)+
+	MOV	#"M_,(R0)+
+	MOV	#"HI,(R0)+
+	MOV	#"NT,(R0)+
+	MOV	#'S,(R0)+
+	MOV	#OUTBUF,R0
+	MOV	#24.,R1
+	CALL	SENDREQ
+	MOV	TOPL,ROWBUF
+	MOV	TOPH,ROWBUF+2
+	MOV	XWD+XWDROT,ROWBUF+4
+	MOV	XWD+XWDROT+2,ROWBUF+6
+	MOV	#XOFFS,ROWBUF+8.
+	CLR	ROWBUF+10.
+	MOV	#OUTBUF,R0
+	MOV	#ROWBUF,R1
+	CLR	R2
+	CALL	XTRCRD
+	CALL	SENDREQ
+	RTS	PC
+
+; The answer: spawn the worker, telling it our name.
+	.ENABL	LSB
+SUSPWN:
+	MOV	REPLY+12.,SUOLD
+	SUB	#XOFFS,SUOLD
+	MOV	REPLY+14.,SUNEW
+	CLR	SUBTNS
+	CLR	SUBTNS+2
+	CLR	SUBTNS+4
+	GTSK$S	#OUTBUF+100
+	BCS	80$
+	MOV	#OUTBUF,R0
+	MOVB	#'R,(R0)+
+	MOVB	#'T,(R0)+
+	MOVB	#'T,(R0)+
+	MOVB	#40,(R0)+
+	MOV	OUTBUF+100,R1
+	CALL	$C5TA
+	MOV	OUTBUF+102,R1
+	CALL	$C5TA
+	SUB	#OUTBUF,R0
+	MOV	R0,R5
+	SRDA$S	#SURAST
+	MOV	#1,SUOPEN
+	SPWN$S	#RTTNAM,,,,,,#SUXAST,,#OUTBUF,R5
+	BCC	90$
+	.MSG	<"RSXTERM: cannot spawn ...RTT, DSW=%D">,<$DSW>
+80$:
+	SRDA$S
+	CLR	SUOPEN
+90$:
+	RTS	PC
+
+; Take every queued message.
+	.ENABL	LSB
+SUMSGS:
+10$:
+	VRCD$S	,#OUTBUF,#RXMAX
+	BCS	90$
+	MOV	OUTBUF+4,R0
+	CMP	R0,#MREQ
+	BNE	20$
+	BIS	#2,SUBTNS+4
+	MOV	#OUTBUF+8.,R0
+	MOV	OUTBUF+6,R1
+	CALL	SENDREQ
+	BR	10$
+20$:
+	CMP	R0,#MHELLO
+	BNE	30$
+	MOV	OUTBUF,SUBTNS
+	MOV	OUTBUF+2,SUBTNS+2
+	JSR	PC,SUINIT
+	BR	10$
+30$:
+	CMP	R0,#MOUT
+	BNE	50$
+	MOV	OUTBUF+6,R1
+	MOV	R1,VTCOUNT
+	BEQ	10$
+	MOV	#OUTBUF+8.,R0
+	MOV	#VTBUF,R2
+40$:
+	MOVB	(R0)+,(R2)+
+	SOB	R1,40$
+	CLR	VTVFC
+	MOV	#1,PTDIRT
+	MOV	#1,DRSBAR		; reverse video clears the scrollbar too
+	BR	10$
+50$:
+	CMP	R0,#MSET
+	BNE	55$
+	JSR	PC,SUSET
+	BR	10$
+55$:
+	CMP	R0,#MPING
+	BNE	60$
+	MOV	#OUTBUF,R2
+	MOV	#MPONG,(R2)+
+	JSR	PC,SUSEND
+	BR	10$
+60$:
+	CMP	R0,#MEND
+	BNE	10$
+	JSR	PC,SUCLS
+90$:
+	RTS	PC
+
+; What the worker needs to make and draw the dialog.
+	.ENABL	LSB
+SUINIT:
+	MOV	#OUTBUF,R2
+	MOV	#MINIT,(R2)+
+	MOV	SUOLD,(R2)+
+	MOV	SUNEW,(R2)+
+	MOV	WINW,(R2)+
+	MOV	WINHGT,(R2)+
+	MOV	XWD+XWDROT,(R2)+
+	MOV	XWD+XWDROT+2,(R2)+
+	MOV	#IDDLG,R0
+	CALL	GCRES
+	MOV	R0,(R2)+
+	MOV	R1,(R2)+
+	MOV	#IDGC,R0
+	CALL	GCRES
+	MOV	R0,(R2)+
+	MOV	R1,(R2)+
+	MOV	TOPL,(R2)+
+	MOV	TOPH,(R2)+
+	MOV	XWD+XWDPRO,(R2)+
+	MOV	XWD+XWDPRO+2,(R2)+
+	MOV	XWD+XWDDEL,(R2)+
+	MOV	XWD+XWDDEL+2,(R2)+
+	JSR	PC,SUVALS
+	MOV	#XWBLK,R0
+	MOV	#16.,R1
+10$:
+	MOV	(R0)+,(R2)+
+	SOB	R1,10$
+	MOV	#UIWTAB,R0
+	MOV	#46.,R1
+20$:
+	MOV	(R0)+,(R2)+
+	SOB	R1,20$
+	MOV	SUATM,(R2)+
+	MOV	SUMODE,(R2)+
+	JMP	SUSEND
+
+; Pass on an event of the dialog's window: R0 = its type.
+	.ENABL	LSB
+SUFWD:
+	TST	SUBTNS
+	BEQ	90$
+	CLR	R1
+	CMP	R0,#XEVKEY
+	BNE	10$
+	MOVB	REPLY+1,R1
+	BIC	#^C377,R1
+	MOVB	KEYMAP(R1),R1
+	BIC	#^C377,R1
+10$:
+	MOV	#OUTBUF,R2
+	MOV	#MEVENT,(R2)+
+	MOV	R1,(R2)+
+	MOV	#REPLY,R0
+	MOV	#16.,R1
+20$:
+	MOV	(R0)+,(R2)+
+	SOB	R1,20$
+	JMP	SUSEND
+90$:
+	RTS	PC
+
+; Each setting's choice now, a byte each, into (R2)+ (NVAL bytes, rtsetw.mac's
+; order).  Clobbers R0, R1, R3, R4.
+	.ENABL	LSB
+SUVALS:
+	MOV	R2,R4
+	MOV	#1,R1			; R1: the choice when clear
+	MOV	VPAWM,R0
+	JSR	PC,SUPUT
+	CLR	R1
+	MOV	VPNEWL,R0
+	JSR	PC,SUPUT
+	INC	R1
+	MOV	VPTCEM,R0
+	JSR	PC,SUPUT
+	CLRB	(R2)+			; 3: put in below
+	CLR	R1
+	MOV	VPKMOD,R0
+	JSR	PC,SUPUT
+	MOV	VPKPAM,R0
+	JSR	PC,SUPUT
+	CLRB	(R2)+			; 6: below
+	MOV	VPNRCM,R0
+	JSR	PC,SUPUT
+	CLRB	(R2)+			; 8, 9: below
+	CLRB	(R2)+
+	INC	R1
+	MOV	JUMPSC,R0
+	JSR	PC,SUPUT
+	MOV	FASTSC,R0
+	JSR	PC,SUPUT
+	CLR	R1
+	MOV	SELCLIP,R0
+	JSR	PC,SUPUT
+	CLRB	(R2)+			; 13: below
+	INC	R1
+	MOV	SCRKEY,R0		; 14, 15: scroll to the bottom on a key, on
+	JSR	PC,SUPUT		; output
+	MOV	SCROUT,R0
+	JSR	PC,SUPUT
+	CLR	R1
+	MOV	VISBEL,R0		; 16: visual bell
+	JSR	PC,SUPUT
+	MOV	VPRWM,R0		; 17: reverse wraparound
+	JSR	PC,SUPUT
+	INC	R1
+	MOV	BLKFOC,R0		; 18: blink only with the focus
+	JSR	PC,SUPUT
+	MOV	R2,-(SP)
+	JSR	PC,SUFIDX		; 19: the ReGIS text font
+	MOV	(SP)+,R2
+	MOVB	R0,(R2)+
+	CLR	R1			; 20: cursor style
+	MOV	CURUL,R0
+	JSR	PC,SUPUT
+	INC	R1			; 21: blink (0 blinks)
+	MOV	CURBLK,R0
+	JSR	PC,SUPUT
+	MOVB	MARBEL,(R2)+		; 22, 23: the bells
+	MOVB	WARBEL,(R2)+
+	CLR	R1
+	MOV	BKSP,R0			; 24: the <x] key
+	JSR	PC,SUPUT
+	MOVB	DIALCT,(R2)+		; 25: keyboard dialect
+	MOVB	DECID,(R2)+		; 26: device attributes
+	MOV	UPSSN,R0		; 27: the supplemental set
+	SUB	#2,R0
+	MOVB	R0,(R2)+
+	CLRB	(R2)+			; 28: column mode, below
+	CLRB	(R2)+			; 29: menu bar, below
+	MOV	R2,-(SP)		; 30: menu key
+	JSR	PC,SUMKIX
+	MOV	(SP)+,R2
+	MOVB	R0,(R2)+
+	CLRB	(R2)+			; 31: font, below
+	CLRB	(R2)+			; 32: below
+	CLRB	(R2)+			; 33: pad
+	CLR	R0			; 3: the background is light now
+	CMPB	WHITEL+1,BLACKL+1	; (the green byte of the pixel)
+	BLOS	30$
+	INC	R0
+30$:
+	MOVB	R0,3(R4)
+	TST	VPSCNM			; 32: and as configured
+	BEQ	40$
+	MOV	#1,R1
+	XOR	R1,R0
+40$:
+	MOVB	R0,32.(R4)
+	MOVB	SBMODE,13.(R4)	; 13: scroll bar, none left right
+	MOV	#2,R0			; 6: terminal mode
+	CMP	VPLVL,#1
+	BEQ	50$
+	CLR	R0
+	TST	VPS8
+	BEQ	50$
+	INC	R0
+50$:
+	MOVB	R0,6(R4)
+	MOVB	STSTAT,8.(R4)
+	MOVB	COLNUM,9.(R4)
+	RTS	PC
+
+; R0 = a setting's variable, R1 = the choice when it is clear.
+	.ENABL	LSB
+SUPUT:
+	TST	R0
+	BEQ	10$
+	MOV	#1,R0
+10$:
+	XOR	R1,R0
+	MOVB	R0,(R2)+
+	RTS	PC
+
+; MSET: take the values that no escape sequence sets.  Clobbers R0-R3.
+	.ENABL	LSB
+SUSET:
+	MOV	#OUTBUF+8.+20.,R0	; keep 20 to 31 while requests use OUTBUF
+	MOV	#SUNB,R1
+	MOV	#6,R2
+1$:	MOV	(R0)+,(R1)+
+	SOB	R2,1$
+	MOV	#OUTBUF+8.,R3
+	CLR	R0			; the ReGIS text font, if it changed
+	BISB	19.(R3),R0
+	MOV	R0,-(SP)
+	JSR	PC,SUFIDX
+	CMP	R0,(SP)
+	BEQ	3$
+	MOV	(SP),R0
+	JSR	PC,SUFSET
+3$:
+	TST	(SP)+
+	MOV	#OUTBUF+8.,R3
+	MOV	#1,R1
+	CLR	R0
+	BISB	10.(R3),R0
+	XOR	R1,R0
+	MOV	R0,JUMPSC
+	CLR	R0
+	BISB	11.(R3),R0
+	XOR	R1,R0
+	MOV	R0,FASTSC
+	CLR	R0
+	BISB	12.(R3),R0
+	MOV	R0,SELCLIP
+	CLR	R0
+	BISB	14.(R3),R0
+	XOR	R1,R0
+	MOV	R0,SCRKEY
+	CLR	R0
+	BISB	15.(R3),R0
+	XOR	R1,R0
+	MOV	R0,SCROUT
+	CLR	R0
+	BISB	16.(R3),R0
+	MOV	R0,VISBEL
+	CLR	R0
+	BISB	17.(R3),R0
+	MOV	R0,VPRWM
+	CLR	R0
+	BISB	18.(R3),R0
+	XOR	R1,R0
+	MOV	R0,BLKFOC
+	CLR	R0
+	BISB	13.(R3),R0
+	MOV	R0,-(SP)		; the scroll bar, taken last
+	CLR	R0
+	BISB	9.(R3),R0
+	CMP	R0,COLNUM
+	BEQ	80$
+	CMP	XWD+XWDRDP,#24.	; the inks are 24-bit pixels
+	BLO	80$
+	JSR	PC,SUCOL
+80$:
+	MOV	(SP)+,R0
+	CMP	R0,SBMODE
+	BEQ	90$
+	JSR	PC,SUSBAR
+90$:
+	JMP	SUSET2
+
+; The values 20 to 31 (SUNB), after the first ones have been taken.  Each is
+; applied only if it differs, or is cheap.  Clobbers R0-R5 and OUTBUF.
+	.ENABL	LSB
+SUSET2:
+	CLR	R0			; 20: cursor style
+	BISB	SUNB,R0
+	MOV	R0,CURUL
+	CLR	R0			; 21: blink, 0 blinks
+	BISB	SUNB+1,R0
+	MOV	#1,R1
+	XOR	R1,R0
+	MOV	R0,CURBLK
+	CLR	R0			; 22, 23: the margin bell, the warning bell
+	BISB	SUNB+2,R0
+	MOV	R0,MARBEL
+	JSR	PC,SUMBRM
+	CLR	R0
+	BISB	SUNB+3,R0
+	MOV	R0,WARBEL
+	CLR	R0			; 24: the <x] key
+	BISB	SUNB+4,R0
+	CMP	R0,BKSP
+	BEQ	10$
+	MOV	R0,BKSP
+	JSR	PC,SUBKSP
+10$:	CLR	R0			; 25: keyboard dialect
+	BISB	SUNB+5,R0
+	MOV	R0,DIALCT
+	CLR	R0			; 26: device attributes
+	BISB	SUNB+6,R0
+	MOV	R0,DECID
+	CLR	R0			; 27: the supplemental set
+	BISB	SUNB+7,R0
+	ADD	#2,R0
+	CMP	R0,UPSSN
+	BEQ	30$
+	MOV	UPSSN,R1
+	MOV	R0,UPSSN
+	MOV	#VPG+2,R2
+20$:	CMP	(R2),R1			; G1 to G3 that held the old set
+	BNE	25$
+	MOV	R0,(R2)
+25$:	TST	(R2)+
+	CMP	R2,#VPG+8.
+	BLO	20$
+30$:
+40$:	CLR	R0			; 30: the menu key
+	BISB	SUNB+10.,R0
+	MOVB	SUMKT(R0),R0
+	CMP	R0,MENUKY
+	BEQ	90$
+	MOV	R0,MENUKY
+	JSR	PC,SUKEY
+90$:
+	RTS	PC
+
+; Out: R0 = the menu key's index, by F10 F9 F11 F12 none (SUMKT).
+	.ENABL	LSB
+SUMKIX:
+	CLR	R0
+10$:	CMPB	SUMKT(R0),MENUKY
+	BEQ	90$
+	INC	R0
+	CMP	R0,#4
+	BLO	10$
+90$:
+	RTS	PC
+
+; Where the margin bell rings: marginBell is 0 off, 1 high, 2 low.
+	.ENABL	LSB
+SUMBRM:
+	MOV	#-1,R0
+	TST	MARBEL
+	BEQ	10$
+	MOV	MARGN,R0
+10$:	MOV	R0,MBREM
+	MOV	#8.,MBELLF
+	CMP	MARBEL,#2
+	BNE	90$
+	INC	MBELLF
+90$:
+	RTS	PC
+
+; The Backspace key sends BS (BKSP set) or DEL: the one code in KEYMAP becomes
+; the other.
+	.ENABL	LSB
+SUBKSP:
+	MOV	#8.,R1			; the new code
+	MOV	#127.,R2		; the old
+	TST	BKSP
+	BNE	10$
+	MOV	#127.,R1
+	MOV	#8.,R2
+10$:
+	MOV	#KEYMAP,R0
+	MOV	#KMN*2,R3
+20$:
+	CMPB	(R0),R2
+	BNE	30$
+	MOVB	R1,(R0)
+30$:
+	INC	R0
+	SOB	R3,20$
+	RTS	PC
+; The menu key is now the KEYMAP code MENUKY (0 none): let go of the key
+; grabbed, grab the one that makes the code.  Clobbers R0-R3, OUTBUF.
+	.ENABL	LSB
+SUKEY:
+	TST	MENKC
+	BEQ	10$
+	MOV	MENKC,R1		; UngrabKey, any modifiers
+	SWAB	R1
+	BIS	#34.,R1
+	MOV	#OUTBUF,R0
+	MOV	R1,(R0)+
+	MOV	#3,(R0)+
+	MOV	TOPL,(R0)+
+	MOV	TOPH,(R0)+
+	MOV	#^X8000,(R0)+
+	CLR	(R0)+
+	MOV	#OUTBUF,R0
+	MOV	#12.,R1
+	CALL	SENDREQ
+	CLR	MENKC
+10$:	TST	MENUKY
+	BEQ	90$
+	CLR	R1
+20$:	CMPB	KEYMAP(R1),MENUKY
+	BEQ	30$
+	INC	R1
+	CMP	R1,#256.
+	BLO	20$
+	BR	90$
+30$:	MOV	R1,MENKC
+	MOV	#OUTBUF,R0		; GrabKey, as MENINI does
+	MOV	#^X0121,(R0)+
+	MOV	#4,(R0)+
+	MOV	TOPL,(R0)+
+	MOV	TOPH,(R0)+
+	MOV	#^X8000,(R0)+
+	MOVB	R1,(R0)+
+	MOVB	#1,(R0)+
+	MOVB	#1,(R0)+
+	CLRB	(R0)+
+	CLR	(R0)+
+	MOV	#OUTBUF,R0
+	MOV	#16.,R1
+	CALL	SENDREQ
+90$:
+	RTS	PC
+
+; Out: R0 = the ReGIS text face now: 0 Courier (or a face the resource named
+; that is not listed), 1 VT330 80, 2 VT330 132.  Names compare without case.
+; Clobbers R1-R3.
+	.ENABL	LSB
+SUFIDX:
+	MOV	#2,R0
+10$:
+	MOV	R0,R3
+	ASL	R3
+	ASL	R3
+	ASL	R3
+	MOV	SUFREC(R3),R3		; the choice's name, in lower case
+	MOV	#RGFNAM,R1
+20$:
+	CLR	R2
+	BISB	(R1)+,R2
+	BEQ	30$			; the face ends: so must the name
+	BIS	#40,R2
+	CMPB	R2,(R3)+
+	BEQ	20$
+	BR	40$
+30$:
+	TSTB	(R3)
+	BEQ	90$
+40$:
+	DEC	R0
+	BGT	10$
+90$:
+	RTS	PC
+
+; Use the ReGIS text face R0 (0 to 2) from the next text on: its name and its
+; advance at size 20, and the pen GC's font is opened again.  A face that the
+; display lacks leaves the GC the terminal font.  Clobbers R0-R3.
+	.ENABL	LSB
+SUFSET:
+	CMP	R0,#2
+	BHI	90$
+	ASL	R0
+	ASL	R0
+	ASL	R0
+	MOV	R0,R3
+	MOV	SUFREC+2(R3),R1
+	MOV	SUFREC+4(R3),RGFADV
+	MOV	#RGFNAM,R0
+10$:
+	MOVB	(R1)+,(R0)+
+	BNE	10$
+	CLR	RGTFW
+90$:
+	RTS	PC
+
+; The scroll bar is now R0 (XSBNON, XSBLFT, XSBRGT).  The text keeps its
+; columns, so the window changes width: new size hints, then the size asked
+; for; the ConfigureNotify that follows resizes the text window.  The main
+; loop starts the history (SBHIST) when the bar is first shown.  With no bar
+; the history is kept, out of reach.  Clobbers R0-R4 and OUTBUF.
+	.ENABL	LSB
+SUSBAR:
+	MOV	R0,SBMODE
+	CLR	R1
+	TST	R0
+	BEQ	10$
+	MOV	#16.,R1
+10$:
+	MOV	R1,R2
+	SUB	SBW,R2			; R2 = the change in width
+	MOV	R1,SBW
+	MOV	#4,TEXTX
+	CMP	R0,#XSBLFT
+	BNE	20$
+	ADD	R1,TEXTX
+20$:
+	TST	R1
+	BNE	30$
+	CLR	VIEWBACK		; no bar: the live screen
+	CLR	SBDRAG
+30$:
+	MOV	#1,DRALL
+	MOV	#1,DRCLR
+	MOV	#1,DRSBAR
+	TST	R2
+	BEQ	90$			; the other side: the same size
+	ADD	R2,BASEW
+	ADD	R2,HPRM+2.		; minimum, maximum and base widths
+	ADD	R2,HPRM+6.
+	ADD	R2,HPRM+14.
+	MOV	#OUTBUF,R0		; ChangeProperty WM_NORMAL_HINTS
+	MOV	#18.,(R0)+
+	MOV	#24.,(R0)+
+	MOV	TOPL,(R0)+
+	MOV	TOPH,(R0)+
+	MOV	#40.,(R0)+		; WM_NORMAL_HINTS
+	CLR	(R0)+
+	MOV	#41.,(R0)+		; WM_SIZE_HINTS
+	CLR	(R0)+
+	MOV	#32.,(R0)+
+	CLR	(R0)+
+	MOV	#18.,(R0)+
+	CLR	(R0)+
+	MOV	#XHPALL,(R0)+
+	CLR	(R0)+
+	MOV	#4,R1			; x, y, width, height
+	JSR	PC,SUZERO
+	MOV	#HPRM+2.,R4		; minimum, maximum, increments
+	MOV	#6,R1
+	JSR	PC,SUCOPY
+	MOV	#4,R1			; aspects
+	JSR	PC,SUZERO
+	MOV	#2,R1			; base: R4 is there
+	JSR	PC,SUCOPY
+	MOV	#1,R1			; gravity
+	JSR	PC,SUZERO
+	MOV	#OUTBUF,R0
+	MOV	#96.,R1
+	CALL	SENDREQ
+	MOV	COLS,R0
+	MUL	CELLW,R0
+	ADD	BASEW,R1
+	MOV	TOPL,SNPRM
+	MOV	TOPH,SNPRM+2
+	MOV	R1,SNPRM+4
+	MOV	WINHGT,SNPRM+6
+	MOV	#OUTBUF,R0
+	MOV	#SNPRM,R1
+	CLR	R2
+	CALL	XCFGW
+	CALL	SENDREQ
+90$:
+	RTS	PC
+
+; R1 longs into (R0)+: zeros, or the words at (R4)+.
+	.ENABL	LSB
+SUZERO:
+10$:
+	CLR	(R0)+
+	CLR	(R0)+
+	SOB	R1,10$
+	RTS	PC
+
+	.ENABL	LSB
+SUCOPY:
+10$:
+	MOV	(R4)+,(R0)+
+	CLR	(R0)+
+	SOB	R1,10$
+	RTS	PC
+
+; Color R0 (0 as configured, 1 green, 2 amber, 3 white): it replaces the lighter of the
+; configured foreground and background.  Sets the screen's two pixels; the
+; repaint follows from the worker's sequences.  Clobbers R0-R3.
+	.ENABL	LSB
+SUCOL:
+	MOV	#COLBAS,R2
+	TST	COLNUM
+	BNE	20$
+	MOV	#BLACKL,R1		; save the configured pair, not
+	MOV	#WHITEL,R3		; reversed
+	TST	VPSCNM
+	BEQ	10$
+	MOV	#WHITEL,R1
+	MOV	#BLACKL,R3
+10$:
+	MOV	(R1)+,(R2)+
+	MOV	(R1),(R2)+
+	MOV	(R3)+,(R2)+
+	MOV	(R3),(R2)+
+20$:
+	MOV	R0,COLNUM
+	MOV	#BLACKL,R1
+	MOV	#WHITEL,R3
+	TST	VPSCNM
+	BEQ	30$
+	MOV	#WHITEL,R1
+	MOV	#BLACKL,R3
+30$:
+	MOV	COLBAS,(R1)
+	MOV	COLBAS+2,2(R1)
+	MOV	COLBAS+4,(R3)
+	MOV	COLBAS+6,2(R3)
+	TST	R0
+	BEQ	90$
+	CMP	R0,#1			; green #33FF33, amber #FFB000,
+	BNE	35$			; white #FFFFFF
+	MOV	#177463,R0
+	MOV	#63,R2
+	BR	37$
+35$:
+	MOV	#377,R2
+	CMP	R0,#2
+	BNE	36$
+	MOV	#130000,R0
+	BR	37$
+36$:
+	MOV	#-1,R0
+37$:
+	CMPB	COLBAS+5,COLBAS+1	; the background is the lighter
+	BHI	40$
+	MOV	R1,R3
+40$:
+	MOV	R0,(R3)+
+	MOV	R2,(R3)
+90$:
+
+; The cursor is drawn XOR the two pixels: its GC's foreground is their XOR, so
+; that the cursor takes the text color.  (The repaint that follows draws it.)
+	MOV	#GCCURS,R0
+	CALL	GCRES
+	MOV	R0,GPRM
+	MOV	R1,GPRM+2.
+	MOV	BLACKL,CURVAL
+	MOV	WHITEL,R0
+	XOR	R0,CURVAL
+	MOV	BLACKH,CURVAL+2.
+	MOV	WHITEH,R0
+	XOR	R0,CURVAL+2.
+	MOV	#XGCFGR,GPRM+4.
+	CLR	GPRM+6.
+	MOV	#CURVAL,GPRM+8.
+	MOV	#1,GPRM+10.
+	MOV	#OUTBUF,R0
+	MOV	#GPRM,R1
+	CLR	R2
+	CALL	XCHGC
+	JMP	SENDREQ
+
+; The bell (BEL arrived: BELLF 1).  Audible: a Bell request.  With visualBell
+; the window is inverted instead (the cursor's XOR GC fills it), and a repaint
+; puts it back: BELLF goes 2, 3 on the next wakes (the cursor timer wakes the
+; loop every few ticks), then the repaint.  The caller then draws.
+	.ENABL	LSB
+BELL::
+	CMP	BELLF,#1
+	BEQ	10$
+	CMP	BELLF,#8.		; 8, 9: the margin bell
+	BHIS	10$
+	INC	BELLF
+	CMP	BELLF,#4		; 2 was the flash going up: 3 lets it be seen
+	BLO	90$
+	CLR	BELLF
+	MOV	#1,DRALL		; the repaint clears the inversion
+	MOV	#1,DRCLR
+	MOV	#1,DRSBAR
+	RTS	PC
+10$:
+	MOV	WARBEL,R1		; 0 high, 1 low, 2 off
+	CMP	BELLF,#8.
+	BLO	12$
+	MOV	BELLF,R1		; the margin bell's: 8 high, 9 low
+	SUB	#8.,R1
+12$:	CMP	R1,#2
+	BLO	14$
+	CLR	BELLF			; off: nothing
+	RTS	PC
+14$:	TST	VISBEL
+	BNE	20$
+	CLR	BELLF
+	MOV	#OUTBUF,R0
+	MOV	#104.,(R0)+		; Bell, volume 0 (the server's base) or low
+	TST	R1
+	BEQ	16$
+	MOVB	#-60.,-1(R0)
+16$:	MOV	#1,(R0)+
+	MOV	#OUTBUF,R0
+	MOV	#4,R1
+	JMP	SENDREQ
+20$:
+	MOV	#2,BELLF
+	CLR	-(SP)			; the rectangle: the whole text window
+	CLR	-(SP)
+	MOV	WINW,-(SP)
+	MOV	WINHGT,-(SP)
+	SUB	BARH,(SP)
+	MOV	SP,R2
+	MOV	WINL,RPRM
+	MOV	WINH,RPRM+2
+	MOV	CURGL,RPRM+4
+	MOV	CURGH,RPRM+6
+	MOV	R2,RPRM+8.
+	MOV	#1,RPRM+10.
+	MOV	#OUTBUF,R0
+	MOV	#RPRM,R1
+	CLR	R2
+	CALL	XPFREC
+	CALL	SENDREQ
+	ADD	#8.,SP
+90$:
+	RTS	PC
+
+; Send OUTBUF up to R2 to the worker and wake it.
+	.ENABL	LSB
+SUSEND:
+	SUB	#OUTBUF,R2
+	ASR	R2
+	VSDA$S	#SUBTNS,#OUTBUF,R2
+	BCS	90$			; it has gone: the exit AST will say
+	USTP$S	#SUBTNS
+90$:
+	RTS	PC
+
+; The dialog is over: destroy its window, if the worker made one.
+	.ENABL	LSB
+SUCLS:
+	SRDA$S
+	BIT	#2,SUBTNS+4
+	BEQ	90$
+	MOV	#IDDLG,R0
+	CALL	GCRES
+	MOV	R0,R2
+	MOV	#OUTBUF,R0
+	MOV	#4,(R0)+		; DestroyWindow, two words
+	MOV	#2,(R0)+
+	MOV	R2,(R0)+
+	MOV	R1,(R0)+
+	MOV	#OUTBUF,R0
+	MOV	#8.,R1
+	CALL	SENDREQ
+90$:
+	CLR	SUOPEN
+	CLR	SUBTNS
+	RTS	PC
+
+	.PSECT	SUTXT,RO,D
+; The ReGIS faces: the name in lower case, the name to use, the advance at 20.
+SUMKT:	.BYTE	144.,143.,145.,146.,0	; the menu keys, by Set-Up choice
+	.EVEN
+SUFREC:	.WORD	SUFC0,SUFA0,12.,0
+	.WORD	SUFC1,SUFA1,10.,0
+	.WORD	SUFC2,SUFA2,6,0
+SUFC0:	.ASCIZ	/courier/
+SUFA0:	.ASCIZ	/courier/
+SUFC1:	.ASCIZ	/vt330 80/
+SUFA1:	.ASCIZ	/VT330 80/
+SUFC2:	.ASCIZ	/vt330 132/
+SUFA2:	.ASCIZ	/VT330 132/
+	.EVEN
+; SPWN$ starts copies (RTTTnn) of "...tsk" tasks only: not of "xxx$$$" names.
+RTTNAM:	.RAD50	/...RTT/
+	.END

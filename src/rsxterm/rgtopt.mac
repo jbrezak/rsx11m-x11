@@ -1,0 +1,229 @@
+; rgtopt.mac -- ReGIS text options (size, height, direction, set, (B) and (E)),
+; control characters in strings, half-cell moves
+;
+; The setters only change the state RGTEXT reads; see that module for the
+; state and the VT330/VT340 manual chapter 7 for the options. A sub-overlay
+; of its own, as RGTEXT does not fit with these.
+
+	.TITLE	RGTOPT
+	.SBTTL	RSXTERM ReGIS text options
+	.IDENT	/V0.01/
+	.LIBRARY	/LB:[1,1]BQTMAC/
+	.INCLUDE	/rgdef.mac/
+
+	.PSECT	VTCOD,I,RO
+
+; T(Sn): standard cells. S0 is 9 by 10, S1 9 by 20, Sn 9n by 15n.
+	.ENABL	LSB
+REGTSZ::
+	MOV	RGVAL,R1
+	CMP	R1,#16.
+	BLOS	10$
+	MOV	#16.,R1
+10$:	MOV	#9.,RGTW
+	MOV	#10.,RGTH
+	TST	R1
+	BEQ	90$
+	MOV	#20.,RGTH
+	CMP	R1,#1
+	BEQ	90$
+	MOV	R1,R2
+	MUL	#9.,R2
+	MOV	R3,RGTW			; (odd register: the low word)
+	MOV	R1,R3
+	MUL	#15.,R3
+	MOV	R3,RGTH
+90$:	RTS	PC
+
+; T(Hn): height 10n, the width unchanged.
+	.ENABL	LSB
+REGTHT::
+	MOV	RGVAL,R1
+	BEQ	90$
+	CMP	R1,#25.
+	BLOS	10$
+	MOV	#25.,R1
+10$:	MUL	#10.,R1
+	MOV	R1,RGTH
+90$:	RTS	PC
+
+; T(Da): the baseline, in degrees anticlockwise (-a clockwise), to 45.
+	.ENABL	LSB
+REGTDR::
+	CLR	R0
+	MOV	RGVAL,R1
+	DIV	#45.,R0
+	CMP	RGSGN,#2
+	BNE	10$
+	NEG	R0
+10$:	BIC	#^C7,R0
+	MOV	R0,RGTCA		; the first D tilts the string and its
+	CMP	RGTDN,#1		; characters, a second only the characters
+	BHI	90$
+	MOV	R0,RGTDR
+90$:	RTS	PC
+
+; T(D: count it, a number follows.
+	.ENABL	LSB
+REGTDL::
+	INC	RGTDN
+	RTS	PC
+
+; T(In): the slant in fifths of the height: 2 for 1 to 30, 5 for more. A minus
+; leans the tops to the right, no sign to the left (as the manual says).
+	.ENABL	LSB
+REGTIL::
+	MOV	RGVAL,R1
+	CLR	R0
+	TST	R1
+	BEQ	20$
+	MOV	#2,R0
+	CMP	R1,#31.
+	BLO	10$
+	MOV	#5,R0
+10$:	CMP	RGSGN,#2
+	BEQ	20$
+	NEG	R0
+20$:	MOV	R0,RGTIT
+	RTS	PC
+
+; T(B) ... (E): temporary text controls.
+	.ENABL	LSB
+REGTSV::
+	MOV	RGTW,RGTSA
+	MOV	RGTH,RGTSA+2.
+	MOV	RGTDR,RGTSA+4.
+	MOV	RGTCA,RGTSA+6.
+	MOV	RGTIT,RGTSA+8.
+	MOV	RGALF,RGTSAL
+	RTS	PC
+
+	.ENABL	LSB
+REGTRS::
+	MOV	RGTSA,RGTW
+	MOV	RGTSA+2.,RGTH
+	MOV	RGTSA+4.,RGTDR
+	MOV	RGTSA+6.,RGTCA
+	MOV	RGTSA+8.,RGTIT
+	MOV	RGTSAL,RGALF
+	RTS	PC
+
+; [x,y] inside a T option: M multiplies the 8 by 10 unit (9 wide with its
+; gap), S gives the display cell. The cursor does not move.
+	.ENABL	LSB
+REGTBR::
+	MOV	RGDEP,R1
+	CMP	R1,#RGDMX
+	BHI	90$
+	MOVB	RGOPS(R1),R2
+	CMPB	R2,#'M
+	BNE	20$
+	MOV	RGNX,R3
+	BLE	10$
+	CMP	R3,#16.
+	BHI	10$
+	MUL	#9.,R3
+	MOV	R3,RGTW
+10$:	MOV	RGNY,R3
+	BLE	90$
+	CMP	R3,#25.
+	BHI	90$
+	MUL	#10.,R3
+	MOV	R3,RGTH
+	RTS	PC
+20$:	CMPB	R2,#'S
+	BNE	90$
+	TST	RGNX
+	BLE	30$
+	MOV	RGNX,RGTW
+30$:	TST	RGNY
+	BLE	90$
+	MOV	RGNY,RGTH
+90$:	RTS	PC
+
+; T(An): the set strings are drawn from: 0 built in, 1 to 3 loaded (RGLOAD).
+	.ENABL	LSB
+REGTAL::
+	MOV	RGVAL,R1
+	CMP	R1,#3
+	BHI	90$
+	MOV	R1,RGALF
+90$:	RTS	PC
+
+; A control character in a T string, the string drawn so far: CR back to the
+; x where the string began; LF one line down, BS one character back and HT one
+; forward, along or across the baseline. Others do nothing.
+; In:  R0 = the character.
+	.ENABL	LSB
+REGTXM::
+	CMP	R0,#15			; CR
+	BNE	10$
+	MOV	RGTSX,RGX
+	RTS	PC
+10$:	MOV	RGTW,R1
+	CLR	R2
+	CMP	R0,#12			; LF: across, the height
+	BNE	20$
+	MOV	RGTH,R1
+	MOV	#6,R2
+	BR	40$
+20$:	CMP	R0,#10			; BS: back
+	BNE	30$
+	MOV	#4,R2
+	BR	40$
+30$:	CMP	R0,#11			; HT: forward
+	BNE	90$
+40$:	MOV	R2,R0
+	ADD	RGTDR,R0
+	BIC	#^C7,R0
+	JSR	PC,REGUVC
+	ADD	R2,RGX
+	ADD	R3,RGY
+90$:	RTS	PC
+
+; A digit after T: move half a cell, in pixel vector directions turned with
+; the baseline (22 superscript, 66 subscript, 44 back one character).
+; In:  R0 = the digit character.
+	.ENABL	LSB
+REGTPV::
+	SUB	#'0,R0
+	CMP	R0,#7
+	BHI	90$
+	MOV	R0,-(SP)
+	BIT	#1,R0
+	BEQ	20$
+	CLR	R0			; diagonal: the level part (east for
+	CMP	(SP),#1			; 1 and 7, west for 3 and 5)
+	BEQ	10$
+	CMP	(SP),#7
+	BEQ	10$
+	MOV	#4,R0
+10$:	JSR	PC,REGTMV
+	MOV	#2,R0			; then up for 1 and 3, else down
+	CMP	(SP),#3
+	BLOS	15$
+	MOV	#6,R0
+15$:	MOV	R0,(SP)
+20$:	MOV	(SP),R0
+	JSR	PC,REGTMV
+	TST	(SP)+
+90$:	RTS	PC
+
+; Move half a cell in direction R0 (0, 2, 4 or 6), relative to the baseline.
+	.ENABL	LSB
+REGTMV:
+	MOV	RGTW,R1
+	BIT	#2,R0
+	BEQ	10$
+	MOV	RGTH,R1
+10$:	ASR	R1
+	ADD	RGTDR,R0
+	BIC	#^C7,R0
+	JSR	PC,REGUVC
+	ADD	R2,RGX
+	ADD	R3,RGY
+	RTS	PC
+
+	.INCLUDE	/rguvc.mac/
+
+	.END

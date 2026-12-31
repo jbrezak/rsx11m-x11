@@ -1,0 +1,159 @@
+; rtsize.mac -- screen mapping and resize handling (the start-up geometry is in
+; rtinit.mac).
+
+; Create an unnamed task-owned region and map it in user D APR7.
+; Executive task rundown detaches and deletes the region on exit.
+; Return carry set unless the full screen and history extent is mapped.
+	.ENABL	LSB
+MAPSCR:
+	DIR$	#SCRCRR
+	BCS	80$
+	MOV	SCRRDB+R.GID,SCRWDB+W.NRID
+	DIR$	#SCRCRW
+	BCS	80$
+	BIT	#WS.UDS,SCRWDB+W.NSTS
+	BEQ	80$
+	CMP	SCRWDB+W.NBAS,#SCREEN
+	BNE	80$
+	CMP	SCRWDB+W.NLEN,#SCRBLK
+	BNE	80$
+	CLC
+	BR	90$
+80$:
+	SEC
+90$:
+	RTS	PC
+
+; Create a second unnamed region and map it in user D APR4 as the XBUF
+; virtual section. Must run before the first use of any XBUF buffer.
+; Return carry set unless the window is mapped at the expected base.
+	.ENABL	LSB
+MAPXBF:
+	DIR$	#XBCRR
+	BCS	80$
+	MOV	XBRDB+R.GID,XBWDB+W.NRID
+	DIR$	#XBCRW
+	BCS	80$
+	BIT	#WS.UDS,XBWDB+W.NSTS
+	BEQ	80$
+	CMP	XBWDB+W.NBAS,#XBUFBS
+	BNE	80$
+	CMP	XBWDB+W.NLEN,#XBBLK
+	BNE	80$
+	CLC
+	BR	90$
+80$:
+	SEC
+90$:
+	RTS	PC
+
+; Convert actual ConfigureNotify pixels to whole cells, clamped to limits.
+	.ENABL	LSB
+RESIZE:
+	CLR	R0
+	MOV	WINW,R1
+	SUB	BASEW,R1
+	DIV	CELLW,R0
+	MOV	R0,R1
+	CMP	R1,#10.
+	BHIS	20$
+	MOV	#10.,R1
+20$:
+	CMP	R1,MAXCOL
+	BLOS	25$
+	MOV	MAXCOL,R1
+25$:
+	MOV	R1,COLS
+	CLR	R0
+	MOV	WINHGT,R1
+	SUB	BASEH,R1
+	DIV	CELLH,R0
+	MOV	R0,R1
+	TST	R1
+	BNE	40$
+	INC	R1
+40$:
+	CMP	R1,MAXROW
+	BLOS	45$
+	MOV	MAXROW,R1
+45$:
+	JSR	PC,VTRFIT
+	MOV	R1,ROWS
+	MOV	VTROW,R1
+	MOV	VTCOL,R2
+	JMP	VPMOVE
+
+; After a resize: if the window manager left a part of a cell (it may clamp the
+; height to its work area and ignore the resize increments), ask for the size of
+; the whole cells, once for each size. The ConfigureNotify that follows shows it.
+	.ENABL	LSB
+SNAP::
+	MOV	COLS,R0
+	MUL	CELLW,R0
+	ADD	BASEW,R1
+	MOV	R1,R2
+	MOV	ROWS,R0
+	MUL	CELLH,R0
+	ADD	BASEH,R1
+	MOV	R1,R3
+	CMP	R2,WINW
+	BNE	50$
+	CMP	R3,WINHGT
+	BEQ	90$			; already whole cells
+50$:
+	CMP	R2,SNPRM+4		; asked for this already
+	BNE	60$
+	CMP	R3,SNPRM+6
+	BEQ	90$
+60$:
+	MOV	R2,SNPRM+4
+	MOV	R3,SNPRM+6
+	MOV	TOPL,SNPRM		; the top-level window's size
+	MOV	TOPH,SNPRM+2
+	MOV	#OUTBUF,R0
+	MOV	#SNPRM,R1
+	CLR	R2
+	CALL	XCFGW
+	JMP	SENDREQ
+90$:
+	CLC
+	RTS	PC
+
+; Start the history if Set-Up has just shown the first scroll bar (none was
+; configured, so INITSCREEN left it off).  In the root: VMINIT is in a sibling
+; of the set-up segment.  Without VM the bar stays, with nothing to scroll.
+	.ENABL	LSB
+SBHIST:
+	TST	SBW
+	BEQ	90$
+	TST	HISTON
+	BNE	90$
+	BIT	#VI.INI,VMIFLG		; loaded ReGIS sets may have started VM
+	BNE	10$
+	CALL	VMINIT
+	BCS	90$
+10$:
+	INC	HISTON
+90$:
+	RTS	PC
+
+; Initialize the screen buffer using the selected build's row stride.
+	.ENABL	LSB
+INITSCREEN:
+	CLR	HISTON
+	TST	SBMODE			; history only with a scrollbar
+	BEQ	5$			; (as xterm's saveLines)
+	INC	HISTON
+	JSR	PC,VMINIT
+	BCS	80$
+5$:
+	CLR	HSTNXT
+	CLR	HISTCNT
+	CLR	VIEWBACK
+	CLR	SBDRAG
+	JSR	PC,VTCLEAR
+	CLC
+	RTS	PC
+80$:
+	SEC
+	RTS	PC

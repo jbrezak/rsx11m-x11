@@ -1,0 +1,158 @@
+; vtcsi.mac -- CSI commands
+;
+; The dispatch tables: one row per final byte, the work in the other modules.
+
+	.TITLE	VTCSI
+	.SBTTL	RSXTERM VT csi
+	.IDENT	/V0.02/
+	.LIBRARY	/LB:[1,1]BQTMAC/
+	.INCLUDE	/vtdef.mac/
+
+	.PSECT	VTCOD,I,RO
+
+; A CSI final byte: R0 the byte, VPNUM/VPIDX the parameters, VPPRIV ? or >,
+; VPINT an intermediate. Handlers get R0 and R3 (the first parameter).
+;
+; A table row goes to RTN if R0 is VAL; the handler's RTS PC returns to the
+; parser. Rows:
+;   any        SGR m
+;   private    J K (selective erase), c (secondary DA), h l (modes)
+;   plain      c n J K r h l, then the editing and cursor finals, for which
+;              a missing or zero count is 1; any other final goes to VTXSEQ
+; ; VPCMD -- dispatch a complete CSI sequence.
+	.ENABL	LSB
+VPCMD::
+	TST	STACT			; status line active: its own commands
+	BEQ	10$
+	JSR	PC,STCMD		; it does its own; C set: as
+	BCS	10$			; on the screen
+	RTS	PC
+10$:	TST	VPINT			; an intermediate byte?
+	BEQ	20$
+	JMP	VPCMDI			; yes: the second table
+20$:	CMP	R0,#'m			; SGR takes any parameter count
+	BNE	30$
+	TST	VPPRIV			; but no ? or >
+	BEQ	25$
+	RTS	PC
+25$:	JMP	VPSGR
+30$:	ON	'h,VPSM			; SM and RM take any number of
+	ON	'l,VPRM			; modes
+	CMP	VPIDX,#2		; no other command takes three
+	BLOS	35$
+	RTS	PC
+35$:	MOV	VPNUM,R3		; R3 = the first parameter
+	TST	VPPRIV			; CSI ? or CSI > ...
+	BEQ	40$
+	ON	'J,VPDSEL		; DECSED
+	ON	'K,VPDSEL		; DECSEL
+	ON	'c,VPDAQ2		; secondary DA
+	RTS	PC
+40$:	ON	'c,VPDAQ		; DA
+	ON	'n,VPSTAT		; DSR
+	ON	'J,VPERAS		; ED
+	ON	'K,VPERAS		; EL
+	ON	'r,VPSTBM		; DECSTBM
+	TST	R3			; a count of 0 means 1
+	BNE	50$
+	INC	R3
+50$:	ON	'@,VPEDIT		; ICH
+	ON	'P,VPEDIT		; DCH
+	ON	'L,VPEDIT		; IL
+	ON	'M,VPEDIT		; DL
+	ON	'b,VPREP		; REP
+	MOV	VTROW,R1		; moves start from the cursor
+	MOV	VTCOL,R2		; R2 = column
+	ON	'A,VPCUU
+	ON	'B,VPCUD
+	ON	'C,VPCUF
+	ON	'D,VPCUB
+	ON	'H,VPCUP
+	ON	'f,VPCUP		; HVP
+	JMP	VTXCSI			; the rest are in an overlay
+
+; CUU, CUD, CUF, CUB by R3. In: R1,R2 = the cursor.
+	.ENABL	LSB
+; ; VPCUU ... VPCUB -- relative moves; VPMOVE clamps the result.
+VPCUU:
+	SUB	R3,R1
+	JMP	VPMOVE
+VPCUD:
+	ADD	R3,R1
+	JMP	VPMOVE
+VPCUF:
+	ADD	R3,R2
+	JMP	VPMOVE
+VPCUB:
+	SUB	R3,R2
+	JMP	VPMOVE
+
+; CUP and HVP: one-based row and column, the row from the top margin in origin
+; mode.
+	.ENABL	LSB
+; ; VPCUP -- In: R3 = the row, VPNUM+2 the column; 0 or none means 1.
+VPCUP:
+	MOV	R3,R1			; row, zero based
+	DEC	R1
+	TST	VPORIG			; origin mode:
+	BEQ	10$
+	JSR	PC,VPMARG
+	ADD	R4,R1			; count from the top margin
+10$:	MOV	VPNUM+2,R2		; column, zero based
+	BEQ	20$
+	DEC	R2			; (0 stays 0)
+20$:	JMP	VPMOVE
+
+; DECSED, DECSEL: an erase that keeps protected cells. VT200 and up.
+	.ENABL	LSB
+VPDSEL:
+	CMP	VPLVL,#2		; level 1 has no selective erase
+	BLO	90$
+	MOV	#1,VPSEL		; skip protected cells
+	JMP	VPERAS
+90$:	RTS	PC
+
+; DA: only with no parameter or 0.
+	.ENABL	LSB
+VPDAQ:
+	TST	R3
+	BNE	90$
+	JMP	VPDAS
+90$:	RTS	PC
+
+; Secondary DA, CSI > c.
+	.ENABL	LSB
+VPDAQ2:
+	TST	R3
+	BNE	90$
+	CMP	VPPRIV,#2
+	BNE	90$
+	JMP	VPDA2R
+90$:	RTS	PC
+
+; CSI with one intermediate byte: the key is intermediate*400 plus the final.
+; ; ON2 INT,FIN,RTN -- a table row keyed on both bytes: go to RTN if R1 holds
+; ; intermediate INT and final FIN.
+	.MACRO	ON2	INT,FIN,RTN,?L
+	CMP	R1,#<INT*400>+FIN
+	BNE	L
+	JMP	RTN
+L:
+	.ENDM
+
+	.ENABL	LSB
+; ; VPCMDI -- dispatch a CSI sequence that has an intermediate byte.
+VPCMDI:
+	MOV	VPINT,R1		; R1 = intermediate in the
+	SWAB	R1			; high byte,
+	BIS	R0,R1			; final byte in the low
+	ON2	'$,'~,STSSDT		; DECSSDT
+	ON2	'$,'},STSASD		; DECSASD
+	ON2	'",'q,VPSCA		; DECSCA
+	ON2	'",'p,VPSCL		; DECSCL
+	ON2	'!,'p,VPSOFT		; DECSTR
+	ON2	'$,'p,VPRQM		; DECRQM
+	ON2	'$,'w,VPRQPS		; DECRQPSR
+	JMP	VTXICS			; DECSCUSR and the bell volumes
+
+	.END

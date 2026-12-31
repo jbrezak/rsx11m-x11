@@ -1,0 +1,408 @@
+; rtvt.mac -- terminal screen state and output processing.
+
+; Interpret a basic stream of printable bytes and common VFC line controls.
+	.ENABL	LSB
+PROCESSVT:
+	CLR	VTSUFF
+	MOV	VTVFC,R0
+	BIC	#^C377,R0
+	CMP	R0,#32.
+	BNE	10$
+	JSR	PC,VTNEWLN
+	MOV	#1,VTSUFF
+	BR	30$
+10$:
+	CMP	R0,#36.
+	BNE	15$
+	JSR	PC,VTNEWLN
+	BR	30$
+15$:
+	CMP	R0,#43.
+	BNE	20$
+	MOV	#1,VTSUFF
+	BR	30$
+20$:
+	CMP	R0,#48.
+	BNE	25$
+	JSR	PC,VTNEWLN
+	JSR	PC,VTNEWLN
+	MOV	#1,VTSUFF
+	BR	30$
+25$:
+	CMP	R0,#49.
+	BNE	30$
+	JSR	PC,VTCLEAR
+	MOV	#1,VTSUFF
+30$:
+	MOV	#VTBUF,ROWPTR
+35$:
+	TST	VTCOUNT
+	BEQ	40$
+	MOV	ROWPTR,R1
+	MOVB	(R1)+,R0
+	BIC	#^C377,R0
+	MOV	R1,ROWPTR
+	JSR	PC,VT102
+	DEC	VTCOUNT
+	BR	35$
+40$:
+	TST	VTSUFF
+	BEQ	90$
+	MOV	#13.,R0
+	JSR	PC,PUTCHAR
+90$:
+	RTS	PC
+
+; Store a printable/control byte in the screen and maintain the cursor.
+	.ENABL	LSB
+PUTCHAR::
+	CMP	R0,#13.
+	BEQ	10$
+	CMP	R0,#10.
+	BEQ	20$
+	CMP	R0,#8.
+	BEQ	30$
+	CMP	R0,#9.
+	BEQ	40$
+	CMP	R0,#32.
+	BLO	91$
+	CMP	R0,#126.
+	BLOS	3$
+	CMP	R0,#128.		; 128 to 159: Special Graphics (from VPMAP only)
+	BHIS	3$			; 160 to 255: Latin-1 and DEC Supplemental
+91$:	RTS	PC
+3$:
+	TST	VPWRAP
+	BEQ	5$
+	MOV	R0,-(SP)
+	CLR	VPWRAP
+	JSR	PC,VTNEWLN
+	MOV	(SP)+,R0
+5$:	TST	VPINS
+	BEQ	7$
+	MOV	R0,-(SP)
+	MOV	#1,R2
+	MOV	#1,R3
+	JSR	PC,VPCHFT
+	MOV	(SP)+,R0
+7$:	MOV	VTROW,R1
+	BISB	#DRDIRT,DRROWS(R1)
+	TST	CLRON
+	BEQ	8$
+	JSR	PC,CLPUT		; the cell takes the current color
+8$:
+	MOV	CURPTR,R1
+	BIS	VPATTR,R0
+	BIS	VPLNA,R0
+	MOV	R0,(R1)+
+	MOV	R1,CURPTR
+	INC	VTCOL
+	MOV	COLS,R1			; the margin bell
+	SUB	VTCOL,R1
+	CMP	R1,MBREM
+	BNE	108$
+	MOV	MBELLF,BELLF
+108$:
+	CMP	VTCOL,COLS
+	BLO	90$
+	DEC	VTCOL
+	SUB	#CELSIZ,CURPTR
+	MOV	VPAWM,VPWRAP
+	BR	90$
+10$:
+	CLR	VPWRAP
+	CLR	VTCOL
+	JSR	PC,SETCUR
+	BR	90$
+20$:
+	CLR	VPWRAP
+	MOV	VTCOL,-(SP)
+	JSR	PC,VTNEWLN
+	MOV	(SP)+,VTCOL
+	JSR	PC,SETCUR
+	BR	90$
+30$:
+	TST	VPWRAP
+	BEQ	35$
+	CLR	VPWRAP
+	BR	90$
+35$:
+	TST	VTCOL
+	BNE	36$
+	JMP	VPRWRP			; (VTMOVE) reverse wraparound
+36$:
+	DEC	VTCOL
+	SUB	#CELSIZ,CURPTR
+	BR	90$
+40$:
+	MOV	VTCOL,R0
+	ADD	#8.,R0
+	BIC	#7,R0
+	CMP	R0,COLS
+	BLO	50$
+	MOV	COLS,R0
+	DEC	R0
+50$:
+	CLR	VPWRAP
+	MOV	R0,VTCOL
+	JSR	PC,SETCUR
+90$:
+	RTS	PC
+
+; Advance a row, scrolling the bounded screen when necessary.
+	.ENABL	LSB
+VTNEWLN::
+	JSR	PC,VPNEXT		; leaf: moves the cursor, asks for a scroll
+	TST	VPSCRQ
+	BEQ	90$
+	CLR	VPSCRQ
+	JSR	PC,VTSCROLL		; root: may load the history leaf
+	JSR	PC,SETCUR
+90$:
+	RTS	PC
+
+; Recompute CURPTR from the fixed screen row stride.
+	.ENABL	LSB
+SETCUR::
+	MOV	VTROW,R0
+	MUL	#ROWBYT,R0
+	ADD	#SCREEN,R1
+	MOV	R1,R0
+	MOV	VTCOL,R1
+	ASL	R1
+	ADD	R1,R0
+	MOV	R0,CURPTR
+	RTS	PC
+
+; Clear the screen and reset the cell cursor.
+	.ENABL	LSB
+VTCLEAR::
+	MOV	#1,DRALL
+	MOV	#SCREEN,R0
+	MOV	#SCRMAX,R1
+	MOV	#40,R2
+10$:
+	MOV	R2,(R0)+
+	SOB	R1,10$
+	CLR	VTROW
+	CLR	VTCOL
+	BR	SETCUR
+
+; Window resize, as xterm does it: R1 = the new row count, ROWS the old one
+; (VTRFIT runs before ROWS changes; R1 is preserved). Shrinking scrolls the
+; top rows into the history until the cursor row is inside, then blanks the
+; rows that drop off the bottom. Growing pulls rows back from the history to
+; the top of the screen (the cursor goes down with them) while there are any.
+	.ENABL	LSB
+VTRFIT:
+	MOV	R1,-(SP)
+	CLR	VIEWBACK
+	CMP	R1,ROWS
+	BEQ	90$
+	BHI	50$
+	MOV	VTCOL,-(SP)
+	MOV	VTROW,-(SP)		; rows to scroll: cursor row - new rows + 1
+	SUB	4(SP),(SP)
+	INC	(SP)
+	BLE	15$
+10$:
+	JSR	PC,VTSCROLL		; (it leaves the cursor on the last row)
+	DEC	(SP)
+	BGT	10$
+	MOV	4(SP),VTROW
+	DEC	VTROW			; the cursor row is the new last row
+15$:
+	TST	(SP)+
+	MOV	(SP)+,VTCOL
+	CLR	DRSCNT
+	MOV	(SP),R0			; blank rows new..old-1
+	MUL	#ROWBYT,R0
+	ADD	#SCREEN,R1
+	MOV	R1,-(SP)
+	MOV	ROWS,R2
+	SUB	2(SP),R2
+	MUL	#SCRSTR,R2
+	MOV	(SP)+,R0
+	MOV	#40,R2
+30$:
+	MOV	R2,(R0)+
+	SOB	R3,30$
+	TST	CLRON
+	BEQ	90$
+	MOV	(SP),R0
+	JSR	PC,CLCUT
+	BR	90$
+50$:
+	TST	HISTON
+	BEQ	90$
+60$:
+	CMP	ROWS,(SP)
+	BHIS	90$
+	TST	HISTCNT
+	BEQ	90$
+	MOV	ROWS,R2			; shift the screen down one row, last word first
+	MUL	#SCRSTR,R2
+	MOV	R3,R2
+	MOV	ROWS,R0
+	MUL	#ROWBYT,R0
+	ADD	#SCREEN,R1
+	MOV	R1,R0			; end of the old rows
+	MOV	R0,R1
+	ADD	#ROWBYT,R1
+70$:
+	MOV	-(R0),-(R1)
+	SOB	R2,70$
+	MOV	HSTNXT,R1		; the newest history row
+	DEC	R1
+	BPL	80$
+	MOV	#HISTROWS-1,R1
+80$:
+	MOV	R1,HSTNXT
+	DEC	HISTCNT
+	MOV	R1,VMIDX
+	JSR	PC,VMGET
+	TST	CLRON
+	BEQ	82$
+	JSR	PC,CLPULL
+82$:	MOV	#ROWBUF,R0
+	MOV	#SCREEN,R1
+	MOV	#VMRWDS,R2
+85$:
+	MOV	(R0)+,(R1)+
+	SOB	R2,85$
+	INC	ROWS
+	INC	VTROW
+	BR	60$
+90$:
+	MOV	(SP)+,R1
+	RTS	PC
+
+; Scroll current rows up by one and blank the last row.
+	.ENABL	LSB
+VTSCROLL::
+	INC	DRSCNT
+	MOV	#DRROWS,R0
+	MOV	ROWS,R2
+	DEC	R2
+	BEQ	20$
+	MOV	R0,R1
+	INC	R1
+10$:
+	MOVB	(R1)+,(R0)+
+	SOB	R2,10$
+20$:
+	MOVB	#DRDIRT,(R0)
+	JSR	PC,SAVELINE
+	MOV	#SCREEN,R0
+	MOV	#SCREEN+ROWBYT,R1
+	MOV	ROWS,R2
+	DEC	R2
+	BEQ	40$
+	MUL	#SCRSTR,R2
+30$:
+	MOV	(R1)+,(R0)+
+	SOB	R3,30$
+40$:
+	TST	CLRON
+	BEQ	45$
+	JSR	PC,CLSCRL		; the color lists scroll with the rows
+45$:
+	MOV	#SCRSTR,R2
+	MOV	#40,R1
+50$:
+	MOV	R1,(R0)+
+	SOB	R2,50$
+	MOV	ROWS,R0
+	DEC	R0
+	MOV	R0,VTROW
+	CLR	VTCOL
+	RTS	PC
+
+; Save the outgoing top row in the circular scrollback buffer.
+	.ENABL	LSB
+SAVELINE:
+	TST	HISTON
+	BNE	5$
+	RTS	PC
+5$:
+	JSR	PC,VMSAVE
+	INC	HSTNXT
+	CMP	HSTNXT,#HISTROWS
+	BLO	20$
+	CLR	HSTNXT
+20$:
+	CMP	HISTCNT,#HISTROWS
+	BHIS	30$
+	INC	HISTCNT
+30$:
+	JMP	VPVIEW			; (VTMOVE) the view, with scrollTtyOutput
+
+; Map ROWIDX to a scrollback row or the live screen.
+	.ENABL	LSB
+GETROW::
+	MOV	HISTCNT,R0
+	SUB	VIEWBACK,R0
+	ADD	ROWIDX,R0
+	CMP	R0,HISTCNT
+	BHIS	30$
+	MOV	HSTNXT,R1
+	SUB	HISTCNT,R1
+	BPL	10$
+	ADD	#HISTROWS,R1
+10$:
+	ADD	R0,R1
+	CMP	R1,#HISTROWS
+	BLO	20$
+	SUB	#HISTROWS,R1
+20$:
+	MOV	R1,VMIDX
+	JMP	VMGET
+30$:	SUB	HISTCNT,R0
+	MOV	#SCREEN,R2
+40$:	MUL	#ROWBYT,R0
+	ADD	R2,R1
+	MOV	R1,ROWPTR
+	RTS	PC
+
+; Advance the live screen and append the local MCR prompt.
+	.ENABL	LSB
+SHOWPROMPT:
+	MOV	#13.,R0
+	JSR	PC,PUTCHAR
+	MOV	#10.,R0
+	JSR	PC,PUTCHAR
+	MOV	#READY,ROWPTR
+	MOV	#READYL,VTCOUNT
+10$:
+	TST	VTCOUNT
+	BEQ	20$
+	MOV	ROWPTR,R1
+	MOVB	(R1)+,R0
+	BIC	#^C377,R0
+	MOV	R1,ROWPTR
+	JSR	PC,PUTCHAR
+	DEC	VTCOUNT
+	BR	10$
+20$:
+	RTS	PC
+
+; Append the current edit line and a CR/LF to the screen before clearing it.
+	.ENABL	LSB
+COMMITLINE:
+	MOV	#ECHO,ROWPTR
+	MOV	ECHOCT,VTCOUNT
+10$:
+	TST	VTCOUNT
+	BEQ	20$
+	MOV	ROWPTR,R1
+	MOVB	(R1)+,R0
+	BIC	#^C377,R0
+	MOV	R1,ROWPTR
+	JSR	PC,PUTCHAR
+	DEC	VTCOUNT
+	BR	10$
+20$:
+	MOV	#13.,R0
+	JSR	PC,PUTCHAR
+	MOV	#10.,R0
+	JMP	PUTCHAR

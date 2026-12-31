@@ -1,0 +1,113 @@
+; rgfill.mac -- ReGIS filled figures and shading
+;
+; F( ) and W(S). S(E), which fills the S(I) background, is in RGSCR.
+;
+; State: RGFILL set inside F( ); RGVTX,RGNV the corners; RGSHD,RGREF shading
+; and its line; RGBG the S(I) color.
+
+	.TITLE	RGFILL
+	.SBTTL	RSXTERM ReGIS fills
+	.IDENT	/V0.02/
+	.LIBRARY	/LB:[1,1]BQTMAC/
+	.INCLUDE	/rgdef.mac/
+
+	.PSECT	VTCOD,I,RO
+
+; '(' outside any group: after F it starts a filled figure, and what is
+; inside parses as commands at the top level. The current point is saved: F
+; leaves it where it was (VT330/VT340 manual, chapter 11). It is not a corner
+; by itself; a vector drawn from it makes it one.
+; Out: C set if the byte is used up.
+	.ENABL	LSB
+REGOPP::
+	TST	RGDEP			; only at the top level,
+	BNE	90$
+	TST	RGFILL			; not already filling,
+	BNE	90$
+	CMP	RGCMD,#'F		; and only after F
+	BNE	90$
+	MOV	#1,RGFILL
+	CLR	RGNV			; no corners yet
+	MOV	RGX,RGFSV
+	MOV	RGY,RGFSV+2.
+	CLR	RGCMD			; the contents name their own commands
+	SEC				; the '(' is used up
+	RTS	PC
+90$:	CLC
+	RTS	PC
+
+; ')' outside any group: the end of F( ): fill the corners collected and go
+; back to where F began.
+	.ENABL	LSB
+REGCLP::
+	TST	RGFILL			; a stray ')' does nothing
+	BEQ	90$
+	CLR	RGFILL
+	CLR	RGCMD
+	CMP	RGNV,#3			; fewer than 3 corners: nothing
+	BLT	20$
+	MOV	#3,RGARF		; draw RGVTX filled
+	JSR	PC,REGDRW
+	CLR	RGARF
+20$:	TST	RGTMP			; F's temporary W( ends here
+	BEQ	30$
+	JSR	PC,REGTWE
+30$:	MOV	RGFSV,RGX
+	MOV	RGFSV+2.,RGY
+90$:	RTS	PC
+
+; Add a corner to the figure. One equal to the last is dropped (a path drawn
+; end to end repeats its points); corners past RGVMX are dropped too.
+; In:  REGVTX: the current point. REGVXY: R0 = x, R2 = y (logical).
+; Out: R0,R1,R2 changed.
+	.ENABL	LSB
+REGVTX::
+	MOV	RGX,R0
+	MOV	RGY,R2
+REGVXY::
+	ADD	#REGOFS,R0		; kept in window pixels
+	ADD	#REGOFS,R2
+	MOV	RGNV,R1
+	BEQ	10$
+	ASH	#2,R1
+	CMP	R0,RGVTX-4(R1)
+	BNE	10$
+	CMP	R2,RGVTX-2(R1)
+	BEQ	90$
+10$:	CMP	RGNV,#RGVMX		; full
+	BHIS	90$
+	MOV	RGNV,R1
+	ASH	#2,R1
+	MOV	R0,RGVTX(R1)
+	MOV	R2,RGVTX+2.(R1)
+	INC	RGNV
+90$:	RTS	PC
+
+; Shading under a vector: fill from RGSEG's two ends to the line y = RGREF.
+; The caller then draws the vector itself.
+	.ENABL	LSB
+REGSHV::
+	MOV	RGSEG,RGVTX		; corner 1: the old point
+	MOV	RGSEG+2.,RGVTX+2.
+	MOV	RGSEG+4.,RGVTX+4.	; corner 2: the new point
+	MOV	RGSEG+6.,RGVTX+6.
+	MOV	RGSEG+4.,RGVTX+8.	; corner 3: below it, on the line
+	MOV	RGREF,RGVTX+10.
+	MOV	RGSEG,RGVTX+12.		; corner 4: below the old point
+	MOV	RGREF,RGVTX+14.
+	MOV	#4,RGNV
+	MOV	#3,RGARF
+	JSR	PC,REGDRW
+	CLR	RGARF
+	RTS	PC
+
+; W(S1) turns shading on, to the line through the current point; W(S0) off.
+; In:  R1 = the number.
+	.ENABL	LSB
+REGSHS::
+	MOV	R1,RGSHD
+	MOV	RGY,RGREF
+	ADD	#REGOFS,RGREF
+	RTS	PC
+
+	.END

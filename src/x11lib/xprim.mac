@@ -1,0 +1,796 @@
+; XPRIM.MAC -- Reentrant X11 core request encoders.
+; ABI: R0=request buffer, R1=caller parameter block, R2=byte order.
+; Return: R0=request buffer, R1=request byte length. No I/O or static data.
+;
+; Parameter block offsets are decimal byte offsets:
+; XCRWIN: 00 window long, 04 parent long, 08 x, 10 y, 12 width,
+;         14 height, 16 border, 18 class, 20 visual long, 24 mask long,
+;         28 value-list pointer (CARD32s), 30 value count.
+; XCRGC:  00 GC id long, 04 drawable long, 08 mask long,
+;         12 value-list pointer (CARD32s), 14 value count.
+; XMAPW:  00 window long.
+; XTRCRD: 00 source window long, 04 destination window long, 08 source x,
+;         10 source y (TranslateCoordinates; the reply is 32 bytes).
+; XCLRAR: 00 window long, 04 x, 06 y, 08 width, 10 height,
+;         12 exposures byte in a word.
+; XPSEGM: 00 drawable long, 04 GC long, 08 pointer to native INT16
+;         words (x1,y1,x2,y2), 10 segment count.
+; XPFREC: 00 drawable long, 04 GC long, 08 pointer to native INT16
+;         rectangles (x,y,width,height), 10 rectangle count.
+; XIMTXT: 00 drawable long, 04 GC long, 08 x, 10 y,
+;         12 text byte count, 14 pointer to text bytes (max 254).
+; XOPENF: 00 font ID long, 04 pointer to name, 08 name byte count.
+; XCHPRP: 00 window long, 04 property atom long, 08 type atom long,
+;         12 item count, 14 pointer to STRING bytes. Format is 8.
+; XCHP32: Same layout as XCHPRP, with a native CARD32 value array.
+; XGFOCS: R0=request buffer, R1=byte order; returns R0=buffer, R1=length.
+; XGKMAP: 00 first keycode byte, 01 keycode count byte.
+; XCHGC:  00 GC id long, 04 value mask long, 08 pointer to native CARD32
+;         values, 10 value count.
+; XSELIN: 00 window long, 04 event mask long, 08 pointer to CARD32 values,
+;         10 value count. Normally count=1 for CWEventMask.
+; XDESTW: 00 window long.
+
+	.TITLE	XPRIM core request encoders
+	.IDENT	/V0.02/
+	.LIBRARY	/SY:[X11]X11.MLB/
+	.MCALL	X11OP$
+	X11OP$
+	.PSECT	XCODE,I,RO
+
+; CreateWindow; value-list order follows the set bits in the value mask.
+	.ENABL	LSB
+XCRWIN::
+	MOV	R2,-(SP)
+	MOV	R1,-(SP)
+	MOV	R0,-(SP)
+	MOV	R0,-(SP)
+	MOV	4(SP),R4
+	MOV	30.(R4),R3
+	ADD	#8.,R3
+	MOV	(SP),R0
+	MOV	#XOPCRW,R1
+	CLR	R2
+	MOV	6(SP),R4
+	CALL	X11RQ
+	MOV	R0,(SP)
+	MOV	4(SP),R4
+	MOV	(R4),R1
+	MOV	2(R4),R2
+	MOV	(SP),R0
+	MOV	6(SP),R3
+	CALL	X11P32
+	MOV	R0,(SP)
+	MOV	4(SP),R4
+	MOV	4(R4),R1
+	MOV	6(R4),R2
+	MOV	(SP),R0
+	MOV	6(SP),R3
+	CALL	X11P32
+	MOV	R0,(SP)
+	MOV	4(SP),R4
+	MOV	8.(R4),R1
+	MOV	6(SP),R2
+	MOV	(SP),R0
+	JSR	PC,XP16
+	MOV	R0,(SP)
+	MOV	4(SP),R4
+	MOV	10.(R4),R1
+	MOV	6(SP),R2
+	MOV	(SP),R0
+	JSR	PC,XP16
+	MOV	R0,(SP)
+	MOV	4(SP),R4
+	MOV	12.(R4),R1
+	MOV	6(SP),R2
+	MOV	(SP),R0
+	JSR	PC,XP16
+	MOV	R0,(SP)
+	MOV	4(SP),R4
+	MOV	14.(R4),R1
+	MOV	6(SP),R2
+	MOV	(SP),R0
+	JSR	PC,XP16
+	MOV	R0,(SP)
+	MOV	4(SP),R4
+	MOV	16.(R4),R1
+	MOV	6(SP),R2
+	MOV	(SP),R0
+	JSR	PC,XP16
+	MOV	R0,(SP)
+	MOV	4(SP),R4
+	MOV	18.(R4),R1
+	MOV	6(SP),R2
+	MOV	(SP),R0
+	JSR	PC,XP16
+	MOV	R0,(SP)
+	MOV	4(SP),R4
+	MOV	20.(R4),R1
+	MOV	22.(R4),R2
+	MOV	(SP),R0
+	MOV	6(SP),R3
+	CALL	X11P32
+	MOV	R0,(SP)
+	MOV	4(SP),R4
+	MOV	24.(R4),R1
+	MOV	26.(R4),R2
+	MOV	(SP),R0
+	MOV	6(SP),R3
+	CALL	X11P32
+	MOV	R0,(SP)
+	MOV	4(SP),R5
+	MOV	28.(R5),R4
+	MOV	30.(R5),R5
+	MOV	R4,-(SP)
+	MOV	R5,-(SP)
+10$:
+	TST	(SP)
+	BEQ	20$
+	MOV	2(SP),R4
+	MOV	(R4)+,R1
+	MOV	(R4)+,R2
+	MOV	R4,2(SP)
+	MOV	4(SP),R0
+	MOV	10.(SP),R3
+	CALL	X11P32
+	MOV	R0,4(SP)
+	DEC	(SP)
+	BR	10$
+20$:
+	ADD	#4,SP
+	MOV	(SP),R1
+	MOV	2(SP),R0
+	SUB	R0,R1
+	MOV	2(SP),R0
+	ADD	#8.,SP
+	RTS	PC
+
+; ChangeWindowAttributes; values follow set bits in ascending mask order.
+	.ENABL	LSB
+XSELIN::
+	MOV	R2,-(SP)
+	MOV	R1,-(SP)
+	MOV	R0,-(SP)
+	MOV	R0,-(SP)
+	MOV	4(SP),R4
+	MOV	10.(R4),R3
+	ADD	#3.,R3
+	MOV	(SP),R0
+	MOV	#XOPSEL,R1
+	CLR	R2
+	MOV	6(SP),R4
+	CALL	X11RQ
+	MOV	R0,(SP)
+	MOV	4(SP),R4
+	MOV	(R4),R1
+	MOV	2(R4),R2
+	MOV	(SP),R0
+	MOV	6(SP),R3
+	CALL	X11P32
+	MOV	R0,(SP)
+	MOV	4(SP),R4
+	MOV	4(R4),R1
+	MOV	6(R4),R2
+	MOV	(SP),R0
+	MOV	6(SP),R3
+	CALL	X11P32
+	MOV	R0,(SP)
+	MOV	4(SP),R5
+	MOV	8.(R5),R4
+	MOV	10.(R5),R5
+	MOV	R4,-(SP)
+	MOV	R5,-(SP)
+10$:
+	TST	(SP)
+	BEQ	20$
+	MOV	2(SP),R4
+	MOV	(R4)+,R1
+	MOV	(R4)+,R2
+	MOV	R4,2(SP)
+	MOV	4(SP),R0
+	MOV	10.(SP),R3
+	CALL	X11P32
+	MOV	R0,4(SP)
+	DEC	(SP)
+	BR	10$
+20$:
+	ADD	#4,SP
+	MOV	(SP),R1
+	MOV	2(SP),R0
+	SUB	R0,R1
+	MOV	2(SP),R0
+	ADD	#8.,SP
+	RTS	PC
+
+; TranslateCoordinates request.
+	.ENABL	LSB
+XTRCRD::
+	MOV	R2,-(SP)
+	MOV	R1,-(SP)
+	MOV	R0,-(SP)
+	MOV	R0,-(SP)
+	MOV	#XOPTRC,R1
+	CLR	R2
+	MOV	#4.,R3
+	MOV	6(SP),R4
+	CALL	X11RQ
+	MOV	R0,(SP)
+	MOV	4(SP),R4
+	MOV	(R4),R1
+	MOV	2(R4),R2
+	MOV	(SP),R0
+	MOV	6(SP),R3
+	CALL	X11P32
+	MOV	R0,(SP)
+	MOV	4(SP),R4
+	MOV	4(R4),R1
+	MOV	6(R4),R2
+	MOV	(SP),R0
+	MOV	6(SP),R3
+	CALL	X11P32
+	MOV	R0,(SP)
+	MOV	4(SP),R4
+	MOV	8.(R4),R1
+	MOV	(SP),R0
+	MOV	6(SP),R2
+	JSR	PC,X11P16
+	MOV	R0,(SP)
+	MOV	4(SP),R4
+	MOV	10.(R4),R1
+	MOV	(SP),R0
+	MOV	6(SP),R2
+	JSR	PC,X11P16
+	MOV	R0,R1
+	MOV	2(SP),R0
+	SUB	R0,R1
+	MOV	2(SP),R0
+	ADD	#8.,SP
+	RTS	PC
+
+; DestroyWindow request.
+	.ENABL	LSB
+XDESTW::
+	MOV	R2,-(SP)
+	MOV	R1,-(SP)
+	MOV	R0,-(SP)
+	MOV	R0,-(SP)
+	MOV	#XOPDSW,R1
+	CLR	R2
+	MOV	#2.,R3
+	MOV	6(SP),R4
+	CALL	X11RQ
+	MOV	R0,(SP)
+	MOV	4(SP),R4
+	MOV	(R4),R1
+	MOV	2(R4),R2
+	MOV	(SP),R0
+	MOV	6(SP),R3
+	CALL	X11P32
+	MOV	R0,R1
+	MOV	2(SP),R0
+	SUB	R0,R1
+	MOV	2(SP),R0
+	ADD	#8.,SP
+	RTS	PC
+
+; CreateGC; value-list order follows the set bits in the mask.
+	.ENABL	LSB
+XCRGC::
+	MOV	R2,-(SP)
+	MOV	R1,-(SP)
+	MOV	R0,-(SP)
+	MOV	R0,-(SP)
+	MOV	4(SP),R4
+	MOV	14.(R4),R3
+	ADD	#4.,R3
+	MOV	(SP),R0
+	MOV	#XOPCRG,R1
+	CLR	R2
+	MOV	6(SP),R4
+	CALL	X11RQ
+	MOV	R0,(SP)
+	MOV	4(SP),R4
+	MOV	(R4),R1
+	MOV	2(R4),R2
+	MOV	(SP),R0
+	MOV	6(SP),R3
+	CALL	X11P32
+	MOV	R0,(SP)
+	MOV	4(SP),R4
+	MOV	4(R4),R1
+	MOV	6(R4),R2
+	MOV	(SP),R0
+	MOV	6(SP),R3
+	CALL	X11P32
+	MOV	R0,(SP)
+	MOV	4(SP),R4
+	MOV	8.(R4),R1
+	MOV	10.(R4),R2
+	MOV	(SP),R0
+	MOV	6(SP),R3
+	CALL	X11P32
+	MOV	R0,(SP)
+	MOV	4(SP),R5
+	MOV	12.(R5),R4
+	MOV	14.(R5),R5
+	MOV	R4,-(SP)
+	MOV	R5,-(SP)
+10$:
+	TST	(SP)
+	BEQ	20$
+	MOV	2(SP),R4
+	MOV	(R4)+,R1
+	MOV	(R4)+,R2
+	MOV	R4,2(SP)
+	MOV	4(SP),R0
+	MOV	10.(SP),R3
+	CALL	X11P32
+	MOV	R0,4(SP)
+	DEC	(SP)
+	BR	10$
+20$:
+	ADD	#4,SP
+	MOV	(SP),R1
+	MOV	2(SP),R0
+	SUB	R0,R1
+	MOV	2(SP),R0
+	ADD	#8.,SP
+	RTS	PC
+
+; ChangeGC. Parameters are GC ID, value mask, CARD32 value pointer,
+; and value count. Values follow set mask bits in protocol order.
+	.ENABL	LSB
+XCHGC::
+	MOV	R2,-(SP)
+	MOV	R1,-(SP)
+	MOV	R0,-(SP)
+	MOV	R0,-(SP)
+	MOV	4(SP),R4
+	MOV	10.(R4),R3
+	ADD	#3.,R3
+	MOV	(SP),R0
+	MOV	#XOPCHG,R1
+	CLR	R2
+	MOV	6(SP),R4
+	CALL	X11RQ
+	MOV	R0,(SP)
+	MOV	4(SP),R4
+	MOV	(R4),R1
+	MOV	2(R4),R2
+	MOV	(SP),R0
+	MOV	6(SP),R3
+	CALL	X11P32
+	MOV	R0,(SP)
+	MOV	4(SP),R4
+	MOV	4(R4),R1
+	MOV	6(R4),R2
+	MOV	(SP),R0
+	MOV	6(SP),R3
+	CALL	X11P32
+	MOV	R0,(SP)
+	MOV	4(SP),R5
+	MOV	8.(R5),R4
+	MOV	10.(R5),R5
+	MOV	R4,-(SP)
+	MOV	R5,-(SP)
+10$:
+	TST	(SP)
+	BEQ	20$
+	MOV	2(SP),R4
+	MOV	(R4)+,R1
+	MOV	(R4)+,R2
+	MOV	R4,2(SP)
+	MOV	4(SP),R0
+	MOV	10.(SP),R3
+	CALL	X11P32
+	MOV	R0,4(SP)
+	DEC	(SP)
+	BR	10$
+20$:
+	ADD	#4,SP
+	MOV	(SP),R1
+	MOV	2(SP),R0
+	SUB	R0,R1
+	MOV	2(SP),R0
+	ADD	#8.,SP
+	RTS	PC
+
+; MapWindow.
+	.ENABL	LSB
+XMAPW::
+	MOV	R2,-(SP)
+	MOV	R1,-(SP)
+	MOV	R0,-(SP)
+	MOV	R0,-(SP)
+	MOV	(SP),R0
+	MOV	#XOPMAP,R1
+	CLR	R2
+	MOV	#2.,R3
+	MOV	6(SP),R4
+	CALL	X11RQ
+	MOV	R0,(SP)
+	MOV	4(SP),R4
+	MOV	(R4),R1
+	MOV	2(R4),R2
+	MOV	(SP),R0
+	MOV	6(SP),R3
+	CALL	X11P32
+	MOV	R0,(SP)
+	MOV	(SP),R1
+	MOV	2(SP),R0
+	SUB	R0,R1
+	MOV	2(SP),R0
+	ADD	#8.,SP
+	RTS	PC
+
+; ClearArea; exposures is the request data byte.
+	.ENABL	LSB
+XCLRAR::
+	MOV	R2,-(SP)
+	MOV	R1,-(SP)
+	MOV	R0,-(SP)
+	MOV	R0,-(SP)
+	MOV	(SP),R0
+	MOV	#XOPCLR,R1
+	MOV	4(SP),R4
+	MOV	12.(R4),R2
+	MOV	#4.,R3
+	MOV	6(SP),R4
+	CALL	X11RQ
+	MOV	R0,(SP)
+	MOV	4(SP),R4
+	MOV	(R4),R1
+	MOV	2(R4),R2
+	MOV	(SP),R0
+	MOV	6(SP),R3
+	CALL	X11P32
+	MOV	R0,(SP)
+	MOV	4(SP),R4
+	MOV	4(R4),R1
+	MOV	6(SP),R2
+	MOV	(SP),R0
+	JSR	PC,XP16
+	MOV	R0,(SP)
+	MOV	4(SP),R4
+	MOV	6(R4),R1
+	MOV	6(SP),R2
+	MOV	(SP),R0
+	JSR	PC,XP16
+	MOV	R0,(SP)
+	MOV	4(SP),R4
+	MOV	8.(R4),R1
+	MOV	6(SP),R2
+	MOV	(SP),R0
+	JSR	PC,XP16
+	MOV	R0,(SP)
+	MOV	4(SP),R4
+	MOV	10.(R4),R1
+	MOV	6(SP),R2
+	MOV	(SP),R0
+	JSR	PC,XP16
+	MOV	R0,(SP)
+	MOV	(SP),R1
+	MOV	2(SP),R0
+	SUB	R0,R1
+	MOV	2(SP),R0
+	ADD	#8.,SP
+	RTS	PC
+
+; PolySegment; segment words are native INT16 values.
+	.ENABL	LSB
+XPSEGM::
+	MOV	R2,-(SP)
+	MOV	R1,-(SP)
+	MOV	R0,-(SP)
+	MOV	R0,-(SP)
+	MOV	4(SP),R4
+	MOV	10.(R4),R3
+	ASL	R3
+	ADD	#3.,R3
+	MOV	(SP),R0
+	MOV	#XOPSEG,R1
+	CLR	R2
+	MOV	6(SP),R4
+	CALL	X11RQ
+	MOV	R0,(SP)
+	MOV	4(SP),R4
+	MOV	(R4),R1
+	MOV	2(R4),R2
+	MOV	(SP),R0
+	MOV	6(SP),R3
+	CALL	X11P32
+	MOV	R0,(SP)
+	MOV	4(SP),R4
+	MOV	4(R4),R1
+	MOV	6(R4),R2
+	MOV	(SP),R0
+	MOV	6(SP),R3
+	CALL	X11P32
+	MOV	R0,(SP)
+	MOV	4(SP),R5
+	MOV	8.(R5),R4
+	MOV	10.(R5),R5
+	MOV	R4,-(SP)
+	MOV	R5,-(SP)
+10$:
+	TST	(SP)
+	BEQ	20$
+	MOV	2(SP),R4
+	MOV	(R4)+,R1
+	MOV	R4,2(SP)
+	MOV	4(SP),R0
+	MOV	10.(SP),R2
+	JSR	PC,XP16
+	MOV	R0,4(SP)
+	MOV	2(SP),R4
+	MOV	(R4)+,R1
+	MOV	R4,2(SP)
+	MOV	10.(SP),R2
+	MOV	4(SP),R0
+	JSR	PC,XP16
+	MOV	R0,4(SP)
+	MOV	2(SP),R4
+	MOV	(R4)+,R1
+	MOV	R4,2(SP)
+	MOV	10.(SP),R2
+	MOV	4(SP),R0
+	JSR	PC,XP16
+	MOV	R0,4(SP)
+	MOV	2(SP),R4
+	MOV	(R4)+,R1
+	MOV	R4,2(SP)
+	MOV	10.(SP),R2
+	MOV	4(SP),R0
+	JSR	PC,XP16
+	MOV	R0,4(SP)
+	DEC	(SP)
+	BR	10$
+20$:
+	ADD	#4,SP
+	MOV	(SP),R1
+	MOV	2(SP),R0
+	SUB	R0,R1
+	MOV	2(SP),R0
+	ADD	#8.,SP
+	RTS	PC
+
+; ChangeProperty for format-8 STRING properties (WM_NAME/WM_COMMAND).
+	.ENABL	LSB
+XCHPRP::
+	MOV	R2,-(SP)
+	MOV	R1,-(SP)
+	MOV	R0,-(SP)
+	MOV	R0,-(SP)
+	MOV	4(SP),R4
+	MOV	12.(R4),R3
+	ADD	#3.,R3
+	BIC	#3,R3
+	ASR	R3
+	ASR	R3
+	ADD	#6.,R3
+	MOV	(SP),R0
+	MOV	#XOPCHP,R1
+	CLR	R2
+	MOV	6(SP),R4
+	CALL	X11RQ
+	MOV	R0,(SP)
+	MOV	4(SP),R4
+	MOV	(R4),R1
+	MOV	2(R4),R2
+	MOV	(SP),R0
+	MOV	6(SP),R3
+	CALL	X11P32
+	MOV	R0,(SP)
+	MOV	4(SP),R4
+	MOV	4(R4),R1
+	MOV	6(R4),R2
+	MOV	(SP),R0
+	MOV	6(SP),R3
+	CALL	X11P32
+	MOV	R0,(SP)
+	MOV	4(SP),R4
+	MOV	8.(R4),R1
+	MOV	10.(R4),R2
+	MOV	(SP),R0
+	MOV	6(SP),R3
+	CALL	X11P32
+	MOV	R0,(SP)
+	MOV	(SP),R0
+	MOV	#8.,R1
+	MOVB	R1,(R0)+
+	CLR	R1
+	MOVB	R1,(R0)+
+	MOVB	R1,(R0)+
+	MOVB	R1,(R0)+
+	MOV	R0,(SP)
+	MOV	4(SP),R4
+	MOV	12.(R4),R1
+	CLR	R2
+	MOV	(SP),R0
+	MOV	6(SP),R3
+	CALL	X11P32
+	MOV	R0,(SP)
+	MOV	4(SP),R5
+	MOV	14.(R5),R4
+	MOV	12.(R5),R5
+	MOV	R4,-(SP)
+	MOV	R5,-(SP)
+10$:
+	TST	(SP)
+	BEQ	20$
+	MOV	2(SP),R4
+	MOVB	(R4)+,R1
+	BIC	#^C377,R1
+	MOV	R4,2(SP)
+	MOV	4(SP),R0
+	MOVB	R1,(R0)+
+	MOV	R0,4(SP)
+	DEC	(SP)
+	BR	10$
+20$:
+	ADD	#4,SP
+	MOV	4(SP),R4
+	MOV	12.(R4),R0
+	CALL	X11PAD
+	MOV	R0,R5
+30$:
+	TST	R5
+	BEQ	40$
+	MOV	(SP),R4
+	CLR	R0
+	MOVB	R0,(R4)+
+	MOV	R4,(SP)
+	DEC	R5
+	BR	30$
+40$:
+	MOV	(SP),R1
+	MOV	2(SP),R0
+	SUB	R0,R1
+	MOV	2(SP),R0
+	ADD	#8.,SP
+	RTS	PC
+
+; ChangeProperty for format-32 properties (ICCCM size hints, etc.).
+; Item data is an array of native low/high word pairs.
+	.ENABL	LSB
+XCHP32::
+	MOV	R2,-(SP)
+	MOV	R1,-(SP)
+	MOV	R0,-(SP)
+	MOV	R0,-(SP)
+	MOV	4(SP),R4
+	MOV	12.(R4),R3
+	ADD	#6.,R3
+	MOV	(SP),R0
+	MOV	#XOPCHP,R1
+	CLR	R2
+	MOV	6(SP),R4
+	CALL	X11RQ
+	MOV	R0,(SP)
+	MOV	4(SP),R4
+	MOV	(R4),R1
+	MOV	2(R4),R2
+	MOV	(SP),R0
+	MOV	6(SP),R3
+	CALL	X11P32
+	MOV	R0,(SP)
+	MOV	4(SP),R4
+	MOV	4(R4),R1
+	MOV	6(R4),R2
+	MOV	(SP),R0
+	MOV	6(SP),R3
+	CALL	X11P32
+	MOV	R0,(SP)
+	MOV	4(SP),R4
+	MOV	8.(R4),R1
+	MOV	10.(R4),R2
+	MOV	(SP),R0
+	MOV	6(SP),R3
+	CALL	X11P32
+	MOV	R0,(SP)
+	MOV	(SP),R0
+	MOV	#32.,R1
+	MOVB	R1,(R0)+
+	CLR	R1
+	MOVB	R1,(R0)+
+	MOVB	R1,(R0)+
+	MOVB	R1,(R0)+
+	MOV	R0,(SP)
+	MOV	4(SP),R4
+	MOV	12.(R4),R1
+	CLR	R2
+	MOV	(SP),R0
+	MOV	6(SP),R3
+	CALL	X11P32
+	MOV	R0,(SP)
+	MOV	4(SP),R5
+	MOV	14.(R5),R4
+	MOV	12.(R5),R5
+	MOV	R4,-(SP)
+	MOV	R5,-(SP)
+10$:
+	TST	(SP)
+	BEQ	20$
+	MOV	2(SP),R4
+	MOV	(R4)+,R1
+	MOV	(R4)+,R2
+	MOV	R4,2(SP)
+	MOV	10.(SP),R3
+	MOV	4(SP),R0
+	CALL	X11P32
+	MOV	R0,4(SP)
+	DEC	(SP)
+	BR	10$
+20$:
+	ADD	#4,SP
+	MOV	(SP),R1
+	MOV	2(SP),R0
+	SUB	R0,R1
+	MOV	2(SP),R0
+	ADD	#8.,SP
+	RTS	PC
+
+; GetInputFocus is a reply-producing synchronization request.
+	.ENABL	LSB
+XGFOCS::
+	MOV	R2,-(SP)
+	MOV	R1,-(SP)
+	MOV	R0,-(SP)
+	MOV	R0,-(SP)
+	MOV	(SP),R0
+	MOV	#XOPGIF,R1
+	CLR	R2
+	MOV	#1,R3
+	MOV	4(SP),R4
+	CALL	X11RQ
+	MOV	R0,(SP)
+	MOV	(SP),R1
+	MOV	2(SP),R0
+	SUB	R0,R1
+	MOV	2(SP),R0
+	ADD	#8.,SP
+	RTS	PC
+
+; GetKeyboardMapping; reply body is decoded by the caller with X11WIRE.
+	.ENABL	LSB
+XGKMAP::
+	MOV	R2,-(SP)
+	MOV	R1,-(SP)
+	MOV	R0,-(SP)
+	MOV	R0,-(SP)
+	MOV	(SP),R0
+	MOV	#XOPGKM,R1
+	CLR	R2
+	MOV	#2.,R3
+	MOV	6(SP),R4
+	CALL	X11RQ
+	MOV	R0,(SP)
+	MOV	4(SP),R4
+	MOVB	(R4)+,R1
+	BIC	#^C377,R1
+	MOVB	R1,(R0)+
+	MOVB	(R4),R1
+	BIC	#^C377,R1
+	MOVB	R1,(R0)+
+	CLR	R1
+	MOVB	R1,(R0)+
+	MOVB	R1,(R0)+
+	MOV	R0,(SP)
+	MOV	(SP),R1
+	MOV	2(SP),R0
+	SUB	R0,R1
+	MOV	2(SP),R0
+	ADD	#8.,SP
+	RTS	PC
+
+; Internal tail-call adapters keep the public ABI in X11WIRE.
+	.ENABL	LSB
+XP16:
+	JMP	X11P16
+
+; Tail-call the X11WIRE CARD32 encoder with its register contract.
+	.ENABL	LSB
+XP32:
+	JMP	X11P32
+
+	.END

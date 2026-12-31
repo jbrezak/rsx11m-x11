@@ -1,0 +1,90 @@
+; cfgtest.mac -- ConfigureNotify decoding: X11CFG offsets and XWNEVT actions.
+	.TITLE	CFGTEST ConfigureNotify probe
+	.IDENT	/V0.01/
+	.LIBRARY	/LB:[1,1]BQTMAC/
+	.MCALL	.MSG,ALUN$S,EXIT$S
+	.LIBRARY	/SY:[X11]X11.MLB/
+	.MCALL	XWN$
+	XWN$
+
+TILUN	= 3
+
+	.PSECT	DATA,D,RW
+; A little-endian ConfigureNotify (type 22) with a distinct value per field.
+EVENT:	.BYTE	22.,0
+	.WORD	1			; sequence
+	.WORD	101.,102.		; event window
+	.WORD	201.,202.		; window
+	.WORD	301.,302.		; above sibling
+	.WORD	11.,12.			; x, y
+	.WORD	640.,480.		; width, height
+	.WORD	3			; border width
+	.BYTE	1,0			; override-redirect
+	.WORD	0,0
+EXPECT:	.WORD	101.,102.,201.,202.,11.,12.,640.,480.,3,1
+OUT:	.BLKW	10.
+XWD:	.BLKB	XWDSIZ
+CASE:	.WORD	0
+
+	.PSECT	CODE,I,RO
+	.ENABL	LSB
+START::
+	ALUN$S	#TILUN,#"TI,#0
+	MOV	#1,CASE			; X11CFG decodes every field
+	MOV	#EVENT,R0
+	CLR	R1
+	MOV	#OUT,R2
+	CALL	X11CFG
+	MOV	#OUT,R1
+	MOV	#EXPECT,R2
+	MOV	#10.,R3
+10$:
+	CMP	(R1)+,(R2)+
+	BNE	80$
+	SOB	R3,10$
+	MOV	#2,CASE			; a new size is reported and stored
+	MOV	#201.,XWD+XWDWIN
+	MOV	#202.,XWD+XWDWIN+2
+	MOV	#XWACFG,R4
+	CALL	20$
+	CMP	XWD+XWDW,#640.
+	BNE	80$
+	CMP	XWD+XWDH,#480.
+	BNE	80$
+	MOV	#3,CASE			; the same size again (a move)
+	MOV	#XWANON,R4
+	CALL	20$
+	MOV	#4,CASE			; only the height changes
+	MOV	#481.,EVENT+22.
+	MOV	#XWACFG,R4
+	CALL	20$
+	MOV	#5,CASE			; a send-event (synthetic) notify
+	BISB	#200,EVENT
+	MOV	#641.,EVENT+20.
+	CALL	20$
+	MOV	#6,CASE			; another window: left to the caller
+	MOV	#999.,EVENT+8.
+	MOV	#700.,EVENT+20.
+	MOV	#XWAOTH,R4
+	CALL	20$
+	CMP	XWD+XWDW,#641.
+	BNE	80$
+	.MSG	<"CFGTEST: %D cases passed">,<CASE>
+	EXIT$S
+20$:					; XWNEVT must return R4
+	MOV	R4,-(SP)		; XWNEVT clobbers R0-R5
+	MOV	#XWD,R0
+	MOV	#EVENT,R1
+	CALL	XWNEVT
+	MOV	(SP)+,R4
+	CMP	R0,R4
+	BEQ	30$
+	TST	(SP)+
+	BR	80$
+30$:
+	RETURN
+80$:
+	.MSG	<"CFGTEST: case %D failed">,<CASE>
+	EXIT$S
+
+	.END	START

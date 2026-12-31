@@ -1,0 +1,130 @@
+; vtsgr.mac -- rendition
+;
+; SGR: bold, underline, blink and reverse; colors go to CLSGR.
+
+	.TITLE	VTSGR
+	.SBTTL	RSXTERM VT sgr
+	.IDENT	/V0.02/
+	.LIBRARY	/LB:[1,1]BQTMAC/
+	.INCLUDE	/vtdef.mac/
+
+	.PSECT	VTCOD,I,RO
+
+; Apply VT102 rendition in argument order. Later ANSI off codes
+; clear only their respective attribute.
+; ; VPSGR -- CSI ... m.  Each parameter in turn changes the rendition of the
+; ; characters written from now on; 0 (and none) clears everything.
+; ; In:  VPNUM the parameters, VPIDX twice the index of the last one.
+; ; Out: VPATTR (the attribute bits), CLCUR (the color word).
+; ; Uses R0-R3.  R1 walks the parameters and R2 counts them, so anything
+; ; called in the loop has to preserve both.
+	.ENABL	LSB
+VPSGR::
+	MOV	#VPNUM,R1		; the parameters
+	MOV	VPIDX,R2		; byte offset of the last
+	ASR	R2			; ... its index
+	INC	R2			; ... and how many there are
+10$:
+	MOV	(R1)+,R0		; next parameter
+	BNE	20$
+	CLR	VPATTR			; 0: all attributes off,
+	CLR	CLCUR			; and the default colors
+	BR	70$
+20$:
+	CMP	R0,#30.			; 30 and up are color codes
+	BLO	25$
+	JSR	PC,CLSGR		; color codes
+	BR	70$
+25$:
+	CLR	R3			; R3 = 1: an "off" code
+	CMP	R0,#22.			; 22 to 27 turn off what
+	BLO	30$
+	INC	R3			; 2 to 7 turned on
+	SUB	#20.,R0
+	CMP	R0,#2			; 22 (normal intensity) is
+	BNE	30$
+	DEC	R0			; the off code of 1 (bold)
+30$:
+	CMP	R0,#7			; nothing above 7 (reverse) is
+	BHI	70$
+	ASL	R0			; a word index into VPGTAB,
+	MOV	VPGTAB(R0),R0		; code -> attribute bit (0: none)
+	TST	R3			; an off code?
+	BNE	40$
+	BIS	R0,VPATTR		; no: set the bit
+	BR	70$
+40$:
+	BIC	R0,VPATTR		; yes: clear it
+70$:
+	SOB	R2,10$			; until the last parameter
+90$:
+	RTS	PC
+
+; ANSI color, the GC side.  These are here, and not with the color drawing,
+; because the color-row and double-row overlays (which replace each other) both
+; use them.
+
+; Give the GC R0/R1 the pixels for color CLPC (fg high byte, bg low, 0 the
+; default) as cell attribute R4 (inverse, bold) shows it: one ChangeGC.  Bold
+; brightens colors 0 to 7, inverse swaps the two.  C set if it cannot be sent.
+; Clobbers R0-R3 and R5.
+	.ENABL	LSB
+CLSGC::
+	MOV	R0,GPRM
+	MOV	R1,GPRM+2.
+	MOV	CLPC,R0
+	SWAB	R0
+	BIC	#^C377,R0		; foreground index
+	BIT	#VPABLD,R4		; xterm's boldColors: bold brightens 0 to 7
+	BEQ	20$
+	DEC	R0
+	CMP	R0,#7
+	BHI	10$
+	ADD	#8.,R0
+10$:	INC	R0
+20$:	MOV	CLPC,R1
+	BIC	#^C377,R1		; background index
+	MOV	#BLACKL,R2
+	MOV	#WHITEL,R3
+	BIT	#VPAINV,R4
+	BEQ	30$
+	MOV	R0,-(SP)		; inverse: the roles swap
+	MOV	R1,R0
+	MOV	(SP)+,R1
+	MOV	R2,-(SP)
+	MOV	R3,R2
+	MOV	(SP)+,R3
+30$:	JSR	PC,CLPIX
+	MOV	(R0)+,GCVAL
+	MOV	(R0),GCVAL+2.
+	MOV	R1,R0
+	MOV	R3,R2
+	JSR	PC,CLPIX
+	MOV	(R0)+,GCVAL+4.
+	MOV	(R0),GCVAL+6.
+	MOV	#12.,GPRM+4.		; the mask: foreground and background
+	CLR	GPRM+6.
+	MOV	#GCVAL,GPRM+8.
+	MOV	#2,GPRM+10.
+	MOV	#OUTBUF,R0
+	MOV	#GPRM,R1
+	CLR	R2
+	CALL	XCHGC
+	CALL	SENDREQ
+	RTS	PC
+
+; R0: index (0 default, 1 to 16), R2: the default pixel -> R0 = the address of
+; the pixel's two words.
+	.ENABL	LSB
+CLPIX:
+	TST	R0
+	BNE	10$
+	MOV	R2,R0
+	RTS	PC
+10$:	DEC	R0
+	ASL	R0
+	ASL	R0
+	ADD	#PALPIX,R0
+	RTS	PC
+
+	.END

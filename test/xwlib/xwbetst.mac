@@ -1,0 +1,105 @@
+; XWBETST.MAC -- Self-checking test of XWBEVT and XWBHIT (no X server).
+; Prints "XWBETST: PASS" or one line per failed check.
+
+	.TITLE	XWBEVT test
+	.IDENT	/V0.01/
+	.LIBRARY	/LB:[1,1]BQTMAC/
+	.LIBRARY	/SY:[X11]X11.MLB/
+	.MCALL	XWQ$
+	.MCALL	.MSG, EXIT$S
+	XWQ$
+
+; One event at X,Y; then check the result and the button flags.
+	.MACRO	EV	KIND,X,Y,RES,FLG,N
+	MOV	#BTN,R0
+	MOV	#X'.,R1
+	MOV	#Y'.,R2
+	MOV	#KIND,R3
+	JSR	PC,XWBEVT
+	MOV	#RES,R1
+	MOV	#N'.,R2
+	JSR	PC,CHK
+	MOV	BTN+XQ.FLG,R0
+	MOV	#FLG,R1
+	MOV	#N'.+100.,R2
+	JSR	PC,CHK
+	.ENDM
+
+; Hit test at X,Y: C clear (0) inside, C set (1) outside.
+	.MACRO	HIT	X,Y,CF,N
+	MOV	#BTN,R0
+	MOV	#X'.,R1
+	MOV	#Y'.,R2
+	JSR	PC,XWBHIT
+	MOV	#0,R0
+	ADC	R0
+	MOV	#CF,R1
+	MOV	#N'.,R2
+	JSR	PC,CHK
+	.ENDM
+
+DOWN	= XQPRS!XQARM!XQTRK
+RDWACT	= XQFRDW!XQFACT
+
+	.PSECT	TSTDAT,D,RW
+BTN:	.BLKB	XQ.SIZ
+FAILS:	.WORD	0
+TNUM:	.WORD	0
+GOT:	.WORD	0
+WANT:	.WORD	0
+
+	.PSECT	TSTCOD,I,RO
+; R0 = actual, R1 = expected, R2 = check number.
+	.ENABL	LSB
+CHK:
+	CMP	R0,R1
+	BEQ	90$
+	MOV	R2,TNUM
+	MOV	R0,GOT
+	MOV	R1,WANT
+	INC	FAILS
+	.MSG	<"XWBETST: check %P got %P want %P">,<TNUM,GOT,WANT>
+90$:
+	RTS	PC
+
+; A 48x40 button at 10,20.
+	.ENABL	LSB
+START::
+	MOV	#10.,BTN+XQ.X
+	MOV	#20.,BTN+XQ.Y
+	MOV	#48.,BTN+XQ.W
+	MOV	#40.,BTN+XQ.H
+	HIT	10,20,0,1
+	HIT	57,59,0,2
+	HIT	58,30,1,3
+	HIT	20,60,1,4
+	HIT	9,30,1,5
+	HIT	20,19,1,6
+; press and release inside activates
+	EV	XQEDN,20,30,XQFRDW,DOWN,10
+	EV	XQEMV,21,31,0,DOWN,11
+	EV	XQEUP,20,30,RDWACT,0,12
+; drag off disarms, drag back arms; release outside does not activate
+	EV	XQEDN,20,30,XQFRDW,DOWN,20
+	EV	XQEMV,90,30,XQFRDW,XQTRK,21
+	EV	XQEMV,91,30,0,XQTRK,22
+	EV	XQEMV,20,30,XQFRDW,DOWN,23
+	EV	XQEMV,90,30,XQFRDW,XQTRK,24
+	EV	XQEUP,90,30,XQFRDW,0,25
+; a press outside, and the motion and release that follow, are ignored
+	EV	XQEDN,90,30,0,0,30
+	EV	XQEMV,20,30,0,0,31
+	EV	XQEUP,20,30,0,0,32
+; a disabled button ignores the pointer; other flags are kept
+	MOV	#XQDIS!XQDEF,BTN+XQ.FLG
+	EV	XQEDN,20,30,0,XQDIS!XQDEF,40
+	EV	XQEUP,20,30,0,XQDIS!XQDEF,41
+	TST	FAILS
+	BNE	80$
+	.MSG	<"XWBETST: PASS">
+	EXIT$S
+80$:
+	.MSG	<"XWBETST: FAIL %P">,<FAILS>
+	EXIT$S
+
+	.END	START

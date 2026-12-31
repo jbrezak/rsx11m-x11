@@ -1,0 +1,257 @@
+; vtesc.mac -- escape sequences
+;
+; VPESIN dispatches the byte after ESC; VPESCF ends a sequence with
+; intermediate bytes (character set designation, S7C1T, S8C1T).
+
+	.TITLE	VTESC
+	.SBTTL	RSXTERM VT esc
+	.IDENT	/V0.02/
+	.LIBRARY	/LB:[1,1]BQTMAC/
+	.INCLUDE	/vtdef.mac/
+
+	.PSECT	VTCOD,I,RO
+
+; A final byte after ESC (or an 8-bit C1 control, less 100). Out: by the
+; table's handler; an unknown byte does nothing.
+	.ENABL	LSB
+VPESIN::
+	MOV	VPRQF,R1		; ST ends a DECRQSS request (1)
+	BEQ	10$			; or a tab stop restore (2)
+	CLR	VPRQF			; this byte decides it
+	CMP	R0,#'\			; ESC \ is the string terminator
+	BNE	10$
+	CMP	R1,#2
+	BNE	5$
+	JMP	VPTBND
+5$:	JMP	VPRQSS
+10$:	TST	STACT			; some differ in the status
+	BEQ	15$			; line
+	JSR	PC,STESC
+	BCS	15$
+	RTS	PC
+15$:	ON	'[,VPCSIS		; CSI
+	ON	'7,VPSC			; DECSC save the cursor
+	ON	'8,VPRC			; DECRC restore it
+	ON	'D,VPIND		; IND
+	ON	'E,VPNEL		; NEL
+	ON	'H,VPHTS		; HTS
+	ON	'M,VPREV		; RI
+	ON	'Z,VPDAS		; DECID
+	ON	'c,VPRIS		; RIS
+	ON	'=,VPKPA		; DECKPAM
+	ON	'>,VPKPN		; DECKPNM
+	JSR	PC,VPLSH		; shifts
+	BCS	90$			; (C set: it was one)
+	ON	'#,VPHASH		; line attributes and DECALN
+	ON	'P,VPDCS1		; DCS
+	ON	'],VPSTR1		; OSC
+	ON	'X,VPSTR1		; SOS
+	ON	'^,VPSTR1		; PM
+	ON	'_,VPSTR1		; APC
+	CMP	R0,#40			; an intermediate (space to slash)
+	BLO	90$
+	CMP	R0,#57
+	BHI	90$
+	MOV	R0,VPINT
+	MOV	#VPESCI,VPST
+90$:	RTS	PC
+
+; CSI: collect parameters from a clean slate.
+; ; VPCSIS -- enter the CSI state with all parameters zero.
+	.ENABL	LSB
+VPCSIS:
+	MOV	#VPCSI,VPST
+	MOV	#VPNUM,R1		; the parameter words
+	MOV	#VPMAXP,R2
+10$:	CLR	(R1)+			; clear them
+	SOB	R2,10$
+	CLR	VPIDX			; at the first parameter
+	CLR	VPPRIV			; no ? or >
+	CLR	VPSKIP			; nothing to ignore yet
+	CLR	VPINT			; no intermediate
+	RTS	PC
+
+; The states that just wait for more: ESC #, DCS and the other strings.
+; ; VPHASH (ESC #), VPDCS1 (DCS) and VPSTR1 (OSC, SOS, PM, APC): set the state
+; ; that reads the bytes which follow.
+	.ENABL	LSB
+VPHASH:
+	MOV	#VPCHAR,VPST
+	RTS	PC
+VPDCS1:
+	MOV	#VPDCS,VPST
+	CLR	VPINT
+	RTS	PC
+VPSTR1:
+	MOV	#VPSTR,VPST
+	RTS	PC
+
+; DECSC: position, rendition and colors.
+	.ENABL	LSB
+VPSC::					; row
+	MOV	VTROW,VPSROW		; column
+	MOV	VTCOL,VPSCOL		; attributes
+	MOV	VPATTR,VPSATT		; colors
+	MOV	CLCUR,CLSAV
+	RTS	PC
+
+; DECRC.
+	.ENABL	LSB
+VPRC::
+	MOV	VPSATT,VPATTR		; attributes
+	MOV	CLSAV,CLCUR		; colors
+	MOV	VPSROW,R1		; position, clamped to the
+	MOV	VPSCOL,R2		; screen and margins now
+	JMP	VPMOVE
+
+; IND: a line feed.
+	.ENABL	LSB
+VPIND:
+	MOV	#12,R0			; as LF
+	JMP	PUTCHAR
+
+; NEL: return and line feed.
+	.ENABL	LSB
+VPNEL::
+	CLR	VPWRAP			; cancels a pending wrap
+	JMP	VTNEWLN			; return and line feed
+
+; ESC N, O (single shifts), n, o (G2, G3 into GL) and ~, }, | (G1, G2, G3
+; into GR), level 2 up. Out: C set if the byte was one of these.
+; ; LSH CHAR,CELL,VAL -- one row of the shift table.
+	.MACRO	LSH	CHAR,CELL,VAL,?L
+	CMP	R0,#CHAR
+	BNE	L
+	MOV	#VAL,CELL
+	SEC
+	RTS	PC
+L:
+	.ENDM
+
+	.ENABL	LSB
+; ; VPLSH -- the locking and single shifts.
+VPLSH:
+	CMP	VPLVL,#2		; level 2 up
+	BLO	90$
+	LSH	'N,VPSS,2		; SS2
+	LSH	'O,VPSS,3		; SS3
+	LSH	'n,VPGL,2		; LS2
+	LSH	'o,VPGL,3		; LS3
+	LSH	'~,VPGR,1		; LS1R
+	LSH	'},VPGR,2		; LS2R
+	LSH	'|,VPGR,3		; LS3R
+90$:	CLC
+	RTS	PC
+
+; ESC SP F and ESC SP G choose 7-bit or 8-bit C1 controls in replies (VT200
+; and up). Any other ESC intermediate sequence is ignored.
+	.ENABL	LSB
+VPESCF::
+	CMP	VPINT,#40		; ESC SP x?
+	BNE	30$
+	CMP	VPLVL,#2		; VT200 and up
+	BLO	90$
+	CMP	R0,#'F			; ESC SP F
+	BNE	10$
+	CLR	VPS8			; 7-bit controls
+	RTS	PC
+10$:	CMP	R0,#'G			; ESC SP G
+	BNE	90$
+	MOV	#1,VPS8			; 8-bit controls
+	RTS	PC
+30$:	MOV	VPINT,R1		; designate: first one picks
+	MOV	R1,R2			; slot and set size; 2nd: %
+	SWAB	R2			; second one is %
+	BIC	#177400,R2
+	BIC	#177400,R1		; first
+	MOV	#VPGINT,R3		; look the first one up
+	CLR	R4
+35$:	CMPB	R1,(R3)+		; in ( ) * + - . /
+	BEQ	40$
+	INC	R4			; R4 = its index
+	CMP	R4,#7
+	BLO	35$
+	RTS	PC			; not a designator
+40$:	MOVB	VPGSLT(R4),R1		; R1 slot, R4 >= 4 means a 96-set
+	TST	R2			; any % ?
+	BEQ	50$
+	CMP	R2,#'%			; ESC ( % 5 is DEC Supplemental
+	BNE	90$
+	CMP	R0,#'6			; % 6 is Portuguese
+	BNE	45$
+	MOV	#14.,R2
+	BR	70$
+45$:	CMP	R0,#'5
+	BNE	90$
+	MOV	#2,R2			; yes: set 2
+	BR	70$
+50$:	MOV	#VPGFIN,R3		; 94-character sets:
+	CMP	R4,#4			; indexes 0-3
+	BLO	55$
+	CMP	R0,#'A			; the only 96-set here is ISO Latin-1
+	BNE	90$
+	MOV	#3,R2			; ISO Latin-1
+	BR	70$
+55$:	CMPB	(R3)+,R0		; the final byte in the table?
+	BEQ	60$
+	TSTB	(R3)+			; no: skip the set number
+	TSTB	(R3)			; more entries?
+	BNE	55$
+	RTS	PC			; unknown set: keep the old
+60$:	MOVB	(R3),R2			; R2 = the set number
+70$:	CMP	VPLVL,#2		; level 1 (VT102): G0 and G1 take ASCII,
+	BHIS	75$			; British or Special Graphics only
+	CMP	R1,#1
+	BHI	90$
+	CMP	R2,#1			; ASCII or Special Graphics
+	BLOS	75$
+	CMP	R2,#4			; or British
+	BNE	90$
+75$:	ASL	R1			; word index of the slot
+	MOV	R2,VPG(R1)		; designate
+90$:	RTS	PC
+
+
+; Designation tables: first intermediate (( ) * + - . /), the G slot of each,
+; and the final byte of a 94-character set with its set number. Sets: 0 ASCII,
+; 1 DEC Special Graphics, 2 DEC Supplemental, 3 ISO Latin-1, 4 British,
+; 5 French, 6 German, 7 Swedish, 8 Spanish, 9 Italian, 10 Norwegian/Danish,
+; 11 Dutch, 12 Finnish, 13 French Canadian, 14 Portuguese (% 6), 15 Swiss.
+; D space: a data reference to I-space would read the wrong bytes.
+	.PSECT	VTDAT,D,RO
+VPGINT:	.ASCII	/()*+-./
+	.BYTE	57
+VPGSLT:	.BYTE	0,1,2,3,1,2,3
+VPGFIN:	.BYTE	'4,11.,'C,12.,'5,12.,'9,13.,'Q,13.,'=,15.
+	.BYTE	'B,0,'A,4,'0,1,'<,2,'R,5,'K,6,'7,7,'H,7,'Z,8.,'Y,9.
+	.BYTE	'E,10.,'6,10.,'`,10.,0
+ .EVEN
+	.PSECT	VTCOD,I,RO
+
+; DECKPAM and DECKPNM: what the numeric keypad sends.
+	.ENABL	LSB
+VPKPA:	MOV	#1,VPKPAM
+	RTS	PC
+VPKPN:	CLR	VPKPAM
+	RTS	PC
+
+; RIS: everything back to power-up, VT300 mode with 7-bit controls, and a
+; cleared screen.
+	.ENABL	LSB
+; ; VPRIS -- ESC c.  The soft reset, then the level and the screen.
+VPRIS::
+	BIS	#10,GINREQ		; graphics input off (GINPUT)
+	JSR	PC,STRIS		; erase and leave the status line
+	JSR	PC,VPSOFT
+	MOV	#3,VPLVL		; power up as a VT300
+	CLR	VPS8			; with 7-bit controls
+	JSR	PC,VPCSET		; the sets depend on the level
+	BIS	#100000,GLYREQ		; forget the loaded ReGIS sets
+	JSR	PC,VPMRIS		; the modes DECSTR leaves alone
+	JSR	PC,VPTBRS		; a tab stop every 8 columns
+	TST	CLRON			; color lists in use?
+	BEQ	10$
+	JSR	PC,CLWALL		; empty every row's list
+10$:	JMP	VTCLEAR			; clear the screen; returns for us
+
+	.END

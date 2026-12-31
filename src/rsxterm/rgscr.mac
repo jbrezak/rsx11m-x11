@@ -1,0 +1,313 @@
+; rgscr.mac -- ReGIS screen addressing, S(A), and reports, R (the corners of
+; S(A are read in RGCMAP)
+;
+; R(P), R(E), R(L), R(I), R(M(x)), R(M(=)): chapter 10. The reply goes out the
+; way DA and DSR replies do (VPRPTR, VPRLEN). No graphics input: R(I) only
+; returns the CR hosts synchronise on.
+;
+; A sub-overlay: it may call the core only.
+
+	.TITLE	RGSCR
+	.SBTTL	RSXTERM ReGIS addressing and reports
+	.IDENT	/V0.01/
+	.LIBRARY	/LB:[1,1]BQTMAC/
+	.INCLUDE	/rgdef.mac/
+
+XWDRDP	= 170.			; root depth in the XWD block
+RGRPSZ	= 256.			; reply buffer, RGRPB
+
+	.PSECT	VTCOD,I,RO
+
+; REGADM: REGGO's move while S(A) is in force: the program's position takes the
+; move and the screen position follows from it, so rounding never adds up.
+; Out: RGX,RGY. R0-R5 changed.
+	.ENABL	LSB
+REGADM::
+	JSR	PC,REGSYN
+	CLR	R5			; x, then y
+10$:	MOV	RGFX(R5),R1
+	BEQ	40$			; omitted
+	MOV	RGNX(R5),R2
+	CMP	R1,#-1			; (B) (E): a screen position
+	BNE	20$
+	MOV	R2,RGX(R5)		; REGSYN reads it next time
+	BR	40$
+20$:	CMP	R1,#3			; a pixel vector keeps its screen
+	BNE	30$			; direction
+	TST	RGASX(R5)
+	BPL	30$
+	NEG	R2
+30$:	MOV	RGLX(R5),R3
+	JSR	PC,REGAX
+	MOV	R3,RGLX(R5)
+	SUB	RGAX1(R5),R3		; to the screen
+	TST	RGASX(R5)
+	BPL	35$
+	NEG	R3
+35$:	MOV	RGANUM,R1
+	MOV	RGADEN,R4
+	JSR	PC,REGSCL
+	MOV	R3,RGX(R5)
+	MOV	R3,RGDVX(R5)
+40$:	TST	(R5)+
+	CMP	R5,#4
+	BLO	10$
+	RTS	PC
+
+; Text, arcs and curves move the screen position by themselves: where it is no
+; longer what was last made from the program's position, work that out from it.
+; R5 kept; R0-R4 changed.
+	.ENABL	LSB
+REGSYN:
+	MOV	R5,-(SP)
+	CLR	R5
+10$:	CMP	RGX(R5),RGDVX(R5)
+	BEQ	30$
+	MOV	RGX(R5),R3
+	MOV	R3,RGDVX(R5)
+	MOV	RGADEN,R1
+	MOV	RGANUM,R4
+	JSR	PC,REGSCL
+	TST	RGASX(R5)
+	BPL	20$
+	NEG	R3
+20$:	ADD	RGAX1(R5),R3
+	MOV	R3,RGLX(R5)
+30$:	TST	(R5)+
+	CMP	R5,#4
+	BLO	10$
+	MOV	(SP)+,R5
+	RTS	PC
+
+; R3 = R3 * R1 / R4, held to +-RGLIM. R4 is positive. R0,R2 changed.
+	.ENABL	LSB
+REGSCL:
+	MOV	R3,R0			; its sign, for an overflow
+	MOV	R3,R2
+	MUL	R1,R2			; R2,R3 = the product
+	DIV	R4,R2
+	BVS	10$
+	CMP	R2,#RGLIM
+	BGT	10$
+	CMP	R2,#-RGLIM
+	BLT	10$
+	MOV	R2,R3
+	RTS	PC
+10$:	MOV	#RGLIM,R3
+	TST	R0
+	BPL	90$
+	NEG	R3
+90$:	RTS	PC
+
+; R(P): the position, "[x,y]", in the program's coordinates.
+	.ENABL	LSB
+REGRPP::
+	MOV	#RGX,R4
+	TST	RGAON
+	BEQ	10$
+	JSR	PC,REGSYN
+	MOV	#RGLX,R4
+10$:	MOV	2(R4),-(SP)		; y
+	MOV	(R4),-(SP)		; x
+	MOV	#'[,R0
+	JSR	PC,REGRPA
+	MOV	(SP)+,R1
+	JSR	PC,REGRPN
+	MOV	#',,R0
+	JSR	PC,REGRPA
+	MOV	(SP)+,R1
+	JSR	PC,REGRPN
+	MOV	#<']*400>+15,R1
+	JMP	REGRP2
+
+; R(E): no parse errors are kept, so always none.
+	.ENABL	LSB
+REGRPE::
+	MOV	#RGREP,R1
+	JMP	REGRPS
+
+; R(L): the loading set and its name, as A1"name"; A0"" if it holds nothing.
+	.ENABL	LSB
+REGRPL::
+	MOV	LDSET,R2		; the set being loaded (0: 1)
+	BNE	10$
+	INC	R2
+10$:	MOV	R2,R3
+	DEC	R3
+	ASH	#2,R3
+	TST	GLYH(R3)		; none loaded: A0""
+	BEQ	40$
+	MOV	#'A,R0
+	JSR	PC,REGRPA
+	MOV	R2,R0
+	ADD	#'0,R0
+	JSR	PC,REGRPA
+	MOV	#'",R0
+	JSR	PC,REGRPA
+	MOV	R3,R1			; (n-1)*4 -> (n-1)*12
+	ASL	R1
+	ADD	R3,R1
+	ADD	#GLYNM,R1
+	MOVB	(R1)+,R2
+	BIC	#^C17,R2
+	BEQ	30$
+20$:	MOVB	(R1)+,R0
+	JSR	PC,REGRPA
+	SOB	R2,20$
+30$:	MOV	#'",R0
+	JSR	PC,REGRPA
+	MOV	#15,R0
+	JMP	REGRPA
+40$:	MOV	#RGREL,R1
+	JMP	REGRPS
+
+; R(I): the input mode, a synchronising CR (the digit follows: REGNRI).
+	.ENABL	LSB
+REGRPI::
+	MOV	#15,R0
+	JMP	REGRPA
+
+; A letter two groups down under R. R(P(I)) asks GINPUT for a report where the
+; user points, in place of the position R(P has just queued; R(M(x)) reports a
+; macrograph. In: R0 = the letter.
+	.ENABL	LSB
+REGRNS::
+	CMPB	RGOPS+1,#'M
+	BEQ	REGRMA
+	CMPB	RGOPS+1,#'P
+	BNE	90$
+	CMP	R0,#'I
+	BNE	90$
+	CLR	VPRLEN
+	BIS	#4,GINREQ
+90$:	RTS	PC
+
+; R(I0), R(I1): one-shot or multiple graphics input mode (GINPUT).
+	.ENABL	LSB
+REGNRI::
+	MOV	RGVAL,R0
+	INC	R0
+	CMP	R0,#2
+	BHI	90$
+	BIC	#3,GINREQ
+	BIS	R0,GINREQ
+90$:	RTS	PC
+
+; R(M(x)): the macrograph x, "@=x...@;" (cut to the reply buffer).
+; In:  R0 = the letter.
+	.ENABL	LSB
+REGRMA:
+	MOV	R0,-(SP)
+	MOV	#'@,R0
+	JSR	PC,REGRPA
+	MOV	#'=,R0
+	JSR	PC,REGRPA
+	MOV	(SP),R0
+	JSR	PC,REGRPA
+	MOV	(SP)+,R0
+	JSR	PC,REGMFD		; R3 = its body, -1 if none
+	TST	R3
+	BMI	30$
+10$:	CLR	R0
+	BISB	RGMAC(R3),R0
+	BEQ	30$
+	CMP	VPRLEN,#RGRPSZ-3	; room for "@;" CR
+	BHIS	30$
+	MOV	R3,-(SP)
+	JSR	PC,REGRPA
+	MOV	(SP)+,R3
+	INC	R3
+	BR	10$
+30$:	MOV	#RGREM,R1
+	JMP	REGRPS
+
+; R(M(=)): "free, total" bytes of macrograph storage.
+	.ENABL	LSB
+REGRMS::
+	CMP	RGCMD,#'R
+	BNE	90$
+	CMP	RGDEP,#2
+	BNE	90$
+	MOV	#'",R0
+	JSR	PC,REGRPA
+	MOV	#RGMMX,R1
+	SUB	RGMLEN,R1
+	JSR	PC,REGRPN
+	MOV	#RGRES,R1
+	JSR	PC,REGRPS
+	MOV	#RGMMX,R1
+	JSR	PC,REGRPN
+	MOV	#<'"*400>+15,R1
+	JMP	REGRP2
+90$:	RTS	PC
+
+; Append the two bytes in R1: the high one first.
+	.ENABL	LSB
+REGRP2:
+	MOV	R1,-(SP)
+	SWAB	R1
+	MOV	R1,R0
+	BIC	#^C377,R0
+	JSR	PC,REGRPA
+	MOV	(SP)+,R0
+	BIC	#^C377,R0
+	; falls into REGRPA
+
+; Append the byte R0 to the reply. R1-R5 kept.
+	.ENABL	LSB
+REGRPA:
+	CMP	VPRPTR,#RGRPB		; another reply was queued: replace it
+	BNE	10$
+	TST	VPRLEN
+	BNE	20$
+10$:	MOV	#RGRPB,VPRPTR
+	CLR	VPRLEN
+20$:	CMP	VPRLEN,#RGRPSZ
+	BHIS	90$
+	MOV	R1,-(SP)
+	MOV	VPRLEN,R1
+	MOVB	R0,RGRPB(R1)
+	INC	VPRLEN
+	MOV	(SP)+,R1
+90$:	RTS	PC
+
+; Append the .ASCIZ string at R1.
+	.ENABL	LSB
+REGRPS:
+10$:	CLR	R0
+	BISB	(R1)+,R0
+	BEQ	90$
+	JSR	PC,REGRPA
+	BR	10$
+90$:	RTS	PC
+
+; Append R1 in decimal, signed. R1-R4 changed.
+	.ENABL	LSB
+REGRPN:
+	TST	R1
+	BPL	10$
+	NEG	R1
+	MOV	#'-,R0
+	JSR	PC,REGRPA
+10$:	CLR	-(SP)			; digits, last first, above a zero
+20$:	MOV	R1,R3
+	CLR	R2
+	DIV	#10.,R2
+	ADD	#'0,R3
+	MOV	R3,-(SP)
+	MOV	R2,R1
+	BNE	20$
+30$:	MOV	(SP)+,R0
+	BEQ	90$
+	JSR	PC,REGRPA
+	BR	30$
+90$:	RTS	PC
+
+	.PSECT	REGROD,RO,D
+RGREP:	.ASCIZ	/"0,0"/<15>
+RGREL:	.ASCIZ	/A0""/<15>
+RGREM:	.ASCIZ	/@;/<15>
+RGRES:	.ASCIZ	/, /
+	.EVEN
+	.PSECT	VTCOD
+	.END

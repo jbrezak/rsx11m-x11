@@ -1,0 +1,164 @@
+; rtkey.mac -- fetch the server keyboard map (GETKEYS, MAPSYM). Startup code
+; moved out of the full root into SETSEG (included by palini.mac). The data it
+; uses (KEY* in XBUF, KEYMAP) is global in rtdata.mac.
+
+	.IIF NDF RTUI,RTUI = 1
+KMN	= 256.
+REPLYL	= 1024.			; the RTUI value (rsxterm.mac)
+XWDWR	= 4.			; the descriptor's write and read entries (X11KGT's I/O pair)
+XWDKMN	= 148.			; keycode range in the XWD block (x11mac.mac)
+XWDKMX	= 150.
+XKBSP	= ^X0FF08
+XKDEL	= ^X0FFFF
+XKRET	= ^X0FF0D
+
+	.PSECT	VTCOD,I,RO
+
+; Fetch the keysyms of every keycode, KGBAT keycodes per request, with X11KGT (the request, the reply and the walk;
+; events that arrive first are skipped), and cache the printable bytes of the first two keysyms per keycode.
+; A request must fit REPLY: KGBAT * keysyms per keycode * 4 + 32 <= REPLYL, so up to 10 keysyms per keycode.
+KGBAT	= 24.			; keycodes per request
+
+	.ENABL	LSB
+GETKEYS::
+	MOV	XWD+XWDKMN,R0
+	MOV	R0,KEYTMP		; the first keycode of the next request
+	MOV	XWD+XWDKMX,R0
+	SUB	XWD+XWDKMN,R0
+	INC	R0
+	BEQ	10$
+	CMP	R0,#255.
+	BLOS	20$
+10$:	SEC
+	RTS	PC
+20$:	MOV	R0,KEYLEFT
+30$:	MOV	KEYLEFT,R0
+	BEQ	85$
+	CMP	R0,#KGBAT
+	BLOS	40$
+	MOV	#KGBAT,R0
+40$:	MOV	R0,KEYBAT
+	MOVB	KEYTMP,KGB
+	MOVB	R0,KGB+1.
+	MOV	#KGB,R0
+	MOV	#XWD+XWDWR,R1
+	MOV	#KEYCB,R3
+	CALL	X11KGT
+	BCS	80$
+	ADD	KEYBAT,KEYTMP
+	SUB	KEYBAT,KEYLEFT
+	BR	30$
+85$:	CLC
+	RTS	PC
+80$:	SEC
+	RTS	PC
+
+; X11KMP callback: R0:R1 = first keysym, R2 = index in this request, R4 = the keycode's keysyms, R5 = how many.
+; The first keysym goes to the plain half of KEYMAP, the second (if any) to the shifted half.
+	.ENABL	LSB
+KEYCB:
+	ADD	KEYTMP,R2		; the keycode
+	MOV	R2,-(SP)
+	MOV	R5,-(SP)
+	MOV	R4,-(SP)
+	TST	R1
+	BNE	20$
+	JSR	PC,MAPSYM
+	CMP	R0,#33			; XQuartz reports the keypad Clear key
+	BNE	10$			; as Escape, on keycode 79 (the main
+	CMP	4(SP),#79.		; Esc key is another): PF1
+	BNE	10$
+	MOV	#158.,R0
+10$:	MOV	4(SP),R1
+	ADD	#KEYMAP,R1
+	MOVB	R0,(R1)
+20$:	CMP	2(SP),#2
+	BLO	90$
+	MOV	(SP),R0
+	ADD	#4.,R0
+	CLR	R1
+	CALL	X11G32
+	TST	R1
+	BNE	90$
+	JSR	PC,MAPSYM
+	MOV	4(SP),R1
+	ADD	#KEYMAP+KMN,R1
+	MOVB	R0,(R1)
+90$:	ADD	#6.,SP
+	RTS	PC
+
+; Return an ASCII byte for printable Latin-1, or for a function key the code
+; that KEYIN and VPAROW know it by:
+;   1-4	up, down, right, left	13	Return
+;   5		Insert			14-23	keypad 0 to 9
+;   24-26	keypad - + .		128	keypad Enter
+;   129-132	PF1 to PF4 (F1 to F4)	133-137	Find Remove Select Prev Next
+;   139-154	F5 to F20		155-157	keypad = / * (PF2-4 in
+;   158		keypad Clear (PF1 in		application mode)
+;		application mode)
+
+; RANGE LO,HI,BASE -- keysyms LO to HI become codes BASE onward.
+	.MACRO	RANGE	LO,HI,BASE,?L
+	CMP	R0,#LO
+	BLO	L
+	CMP	R0,#HI
+	BHI	L
+	ADD	#BASE-LO,R0
+	RTS	PC
+L:
+	.ENDM
+
+	.ENABL	LSB
+MAPSYM:
+	CMP	R0,#^X0FF00		; a function keysym?
+	BLO	MAPCONT
+	RANGE	177660,177671,14.	; keypad digits
+	RANGE	177676,177701,129.	; F1 to F4
+	RANGE	177621,177624,129.	; keypad F1 to F4
+	RANGE	177702,177721,139.	; F5 to F20
+	MOV	R2,-(SP)
+	MOV	#KEYTB,R2
+3$:	CMPB	R0,(R2)+
+	BEQ	4$
+	INC	R2
+	TSTB	(R2)
+	BNE	3$
+	CLR	R0			; a key that sends nothing
+	BR	5$
+4$:	CLR	R0
+	BISB	(R2),R0
+5$:	MOV	(SP)+,R2
+	RTS	PC
+MAPCONT:
+	CMP	R0,#32.
+	BLO	10$
+	CMP	R0,#255.
+	BLOS	90$
+10$:
+	CLR	R0
+	BR	90$
+90$:
+	RTS	PC
+
+; The other function keys: the keysym's low byte, then the code; 0 ends.
+	.PSECT	VTDAT,D,RO
+KEYTB:	.BYTE	^X052,1,^X054,2,^X053,3,^X051,4	; arrows
+	.BYTE	^X01B,33,^X009,11,^X008,127.,^X00D,13.
+	.BYTE	^X063,5			; Insert
+	.BYTE	^X0FF,134.		; Delete: Remove
+	.BYTE	^X050,133.,^X068,133.	; Home, Find
+	.BYTE	^X057,135.,^X060,135.	; End, Select
+	.BYTE	^X055,136.,^X056,137.	; Prev, Next
+	.BYTE	^X06A,149.,^X067,150.	; Help (F15), Menu (F16: Do)
+	.BYTE	^X07F,129.,^X08D,128.	; Num_Lock (PF1), keypad Enter
+	.BYTE	^X0AB,25.,^X0AC,25.,^X0AD,24.,^X0AE,26.
+	.BYTE	^X0BD,155.,^X0AF,156.,^X0AA,157.
+; With Num Lock off most servers give the keypad these keysyms. A VT keypad
+; has no such state, so they stay the digits, as xterm's VT220 keyboard does.
+	.BYTE	^X09E,14.,^X09C,15.,^X099,16.,^X09B,17.	; 0 1 2 3
+	.BYTE	^X096,18.,^X09D,19.,^X098,20.		; 4 5 6
+	.BYTE	^X095,21.,^X097,22.,^X09A,23.		; 7 8 9
+	.BYTE	^X09F,26.				; period
+	.BYTE	0,0
+ .EVEN
+	.PSECT	VTCOD,I,RO

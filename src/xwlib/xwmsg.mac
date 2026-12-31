@@ -1,0 +1,546 @@
+; XWMSG.MAC -- Message dialogs: error, warning, information (layout).
+; Reentrant, code only. The caller owns the dialog block (XWG$, X11.MLB).
+; See doc/xwlib.md 11.1 for the Motif Style Guide rules this follows.
+;
+; XWGLAY  R0 = dialog block. From the kind (XG.KND), the buttons present
+;         (XG.FLG), the message (XG.MSG, XG.MLN; lines end at LF, a final LF
+;         adds no line) and the client's width routine (XG.WFN), computes the
+;         window size and the rectangles of the symbol, message, separator
+;         and buttons (the outputs of XWG$). XG.DEF = 0 is resolved by kind:
+;         Cancel for a warning that has one, else OK, else Cancel, else Help;
+;         a nonzero XG.DEF that names a present button is kept.
+;         C set (nothing changed) if the kind is not 0 to 2 or no button is
+;         present. All registers are preserved. No I/O.
+;
+; XWGDRW R0 = frame descriptor (the popup's), R1 = Motif block, R2 = dialog
+;         block, after XWGLAY. Draws the message lines (XWLABL), the etched
+;         separator, the buttons present (XWBTN; the default one with its
+;         outline, in the state XG.FO/FC/FH, XQPRS while pressed) and, when
+;         XG.PXM and XG.SGC are set, the symbol (ChangeGC of the clip origin
+;         and mask, then CopyArea). Each button's label is XG.TXx/XG.LNx and
+;         is measured with XG.WFN. C set on failure. All registers preserved.
+;
+; XWGEVT R0 = dialog block, R1 = x, R2 = y (window coordinates), R3 = XQEDN,
+;         XQEMV or XQEUP for button 1. Runs XWBEVT for each button present on
+;         the states XG.FO, FC, FH and stores them back. Returns R0 = the
+;         button activated (XGBOK, XGBCAN or XGBHLP; 0 for none) and R1 = the
+;         buttons whose state changed (redraw them, or all with XWGDRW).
+;         R2-R5 preserved. C is clear.
+; XWGKEY  R0 = dialog block, R1 = XGKRET, XGKESC or XGKHLP. Returns R0 = the
+;         button that key activates (Return: the default; Escape: Cancel, or OK
+;         when there is no Cancel; F1: Help) or 0. R1-R5 preserved.
+;
+; Layout: margin XGMAR (10) round everything; the symbol XGSYM (32) square at
+; the top left; the message XGMAR to its right, top aligned; a separator XGMAR
+; below the taller of the two; the button row XGMAR below the separator.
+; Buttons are equal: the widest label plus 20 wide (the label of 6 average
+; characters at least), XG.LH + 10 high, XGMAR apart, the row centred. The
+; window is as wide as the wider of message row and button row, plus margins.
+
+	.TITLE	XWMSG message dialog layout
+	.IDENT	/V0.01/
+	.LIBRARY	/SY:[X11]X11.MLB/
+	.MCALL	XWG$, XWN$, XWB$, XWL$, XWQ$
+	XWG$
+	XWN$
+	XWB$
+	XWL$
+	XWQ$
+	.PSECT	XWCODE,I,RO
+
+; Stack after the 6 byte frame: 0 = characters left, 2 = widest line,
+; 4 = lines, then the saved R0 (the block), R1, R2, R3, R4, R5.
+GBLK	= 6.
+
+	.ENABL	LSB
+XWGLAY::
+	MOV	R5,-(SP)
+	MOV	R4,-(SP)
+	MOV	R3,-(SP)
+	MOV	R2,-(SP)
+	MOV	R1,-(SP)
+	MOV	R0,-(SP)
+	SUB	#6.,SP
+	MOV	GBLK(SP),R5
+	CMP	XG.KND(R5),#XGINF
+	BLOS	2$
+	JMP	95$
+2$:
+	MOV	XG.FLG(R5),R3
+	BIC	#^C7,R3
+	BNE	4$
+	JMP	95$
+4$:
+	MOV	XG.DEF(R5),R0		; the default button
+	BEQ	10$
+	BIT	R0,R3
+	BNE	40$			; the caller's choice is present
+10$:
+	CMP	XG.KND(R5),#XGWRN
+	BNE	20$
+	BIT	#XGBCAN,R3
+	BEQ	20$
+	MOV	#XGBCAN,R0		; a warning defaults to its safe action
+	BR	40$
+20$:
+	BIT	#XGBOK,R3
+	BEQ	30$
+	MOV	#XGBOK,R0
+	BR	40$
+30$:
+	MOV	#XGBCAN,R0
+	BIT	R0,R3
+	BNE	40$
+	MOV	#XGBHLP,R0
+40$:
+	MOV	R0,XG.DEF(R5)
+; The message: count the lines and find the widest.
+	MOV	XG.MSG(R5),R4
+	MOV	XG.MLN(R5),(SP)
+	CLR	2(SP)
+	CLR	4(SP)
+50$:
+	MOV	R4,R0			; one line: R0 = start, R1 = length
+	CLR	R1
+60$:
+	TST	(SP)
+	BEQ	70$
+	CMPB	(R4),#12		; LF
+	BEQ	70$
+	INC	R1
+	INC	R4
+	DEC	(SP)
+	BR	60$
+70$:
+	INC	4(SP)
+	TST	R1
+	BEQ	80$			; an empty line has no width
+	TST	XG.WFN(R5)
+	BEQ	80$
+	JSR	PC,@XG.WFN(R5)		; R2 = width; R3 is lost
+	CMP	R2,2(SP)
+	BLOS	80$
+	MOV	R2,2(SP)
+80$:
+	TST	(SP)
+	BEQ	100$			; the end of the text
+	INC	R4			; past the LF
+	DEC	(SP)
+	BNE	50$			; a final LF adds no line
+100$:
+; The rows.
+	MOV	4(SP),XG.LNS(R5)
+	MOV	2(SP),XG.MW(R5)
+	CLR	R0
+	MOV	4(SP),R1
+	BEQ	110$
+105$:
+	ADD	XG.LH(R5),R0
+	SOB	R1,105$
+110$:
+	MOV	R0,XG.MH(R5)
+	MOV	#XGMAR,XG.SX(R5)
+	MOV	#XGMAR,XG.SY(R5)
+	MOV	#XGMAR,XG.MY(R5)
+	MOV	#XGMAR+XGSYM+XGMAR,XG.MX(R5)
+	CMP	R0,#XGSYM
+	BHIS	120$
+	MOV	#XGSYM,R0		; at least as high as the symbol
+120$:
+	ADD	#XGMAR+XGMAR,R0
+	MOV	R0,XG.SPY(R5)
+	ADD	#2+XGMAR,R0		; the separator and the gap below it
+	MOV	R0,XG.BY(R5)
+; The buttons: size, and how many.
+	MOV	XG.CHW(R5),R1
+	ASL	R1
+	MOV	R1,R2
+	ASL	R1
+	ADD	R2,R1			; R1 = 6 characters
+	MOV	XG.BTW(R5),R2
+	CMP	R2,R1
+	BHIS	130$
+	MOV	R1,R2
+130$:
+	ADD	#XGMAR+XGMAR,R2
+	MOV	R2,XG.BW(R5)		; R2 = button width
+	MOV	XG.LH(R5),R1
+	ADD	#XGMAR,R1
+	MOV	R1,XG.BHT(R5)
+	ADD	R1,R0
+	ADD	#XGMAR,R0
+	MOV	R0,XG.H(R5)
+	MOV	XG.FLG(R5),R3		; (the width routine may have changed R3)
+	BIC	#^C7,R3
+	CLR	R4			; R4 = buttons
+	BIT	#XGBOK,R3
+	BEQ	140$
+	INC	R4
+140$:
+	BIT	#XGBCAN,R3
+	BEQ	150$
+	INC	R4
+150$:
+	BIT	#XGBHLP,R3
+	BEQ	160$
+	INC	R4
+160$:
+	MOV	R4,R0
+	CLR	R1
+170$:
+	ADD	R2,R1
+	ADD	#XGMAR,R1
+	SOB	R0,170$
+	SUB	#XGMAR,R1		; R1 = the width of the row
+	MOV	XG.MW(R5),R0
+	ADD	#XGSYM+XGMAR,R0		; the message row
+	CMP	R1,R0
+	BLOS	180$
+	MOV	R1,R0
+180$:
+	ADD	#XGMAR+XGMAR,R0
+	MOV	R0,XG.W(R5)
+	SUB	R1,R0
+	ASR	R0			; R0 = left of the first button
+	CLR	XG.XOK(R5)
+	CLR	XG.XCN(R5)
+	CLR	XG.XHP(R5)
+	BIT	#XGBOK,R3
+	BEQ	190$
+	MOV	R0,XG.XOK(R5)
+	ADD	R2,R0
+	ADD	#XGMAR,R0
+190$:
+	BIT	#XGBCAN,R3
+	BEQ	200$
+	MOV	R0,XG.XCN(R5)
+	ADD	R2,R0
+	ADD	#XGMAR,R0
+200$:
+	BIT	#XGBHLP,R3
+	BEQ	90$
+	MOV	R0,XG.XHP(R5)
+90$:
+	ADD	#6.,SP			; the stack first: ADD changes carry
+	MOV	(SP)+,R0
+	MOV	(SP)+,R1
+	MOV	(SP)+,R2
+	MOV	(SP)+,R3
+	MOV	(SP)+,R4
+	MOV	(SP)+,R5
+	CLC
+	RTS	PC
+95$:
+	ADD	#6.,SP
+	MOV	(SP)+,R0
+	MOV	(SP)+,R1
+	MOV	(SP)+,R2
+	MOV	(SP)+,R3
+	MOV	(SP)+,R4
+	MOV	(SP)+,R5
+	SEC
+	RTS	PC
+
+
+; XWGEVT stack: the button block (24 bytes), index 24, result 26, redraw mask
+; 28, x 30, y 32, event 34; then R2-R5 as saved.
+	.ENABL	LSB
+XWGEVT::
+	MOV	R5,-(SP)
+	MOV	R4,-(SP)
+	MOV	R3,-(SP)
+	MOV	R2,-(SP)
+	SUB	#36.,SP
+	MOV	R0,R5
+	MOV	R1,30.(SP)
+	MOV	R2,32.(SP)
+	MOV	R3,34.(SP)
+	CLR	24.(SP)
+	CLR	26.(SP)
+	CLR	28.(SP)
+10$:
+	MOV	24.(SP),R3
+	MOV	#1,R4
+	MOV	R3,R1
+	BEQ	20$
+15$:
+	ASL	R4
+	SOB	R1,15$
+20$:
+	BIT	R4,XG.FLG(R5)
+	BEQ	40$
+	ASL	R3
+	ADD	R5,R3			; R3 = block + 2 * index
+	MOV	XG.XOK(R3),XQ.X(SP)
+	MOV	XG.BY(R5),XQ.Y(SP)
+	MOV	XG.BW(R5),XQ.W(SP)
+	MOV	XG.BHT(R5),XQ.H(SP)
+	MOV	XG.FO(R3),XQ.FLG(SP)
+	MOV	SP,R0
+	MOV	30.(SP),R1
+	MOV	32.(SP),R2
+	MOV	34.(SP),R3
+	CALL	XWBEVT
+	MOV	24.(SP),R3
+	ASL	R3
+	ADD	R5,R3
+	MOV	XQ.FLG(SP),XG.FO(R3)
+	BIT	#XQFRDW,R0
+	BEQ	30$
+	BIS	R4,28.(SP)
+30$:
+	BIT	#XQFACT,R0
+	BEQ	40$
+	BIS	R4,26.(SP)
+40$:
+	INC	24.(SP)
+	CMP	24.(SP),#3
+	BNE	10$
+	MOV	26.(SP),R0
+	MOV	28.(SP),R1
+	ADD	#36.,SP
+	MOV	(SP)+,R2
+	MOV	(SP)+,R3
+	MOV	(SP)+,R4
+	MOV	(SP)+,R5
+	CLC
+	RTS	PC
+
+	.ENABL	LSB
+XWGKEY::
+	TST	R1
+	BNE	10$
+	MOV	XG.DEF(R0),R0
+	BR	90$
+10$:
+	CMP	R1,#XGKESC
+	BNE	20$
+	BIT	#XGBCAN,XG.FLG(R0)
+	BEQ	12$
+	MOV	#XGBCAN,R0
+	BR	90$
+12$:
+	BIT	#XGBOK,XG.FLG(R0)
+	BEQ	30$
+	MOV	#XGBOK,R0
+	BR	90$
+20$:
+	CMP	R1,#XGKHLP
+	BNE	30$
+	BIT	#XGBHLP,XG.FLG(R0)
+	BEQ	30$
+	MOV	#XGBHLP,R0
+	BR	90$
+30$:
+	CLR	R0
+90$:
+	RTS	PC
+
+; XWGDRW stack: the button/label block (24 bytes, XQ.*), the box block (12) at
+; 24, the request parameters (24) at 36, then the loop index (60), characters
+; left (62) and the line top (64); then R0-R5 as saved.
+DDESC	= 66.
+DMOT	= 68.
+DDLG	= 70.
+
+	.MACRO	XJCS	LBL
+	BCC	.+6
+	JMP	LBL
+	.ENDM
+
+	.ENABL	LSB
+XWGDRW::
+	MOV	R5,-(SP)
+	MOV	R4,-(SP)
+	MOV	R3,-(SP)
+	MOV	R2,-(SP)
+	MOV	R1,-(SP)
+	MOV	R0,-(SP)
+	SUB	#66.,SP
+; The message lines.
+	MOV	DDLG(SP),R5
+	MOV	XG.MSG(R5),R4
+	MOV	XG.MLN(R5),62.(SP)
+	MOV	XG.MY(R5),64.(SP)
+10$:
+	MOV	R4,R0
+	CLR	R1
+20$:
+	TST	62.(SP)
+	BEQ	30$
+	CMPB	(R4),#12
+	BEQ	30$
+	INC	R1
+	INC	R4
+	DEC	62.(SP)
+	BR	20$
+30$:
+	TST	R1
+	BEQ	40$
+	MOV	R0,XL.TXT(SP)
+	MOV	R1,XL.LEN(SP)
+	MOV	XG.MX(R5),XL.X(SP)
+	MOV	64.(SP),XL.Y(SP)
+	MOV	XG.MW(R5),XL.W(SP)
+	MOV	XG.LH(R5),XL.H(SP)
+	CLR	XL.TW(SP)
+	MOV	XG.ASC(R5),XL.TY(SP)
+	MOV	#XLBEG,XL.FLG(SP)
+	MOV	DDESC(SP),R0
+	CLR	R1
+	MOV	SP,R2
+	CALL	XWLABL
+	XJCS	95$
+	MOV	DDLG(SP),R5
+40$:
+	ADD	XG.LH(R5),64.(SP)
+	TST	62.(SP)
+	BEQ	50$
+	INC	R4
+	DEC	62.(SP)
+	BNE	10$
+50$:
+; The separator: a sunken box 2 high and 1 thick, so one dark and one light row.
+	MOV	#XGMAR,24.(SP)
+	MOV	XG.SPY(R5),26.(SP)
+	MOV	XG.W(R5),R0
+	SUB	#XGMAR+XGMAR,R0
+	MOV	R0,28.(SP)
+	MOV	#2,30.(SP)
+	MOV	#1,32.(SP)
+	MOV	#XBIN,34.(SP)
+	MOV	DDESC(SP),R0
+	MOV	DMOT(SP),R1
+	MOV	SP,R2
+	ADD	#24.,R2
+	CALL	XWMBEV
+	XJCS	95$
+; The buttons: index 0 OK, 1 Cancel, 2 Help.
+	CLR	60.(SP)
+60$:
+	MOV	DDLG(SP),R5
+	MOV	60.(SP),R3
+	MOV	#1,R0
+	MOV	R3,R1
+	BEQ	62$
+61$:
+	ASL	R0
+	SOB	R1,61$
+62$:
+	BIT	R0,XG.FLG(R5)
+	BEQ	80$
+	MOV	R3,R1
+	ASL	R1
+	MOV	R5,R2
+	ADD	R1,R2			; R2 = block + 2 * index
+	MOV	XG.XOK(R2),XQ.X(SP)
+	MOV	XG.BY(R5),XQ.Y(SP)
+	MOV	XG.BW(R5),XQ.W(SP)
+	MOV	XG.BHT(R5),XQ.H(SP)
+	ASL	R1
+	MOV	R5,R4
+	ADD	R1,R4			; R4 = block + 4 * index
+	MOV	XG.TXO(R4),XQ.TXT(SP)
+	MOV	XG.LNO(R4),XQ.LEN(SP)
+	CLR	XQ.TW(SP)
+	MOV	XG.ASC(R5),R1
+	ADD	#5.,R1
+	MOV	R1,XQ.TY(SP)
+	MOV	XG.FO(R2),R1
+	BIC	#XQDEF,R1
+	CMP	R0,XG.DEF(R5)
+	BNE	64$
+	BIS	#XQDEF,R1
+64$:
+	MOV	R1,XQ.FLG(SP)
+	CLR	XQ.TH(SP)
+	CLR	XQ.DGC(SP)
+	MOV	XG.WFN(R5),XQ.WFN(SP)
+	MOV	DDESC(SP),R0
+	MOV	DMOT(SP),R1
+	MOV	SP,R2
+	CALL	XWBTN
+	XJCS	95$
+80$:
+	INC	60.(SP)
+	CMP	60.(SP),#3
+	BNE	60$
+; The symbol.
+	MOV	DDLG(SP),R5
+	MOV	XG.PXM(R5),R0
+	BIS	XG.PXM+2(R5),R0
+	BNE	82$
+	JMP	90$
+82$:
+	MOV	XG.SGC(R5),R0
+	BIS	XG.SGC+2(R5),R0
+	BNE	84$
+	JMP	90$
+84$:
+	MOV	XG.SGC(R5),36.(SP)
+	MOV	XG.SGC+2(R5),38.(SP)
+	CLR	40.(SP)
+	MOV	#^X000E,42.(SP)		; clip x origin, y origin, mask
+	MOV	SP,R0
+	ADD	#48.,R0
+	MOV	R0,44.(SP)
+	MOV	#3,46.(SP)
+	MOV	XG.SX(R5),48.(SP)
+	CLR	50.(SP)
+	MOV	XG.SY(R5),52.(SP)
+	CLR	54.(SP)
+	MOV	XG.MSK(R5),56.(SP)
+	MOV	XG.MSK+2(R5),58.(SP)
+	MOV	DDESC(SP),R4
+	MOV	XWDOBF(R4),R0
+	MOV	SP,R1
+	ADD	#36.,R1
+	CLR	R2
+	CALL	XCHGC
+	MOV	DDESC(SP),R2
+	JSR	PC,@XWDWR(R2)
+	XJCS	95$
+	MOV	DDLG(SP),R5
+	MOV	DDESC(SP),R4
+	MOV	XG.PXM(R5),36.(SP)
+	MOV	XG.PXM+2(R5),38.(SP)
+	MOV	XWDWIN(R4),40.(SP)
+	MOV	XWDWIN+2(R4),42.(SP)
+	MOV	XG.SGC(R5),44.(SP)
+	MOV	XG.SGC+2(R5),46.(SP)
+	CLR	48.(SP)
+	CLR	50.(SP)
+	MOV	XG.SX(R5),52.(SP)
+	MOV	XG.SY(R5),54.(SP)
+	MOV	#XGSYM,56.(SP)
+	MOV	#XGSYM,58.(SP)
+	MOV	XWDOBF(R4),R0
+	MOV	SP,R1
+	ADD	#36.,R1
+	CLR	R2
+	CALL	XCPYAR
+	MOV	DDESC(SP),R2
+	JSR	PC,@XWDWR(R2)
+	XJCS	95$
+90$:
+	ADD	#66.,SP
+	MOV	(SP)+,R0
+	MOV	(SP)+,R1
+	MOV	(SP)+,R2
+	MOV	(SP)+,R3
+	MOV	(SP)+,R4
+	MOV	(SP)+,R5
+	CLC
+	RTS	PC
+95$:
+	ADD	#66.,SP
+	MOV	(SP)+,R0
+	MOV	(SP)+,R1
+	MOV	(SP)+,R2
+	MOV	(SP)+,R3
+	MOV	(SP)+,R4
+	MOV	(SP)+,R5
+	SEC
+	RTS	PC
+
+	.END

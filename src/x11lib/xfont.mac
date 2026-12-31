@@ -1,0 +1,115 @@
+; X11 font protocol primitives. Caller owns buffers and resource IDs.
+; XQFNT: parameter block contains font ID CARD32 at offset 0.
+	.TITLE	XFONT font request encoders
+	.IDENT	/V0.01/
+	.LIBRARY	/SY:[X11]X11.MLB/
+	.MCALL	X11OP$
+	X11OP$
+	.PSECT	XCODE,I,RO
+
+; OpenFont; name bytes are padded to a four-byte request boundary.
+	.ENABL	LSB
+XOPENF::
+	MOV	R2,-(SP)
+	MOV	R1,-(SP)
+	MOV	R0,-(SP)
+	MOV	R0,-(SP)
+	MOV	4(SP),R4
+	MOV	8.(R4),R3
+	ADD	#3.,R3
+	BIC	#3,R3
+	ASR	R3
+	ASR	R3
+	ADD	#3.,R3
+	MOV	(SP),R0
+	MOV	#XOPOPF,R1
+	CLR	R2
+	MOV	6(SP),R4
+	CALL	X11RQ
+	MOV	R0,(SP)
+	MOV	4(SP),R4
+	MOV	(R4),R1
+	MOV	2(R4),R2
+	MOV	(SP),R0
+	MOV	6(SP),R3
+	CALL	X11P32
+	MOV	R0,(SP)
+	MOV	4(SP),R4
+	MOV	8.(R4),R1
+	MOV	6(SP),R2
+	MOV	(SP),R0
+	JSR	PC,X11P16
+	CLR	R1
+	MOVB	R1,(R0)+
+	MOVB	R1,(R0)+
+	MOV	R0,(SP)
+	MOV	4(SP),R4
+	MOV	4(R4),R4
+	MOV	4(SP),R0
+	MOV	8.(R0),R5
+	MOV	R4,-(SP)
+	MOV	R5,-(SP)
+10$:
+	TST	(SP)
+	BEQ	20$
+	MOV	2(SP),R4
+	MOVB	(R4)+,R1
+	BIC	#^C377,R1
+	MOV	R4,2(SP)
+	MOV	4(SP),R0
+	MOVB	R1,(R0)+
+	MOV	R0,4(SP)
+	DEC	(SP)
+	BR	10$
+20$:
+	ADD	#4,SP
+	MOV	4(SP),R4
+	MOV	8.(R4),R0
+	CALL	X11PAD
+	MOV	R0,R5
+30$:
+	TST	R5
+	BEQ	40$
+	MOV	(SP),R4
+	CLR	R0
+	MOVB	R0,(R4)+
+	MOV	R4,(SP)
+	DEC	R5
+	BR	30$
+40$:
+	MOV	(SP),R1
+	MOV	2(SP),R0
+	SUB	R0,R1
+	MOV	2(SP),R0
+	ADD	#8.,SP
+	RTS	PC
+
+; QueryFont; caller decodes the bounded reply with X11WIRE field routines.
+	.ENABL	LSB
+XQFNT::
+	MOV	R2,-(SP)
+	MOV	R1,-(SP)
+	MOV	R0,-(SP)
+	MOV	R0,-(SP)
+	MOV	(SP),R0
+	MOV	#XOPQFN,R1
+	CLR	R2
+	MOV	#2.,R3
+	MOV	6(SP),R4
+	CALL	X11RQ
+	MOV	R0,(SP)
+	MOV	4(SP),R4
+	MOV	(R4),R1
+	MOV	2(R4),R2
+	MOV	(SP),R0
+	MOV	6(SP),R3
+	CALL	X11P32
+	MOV	R0,(SP)
+	MOV	(SP),R1
+	MOV	2(SP),R0
+	SUB	R0,R1
+	MOV	2(SP),R0
+	ADD	#8.,SP
+	RTS	PC
+
+	.END

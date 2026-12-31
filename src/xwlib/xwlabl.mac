@@ -1,0 +1,133 @@
+; XWLABL.MAC -- Motif label: one line of text placed in a box.
+; Reentrant, code only. The caller owns the frame descriptor (XWN$) and a label
+; block (XL.* offsets from XWL$ in X11.MLB). A push button's block (XWQ$) starts
+; with a label block, as XmPushButton is a subclass of XmLabel.
+;
+; XWLABL  R0 = frame descriptor, R1 = address of the two-word GC ID to draw
+;         with (0 for the frame's GC), R2 = label block. Draws XL.LEN characters
+;         with ImageText8, so the GC's background fills the character cells.
+;         Horizontally centred in the box, or at its left (XLBEG) or right
+;         (XLEND) edge, using the text width XL.TW; the baseline is XL.Y +
+;         XL.TY. XLNUDG moves the text one pixel right and down (a pressed
+;         button). A zero length draws nothing; over 255 characters are cut to
+;         255. C set on failure. All registers are preserved.
+
+;
+; XWLWID  R0 = text, R1 = length, R2 = a 128-byte table of character widths (see
+;         XWFNTW). Returns R0 = the text width in pixels for XL.TW. Other
+;         registers are preserved.
+
+	.TITLE	XWLABL Motif label
+	.IDENT	/V0.02/
+	.LIBRARY	/SY:[X11]X11.MLB/
+	.MCALL	XWN$, XWL$
+	XWN$
+	XWL$
+	.PSECT	XWCODE,I,RO
+
+; Stack: the text parameter block (16 bytes), then R0-R5 as saved.
+LDESC	= 16.
+LGC	= 18.
+LBLK	= 20.
+
+	.ENABL	LSB
+XWLABL::
+	MOV	R5,-(SP)
+	MOV	R4,-(SP)
+	MOV	R3,-(SP)
+	MOV	R2,-(SP)
+	MOV	R1,-(SP)
+	MOV	R0,-(SP)
+	SUB	#16.,SP
+	MOV	LBLK(SP),R3
+	TST	XL.LEN(R3)
+	BEQ	80$
+	MOV	LDESC(SP),R5
+	MOV	XWDWIN(R5),(SP)
+	MOV	XWDWIN+2(R5),2(SP)
+	MOV	LGC(SP),R1
+	BNE	10$
+	MOV	R5,R1
+	ADD	#XWDGC,R1
+10$:
+	MOV	(R1),4(SP)
+	MOV	2(R1),6(SP)
+	CLR	R0			; the offset for XLBEG
+	BIT	#XLBEG,XL.FLG(R3)
+	BNE	30$
+	MOV	XL.W(R3),R0
+	SUB	XL.TW(R3),R0
+	BIT	#XLEND,XL.FLG(R3)
+	BNE	30$
+	ASR	R0
+30$:
+	ADD	XL.X(R3),R0
+	MOV	R0,8.(SP)
+	MOV	XL.Y(R3),R0
+	ADD	XL.TY(R3),R0
+	MOV	R0,10.(SP)
+	BIT	#XLNUDG,XL.FLG(R3)
+	BEQ	40$
+	INC	8.(SP)
+	INC	10.(SP)
+40$:
+	MOV	XL.LEN(R3),R0
+	CMP	R0,#255.
+	BLOS	50$
+	MOV	#255.,R0
+50$:
+	MOV	R0,12.(SP)
+	MOV	XL.TXT(R3),14.(SP)
+	MOV	XWDOBF(R5),R0
+	MOV	SP,R1
+	CLR	R2
+	CALL	XIMTXT
+	MOV	LDESC(SP),R2
+	JSR	PC,@XWDWR(R2)
+	BCS	90$
+80$:
+	ADD	#16.,SP
+	MOV	(SP)+,R0
+	MOV	(SP)+,R1
+	MOV	(SP)+,R2
+	MOV	(SP)+,R3
+	MOV	(SP)+,R4
+	MOV	(SP)+,R5
+	CLC
+	RTS	PC
+90$:
+	ADD	#16.,SP
+	MOV	(SP)+,R0
+	MOV	(SP)+,R1
+	MOV	(SP)+,R2
+	MOV	(SP)+,R3
+	MOV	(SP)+,R4
+	MOV	(SP)+,R5
+	SEC
+	RTS	PC
+
+	.ENABL	LSB
+XWLWID::
+	MOV	R4,-(SP)
+	MOV	R3,-(SP)
+	MOV	R1,-(SP)
+	MOV	R0,R3
+	CLR	R0
+	TST	R1
+	BEQ	90$
+10$:
+	CLR	R4
+	BISB	(R3)+,R4
+	BIC	#^C177,R4
+	ADD	R2,R4
+	MOVB	(R4),R4
+	BIC	#^C377,R4
+	ADD	R4,R0
+	SOB	R1,10$
+90$:
+	MOV	(SP)+,R1
+	MOV	(SP)+,R3
+	MOV	(SP)+,R4
+	RTS	PC
+
+	.END

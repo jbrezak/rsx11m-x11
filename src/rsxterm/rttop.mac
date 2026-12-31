@@ -1,0 +1,86 @@
+; rttop.mac -- the top-level window's events and end
+;
+; WINL names the text window, a child of the top-level window (MKTXW in
+; dblini.mac); XWMAIN's XWNEVT and XWNEND know only the top-level window, so
+; these run them with its ID in WINL. They sit in ENDSEG with XWNEV.
+
+	.TITLE	RTTOP top-level window events
+	.IDENT	/V0.01/
+	.LIBRARY	/LB:[1,1]BQTMAC/
+	.LIBRARY	/SY:[X11]X11.MLB/
+	.MCALL	X11EV$, XWN$
+	X11EV$
+	XWN$
+
+	.PSECT	XCODE,I,RO
+
+; XWNEVT on the top-level window. In: as XWNEVT. When the frame's size changed
+; the text window follows it (BARH is above the text).
+; Out: R0 = XWNEVT's. R1-R5 changed.
+	.ENABL	LSB
+TOPEVT::
+	JSR	PC,TOPSWP
+	CALL	XWNEVT
+	JSR	PC,TOPSWP
+	CMP	R0,#XWACFG
+	BNE	90$
+	MOV	R0,-(SP)
+	MOV	WINL,RPRM
+	MOV	WINL+2,RPRM+2.
+	MOV	WINW,RPRM+4.
+	MOV	WINHGT,R0
+	SUB	BARH,R0
+	MOV	R0,RPRM+6.
+	MOV	#OUTBUF,R0
+	MOV	#RPRM,R1
+	CLR	R2
+	CALL	XCFGW
+	CALL	SENDREQ
+	TST	BARHID
+	BEQ	80$
+	MOV	#29.,R0			; the hidden bar and its hot zone follow
+	MOV	#22.,R2			; the width: bar, then hot zone
+	MOV	WINW,R3
+	JSR	PC,TOPBAR
+	MOV	#30.,R0
+	MOV	#8.,R2
+	MOV	WINW,R3
+	SUB	SBW,R3
+	JSR	PC,TOPBAR
+80$:
+	MOV	(SP)+,R0
+90$:	RTS	PC
+
+; ConfigureWindow the window of GCRES index R0 to width R3, height R2.
+	.ENABL	LSB
+TOPBAR:
+	CALL	GCRES
+	MOV	R0,RPRM
+	MOV	R1,RPRM+2.
+	MOV	R3,RPRM+4.
+	MOV	R2,RPRM+6.
+	MOV	#OUTBUF,R0
+	MOV	#RPRM,R1
+	CLR	R2
+	CALL	XCFGW
+	JMP	SENDREQ
+
+; XWNEND on the top-level window.
+	.ENABL	LSB
+TOPEND::
+	JSR	PC,TOPSWP
+	MOV	#XWD,R0
+	JMP	XWNEND
+
+; Exchange WINL with TOPL. R2 changed (R0 and R1 are XWNEVT's arguments).
+	.ENABL	LSB
+TOPSWP:
+	MOV	WINL,R2
+	MOV	TOPL,WINL
+	MOV	R2,TOPL
+	MOV	WINL+2,R2
+	MOV	TOPH,WINL+2
+	MOV	R2,TOPH
+	RTS	PC
+
+	.END

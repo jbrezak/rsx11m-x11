@@ -1,0 +1,444 @@
+; X11POCT.MAC -- Test task for the supervisor-library proof of concept
+; (POCRES).  PoC 1: read-only data kept in the library and read through
+; MSDS$.  PoC 2: callbacks into user-mode code (UPCALL), re-entry into the
+; library from a callback, nesting, a loop of callbacks, an AST while in
+; supervisor mode, and the yield-and-resume form (PYLD).
+;
+; Each stage sets STAGE; a failure prints it with R0-R2.  Assemble with APR0
+; defined (X11POC0.MAC) for the link that places the library at supervisor
+; APR 0, where PGETD must refuse with error 3.
+
+	.TITLE	X11POCT Supervisor library PoC test
+	.IDENT	/V0.01/
+	.LIBRARY	/LB:[1,1]BQTMAC/
+	.MCALL	.MSG, EXIT$S, MSDS$S, MRKT$S, WTSE$S, ASTX$S
+	.INCLUDE	/pocdef.mac/
+
+EFN	= 5.
+CAN	= 125252
+
+	.PSECT	TSTDAT,D,RW
+STAGE:	.WORD	0
+DBG0:	.WORD	0
+DBG1:	.WORD	0
+DBG2:	.WORD	0
+SAVSP:	.WORD	0
+SEEN:	.WORD	0
+LOOPN:	.WORD	0
+CTX:	.WORD	XUPTR,CB3,0,0,0,0,0,0,0,0,0,0,0	; PC.SZ/2 words
+CTX2:	.WORD	XUPTR,CB3,0,0,0,0,0,0,0,0,0,0,0
+	.WORD	CAN
+BUFLO:	.WORD	CAN,CAN
+BUF:	.BLKB	40.
+BUFHI:	.WORD	CAN,CAN
+EXP0:	.ASCIZ	|SUPERVISOR DATA ONE|
+	.EVEN
+EXP1:	.WORD	1.,2.,3.,5.,8.,13.,21.,34.
+EXP2:	.ASCII	/ABC/
+	.EVEN
+
+	.PSECT	TSTCOD,I,RO
+	.ENABL	LSB
+START:
+	JSR	PC,T1DAT
+	BCS	80$
+	JSR	PC,T2UP
+	BCS	80$
+	JSR	PC,T3YLD
+	BCS	80$
+	JSR	PC,T4AST
+	BCS	80$
+	.MSG	<"X11POCT: all PoC stages passed">
+	BR	90$
+80$:
+	.MSG	<"X11POCT: stage %D failed R0=%O R1=%O R2=%O">,<STAGE,DBG0,DBG1,DBG2>
+90$:
+	EXIT$S
+	.DSABL	LSB
+
+; FAIL: record R0-R2 and return with C set.
+	.ENABL	LSB
+FAIL:
+	MOV	R0,DBG0
+	MOV	R1,DBG1
+	MOV	R2,DBG2
+	SEC
+	RTS	PC
+	.DSABL	LSB
+
+; MAPOK: user-mode MSDS$ query; C set if the supervisor D mapping is not the
+; default (all APRs on user D space).  R0 = the DSW.
+	.ENABL	LSB
+MAPOK:
+	MSDS$S	#100000
+	MOV	$DSW,R0
+	BIT	#77400,R0
+	BNE	10$
+	CLC
+	RTS	PC
+10$:
+	SEC
+	RTS	PC
+	.DSABL	LSB
+
+; CMPB: compare R2 bytes at R0 and R1; C set if they differ.
+	.ENABL	LSB
+CMPBYT:
+10$:
+	CMPB	(R0)+,(R1)+
+	BNE	20$
+	SOB	R2,10$
+	CLC
+	RTS	PC
+20$:
+	SEC
+	RTS	PC
+	.DSABL	LSB
+
+; PoC 1: data in the library, read through MSDS$.
+	.ENABL	LSB
+T1DAT:
+	MOV	#1.,STAGE
+	CLR	R0
+	MOV	#BUF,R1
+	MOV	#32.,R2
+	CALL	PGETD
+.IF DF APR0
+	BCC	80$			; APR 0 cannot be remapped: error 3
+	CMP	R0,#3
+	BNE	80$
+	INC	STAGE
+	JSR	PC,MAPOK
+	BCS	80$
+	CLC
+	RTS	PC
+.IFF
+	BCS	80$
+	CMP	R0,#20.
+	BNE	80$
+	TST	R1			; mask seen while mapped: not zero
+	BEQ	80$
+	MOV	R1,SEEN
+	JSR	PC,T1A
+	BCS	80$
+	JSR	PC,T1B
+	BCS	80$
+	JSR	PC,T1C
+	BCS	80$
+	CLC
+	RTS	PC
+.ENDC
+80$:
+	JMP	FAIL
+	.DSABL	LSB
+
+; Stage 2-5: the copies and the restored mapping.
+	.ENABL	LSB
+T1A:
+	MOV	#2.,STAGE		; the string copy is right
+	MOV	#EXP0,R0
+	MOV	#BUF,R1
+	MOV	#20.,R2
+	JSR	PC,CMPBYT
+	BCS	80$
+	INC	STAGE			; 3: the mapping is restored
+	JSR	PC,MAPOK
+	BCS	80$
+	INC	STAGE			; 4: a table of words
+	MOV	#1.,R0
+	MOV	#BUF,R1
+	MOV	#32.,R2
+	CALL	PGETD
+	BCS	80$
+	CMP	R0,#16.
+	BNE	80$
+	MOV	#EXP1,R0
+	MOV	#BUF,R1
+	MOV	#16.,R2
+	JSR	PC,CMPBYT
+	BCS	80$
+	INC	STAGE			; 5: an odd destination and length
+	MOV	#2.,R0
+	MOV	#BUF+1,R1
+	MOV	#3.,R2
+	CALL	PGETD
+	BCS	80$
+	CMP	R0,#3.
+	BNE	80$
+	MOV	#EXP2,R0
+	MOV	#BUF+1,R1
+	MOV	#3.,R2
+	JSR	PC,CMPBYT
+	BCS	80$
+	CMP	BUFLO,#CAN		; nothing written around BUF
+	BNE	80$
+	CMP	BUFLO+2,#CAN
+	BNE	80$
+	CMP	BUFHI,#CAN
+	BNE	80$
+	CMP	BUFHI+2,#CAN
+	BNE	80$
+	CLC
+	RTS	PC
+80$:
+	JMP	FAIL
+	.DSABL	LSB
+
+; Stage 6-8: the error paths restore the mapping too.
+	.ENABL	LSB
+T1B:
+	MOV	#6.,STAGE		; bad item
+	MOV	#3.,R0
+	MOV	#BUF,R1
+	MOV	#32.,R2
+	CALL	PGETD
+	BCC	80$
+	CMP	R0,#1
+	BNE	80$
+	JSR	PC,MAPOK
+	BCS	80$
+	INC	STAGE			; 7: destination too small
+	CLR	R0
+	MOV	#BUF,R1
+	MOV	#4.,R2
+	CALL	PGETD
+	BCC	80$
+	CMP	R0,#2
+	BNE	80$
+	JSR	PC,MAPOK		; restored on the error path too
+	BCS	80$
+	INC	STAGE			; 8: destination in the remapped window
+	CMP	SEEN,#40000		; only for a library at APR 7: 160000
+	BNE	10$
+	CLR	R0
+	MOV	#160000,R1
+	MOV	#32.,R2
+	CALL	PGETD
+	BCC	80$
+	CMP	R0,#2
+	BNE	80$
+	JSR	PC,MAPOK
+	BCS	80$
+10$:
+	CLC
+	RTS	PC
+80$:
+	JMP	FAIL
+	.DSABL	LSB
+
+; Stage 9: many calls, mapping each time.
+	.ENABL	LSB
+T1C:
+	MOV	#9.,STAGE
+	MOV	#200.,LOOPN		; PGETD clobbers R0-R5: count in memory
+10$:
+	CLR	R0
+	MOV	#BUF,R1
+	MOV	#32.,R2
+	CALL	PGETD
+	BCS	80$
+	DEC	LOOPN
+	BNE	10$
+	MOV	#EXP0,R0
+	MOV	#BUF,R1
+	MOV	#20.,R2
+	JSR	PC,CMPBYT
+	BCS	80$
+	JSR	PC,MAPOK
+	BCS	80$
+	CLC
+	RTS	PC
+80$:
+	JMP	FAIL
+	.DSABL	LSB
+
+; The task trampoline: every callback returns here (it is the return address
+; the library puts on the user stack) and enters the library through a
+; supervisor vector.
+XUPTR:
+	JMP	XUPRET
+
+; Callbacks: entered in user mode by the library with R3 = the context block.
+; R0-R2 = arguments.  Return R0 = status, R1 = result, RTS PC.
+	.ENABL	LSB
+CB3:
+	MOV	SP,PC.SPC(R3)		; record the SP at the entry
+	ADD	R0,R1
+	ADD	R2,R1
+	CLR	R0
+	RETURN
+CB4:
+	MOV	R2,-(SP)
+	CALL	PADD			; R0 = A0 + A1: the library again
+	MOV	R0,R1
+	MOV	(SP)+,R0
+	CALL	PADD			; + A2
+	MOV	R0,R1
+	CLR	R0
+	RETURN
+CB5:
+	ADD	#3,R0			; R1 = i + 3
+	MOV	R0,R1
+	CLR	R0
+	RETURN
+CB6:
+	MOV	#7.,R0
+	RETURN
+CB7:
+	MOV	#CTX2,R0		; a callback that makes an upcall itself
+	MOV	#10.,PC.A0(R0)
+	MOV	#20.,PC.A1(R0)
+	MOV	#30.,PC.A2(R0)
+	CALL	PUP1
+	BCS	10$
+	MOV	CTX2+PC.RES,R1
+	CLR	R0
+	RETURN
+10$:
+	MOV	#9.,R0
+	RETURN
+	.DSABL	LSB
+
+; PoC 2: upcalls.
+	.ENABL	LSB
+T2UP:
+	MOV	#20.,STAGE		; one upcall, SP below the caller's
+	MOV	#CB3,CTX+PC.CB
+	MOV	#1.,CTX+PC.A0
+	MOV	#2.,CTX+PC.A1
+	MOV	#3.,CTX+PC.A2
+	CLR	CTX+PC.SPC
+	MOV	SP,SAVSP
+	MOV	#CTX,R0
+	CALL	PUP1
+	BCS	80$
+	CMP	SP,SAVSP
+	BNE	80$
+	CMP	CTX+PC.RES,#6.
+	BNE	80$
+	CMP	CTX+PC.SPC,SAVSP	; the callback ran below the caller
+	BHIS	80$
+	TST	CTX+PC.SPC
+	BEQ	80$
+	INC	STAGE			; 21: three nested levels
+	CLR	CTX+PC.RES
+	MOV	#CTX,R0
+	CALL	PUP3
+	BCS	80$
+	CMP	SP,SAVSP
+	BNE	80$
+	CMP	CTX+PC.RES,#6.
+	BNE	80$
+	INC	STAGE			; 22: the callback enters the library
+	MOV	#CB4,CTX+PC.CB
+	MOV	#10.,CTX+PC.A0
+	MOV	#20.,CTX+PC.A1
+	MOV	#5.,CTX+PC.A2
+	MOV	#CTX,R0
+	CALL	PUP1
+	BCS	80$
+	CMP	CTX+PC.RES,#35.
+	BNE	80$
+	INC	STAGE			; 23: 100 callbacks from a loop
+	MOV	#CB5,CTX+PC.CB
+	MOV	#100.,CTX+PC.N
+	MOV	#CTX,R0
+	CALL	PUP5
+	BCS	80$
+	CMP	SP,SAVSP
+	BNE	80$
+	CMP	CTX+PC.RES,#5350.
+	BNE	80$
+	INC	STAGE			; 24: the callback's status comes back
+	MOV	#CB6,CTX+PC.CB
+	MOV	#CTX,R0
+	CALL	PUP1
+	BCC	80$
+	CMP	R0,#7.
+	BNE	80$
+	CMP	SP,SAVSP
+	BNE	80$
+	INC	STAGE			; 25: a callback that upcalls again
+	MOV	#CB7,CTX+PC.CB
+	MOV	#CTX,R0
+	CALL	PUP1
+	BCS	80$
+	CMP	CTX+PC.RES,#60.
+	BNE	80$
+	CMP	SP,SAVSP
+	BNE	80$
+	CLC
+	RTS	PC
+80$:
+	JMP	FAIL
+	.DSABL	LSB
+
+; PoC 2, option A: yield and resume.  The library returns an operation; the
+; task does it and calls again.
+	.ENABL	LSB
+T3YLD:
+	MOV	#30.,STAGE
+	CLR	CTX+PC.ST
+	MOV	#3.,CTX+PC.A0
+	MOV	#4.,CTX+PC.A1
+10$:
+	MOV	#CTX,R0
+	CALL	PYLD
+	BCS	80$
+	TST	R0
+	BEQ	20$
+	CMP	R0,#1			; operation 1: square PC.ARG
+	BNE	80$
+	MOV	CTX+PC.ARG,R1
+	MOV	R1,R2
+	CLR	R0
+30$:
+	ADD	R1,R0
+	SOB	R2,30$
+	MOV	R0,CTX+PC.RES
+	BR	10$
+20$:
+	CMP	CTX+PC.ACC,#25.
+	BNE	80$
+	CMP	CTX+PC.ST,#3
+	BNE	80$
+	CLC
+	RTS	PC
+80$:
+	JMP	FAIL
+	.DSABL	LSB
+
+; An AST while the task is in supervisor mode.  A mark-time AST fires while
+; PSPIN spins in the library.  Either outcome is recorded; the stage fails
+; only if the AST is never delivered or the task is damaged.
+ASTR:
+	INC	CTX+PC.FLG
+	TST	(SP)+			; the event flag number
+	ASTX$S
+
+	.ENABL	LSB
+T4AST:
+	MOV	#40.,STAGE
+	CLR	CTX+PC.FLG
+	MOV	#3000.,CTX+PC.MAX
+	MRKT$S	#EFN,#3,#1,#ASTR	; 3 ticks
+	MOV	#CTX,R0
+	CALL	PSPIN
+	MOV	R0,R5			; 1: seen inside the library
+	MOV	SP,R4
+	WTSE$S	#EFN			; the mark time has expired by now
+	TST	CTX+PC.FLG
+	BEQ	80$
+	TST	R5
+	BEQ	10$
+	.MSG	<"X11POCT: AST ran while in supervisor mode (%D loops left)">,<CTX+PC.RES>
+	BR	20$
+10$:
+	.MSG	<"X11POCT: AST deferred until the library returned">
+20$:
+	CLC
+	RTS	PC
+80$:
+	JMP	FAIL
+	.DSABL	LSB
+	.END	START

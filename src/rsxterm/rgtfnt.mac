@@ -1,0 +1,246 @@
+; rgtfnt.mac -- ReGIS text font: the matrix font in the pen GC
+;
+; REGTXF makes the pen GC's font the one for the cell and direction in force:
+; Courier, or the face regisDefaultFont names, opened with a matrix in its
+; name. A face that advances RGFADV pixels at size 20 gives characters exactly
+; W wide with [W*20/RGFADV 0 0 H]; rotating turns them. One font is open at a
+; time (GC-index ID 21). A server without a scalable Courier gets the
+; terminal font.
+;
+; State: RGTW,RGTH the character cell; RGTDR the baseline, in 45 degree steps
+; anticlockwise; RGTFW,+2,+4 the cell and direction of the font in the pen GC;
+; RGTOP nonzero while a font is open.
+; A sub-overlay of its own, called from the core ahead of RGTEXT, which draws.
+
+	.TITLE	RGTFNT
+	.SBTTL	RSXTERM ReGIS text font
+	.IDENT	/V0.01/
+	.LIBRARY	/LB:[1,1]BQTMAC/
+	.INCLUDE	/rgdef.mac/
+
+	.PSECT	VTCOD,I,RO
+
+; The pixmap, the pen GC and the font in it, ready for REGTXD.
+; Out: C set if a request cannot be sent.
+	.ENABL	LSB
+REGTXF::
+	JSR	PC,REGRDY
+	BCS	90$
+REGFNT:
+	CMP	RGTFW,RGTW
+	BNE	10$
+	CMP	RGTFW+2.,RGTH
+	BNE	10$
+	CMP	RGTFW+4.,RGTCA
+	BNE	10$
+	CMP	RGTFW+6.,RGTIT
+	BNE	10$
+	CLC
+	RTS	PC
+10$:	TST	RGTOP
+	BEQ	20$
+	JSR	PC,REGFCL
+	BCS	90$
+	CLR	RGTOP
+20$:	JSR	PC,REGFOP
+	BCS	90$
+	MOV	#1,RGTOP
+	MOV	FONTL,R0		; first the terminal font (xterm's
+	MOV	FONTH,R1		; fallback, "fixed" at worst): if the
+	JSR	PC,REGSFN		; open failed, the next ChangeGC does
+	BCS	90$			; too, and the GC keeps this one
+	MOV	#REGFID,R0
+	JSR	PC,GCRES
+	JSR	PC,REGSFN
+	BCS	90$
+	MOV	RGTW,RGTFW
+	MOV	RGTH,RGTFW+2.
+	MOV	RGTCA,RGTFW+4.
+	MOV	RGTIT,RGTFW+6.
+	CLC
+90$:	RTS	PC
+
+; ChangeGC: give the pen GC the font R0 (low), R1 (high). C set if it cannot
+; be sent.
+	.ENABL	LSB
+REGSFN:
+	MOV	R0,RGTFI
+	MOV	R1,RGTFI+2.
+	MOV	#REGGCI,R0
+	JSR	PC,GCRES
+	MOV	R0,GPRM
+	MOV	R1,GPRM+2.
+	MOV	#40000,GPRM+4.		; the font
+	CLR	GPRM+6.
+	MOV	#RGTFI,GPRM+8.
+	MOV	#1,GPRM+10.
+	MOV	#OUTBUF,R0
+	MOV	#GPRM,R1
+	CLR	R2
+	CALL	XCHGC
+	JMP	SENDREQ
+
+; CloseFont.
+	.ENABL	LSB
+REGFCL:
+	MOV	#REGFID,R0
+	JSR	PC,GCRES
+	MOV	R1,-(SP)
+	MOV	R0,-(SP)
+	MOV	#OUTBUF,R0
+	MOV	#XOPCFN,R1
+	CLR	R2
+	MOV	#2,R3
+	CLR	R4
+	CALL	X11RQ
+	MOV	(SP)+,R1
+	MOV	(SP)+,R2
+	CLR	R3
+	CALL	X11P32
+	MOV	#OUTBUF,R0
+	MOV	#8.,R1			; the request's length
+	JMP	SENDREQ
+
+; OpenFont of the matrix name for the cell and direction: the name is built in
+; place first, so that the header can give its length.
+	.ENABL	LSB
+REGFOP:
+	MOV	#OUTBUF+12.,R0
+	MOV	#RGFN0,R1
+	JSR	PC,REGFCP
+	MOV	#RGFNAM,R1		; the face (regisDefaultFont)
+	JSR	PC,REGFCP
+	MOV	#RGFN1,R1
+	JSR	PC,REGFCP
+	MOV	RGTW,R3			; matrix width a = W*20/advance
+	MUL	#20.,R3
+	MOV	RGFADV,R2
+	ASR	R2
+	ADD	R2,R3
+	CLR	R2
+	DIV	RGFADV,R2
+	MOV	R2,-(SP)		; a
+	MOV	RGTCA,-(SP)		; k, the characters' angle
+	MOV	RGTH,R1			; the slant s = h * fifths / 5
+	MUL	RGTIT,R1
+	MOV	R1,R3
+	SXT	R2
+	DIV	#5,R2
+	MOV	R2,-(SP)
+	MOV	4(SP),R1		; matrix [a cos, a sin, -h sin + s cos,
+	MOV	2(SP),R2		;          h cos + s sin]
+	CLR	R3
+	JSR	PC,REGFNX
+	MOV	4(SP),R1
+	MOV	2(SP),R2
+	ADD	#6,R2			; sin k = cos (k - 2)
+	CLR	R3
+	JSR	PC,REGFNX
+	MOV	RGTH,R1
+	NEG	R1
+	MOV	2(SP),R2
+	ADD	#6,R2
+	MOV	(SP),R3
+	MOV	2(SP),R4
+	JSR	PC,REGFNX
+	MOV	RGTH,R1
+	MOV	2(SP),R2
+	MOV	(SP),R3
+	MOV	2(SP),R4
+	ADD	#6,R4
+	JSR	PC,REGFNX
+	ADD	#6,SP
+	DEC	R0			; no blank before ']'
+	MOV	#RGFN2,R1
+	JSR	PC,REGFCP
+	MOV	R0,R4
+	SUB	#OUTBUF+12.,R4		; n, the name's length
+30$:	MOV	R0,R1
+	SUB	#OUTBUF,R1
+	BIT	#3,R1
+	BEQ	40$
+	CLRB	(R0)+
+	BR	30$
+40$:	SUB	#OUTBUF,R0		; the request's length
+	MOV	R0,-(SP)
+	MOV	R4,-(SP)
+	MOV	R0,R3
+	ASR	R3
+	ASR	R3
+	MOV	#OUTBUF,R0
+	MOV	#XOPOFN,R1
+	CLR	R2
+	CLR	R4
+	CALL	X11RQ
+	MOV	R0,-(SP)
+	MOV	#REGFID,R0
+	JSR	PC,GCRES
+	MOV	R1,R2
+	MOV	R0,R1
+	MOV	(SP)+,R0
+	CLR	R3
+	CALL	X11P32
+	MOV	(SP)+,R1		; n
+	CLR	R2
+	CALL	X11P16
+	CLR	(R0)+
+	MOV	(SP)+,R1
+	MOV	#OUTBUF,R0
+	JMP	SENDREQ
+
+; Append the .ASCIZ string at R1 to R0, which is left at the next free byte.
+	.ENABL	LSB
+REGFCP:
+	MOVB	(R1)+,(R0)+
+	BNE	REGFCP
+	DEC	R0
+	RTS	PC
+
+; Append R1 times cos (R2 * 45 degrees) plus R3 times cos (R4 * 45 degrees),
+; and a blank, to the name at R0. X writes a minus sign as '~'. R1-R5 changed.
+	.ENABL	LSB
+REGFNX:
+	MOV	R0,-(SP)
+	MOV	R4,-(SP)
+	MOV	R3,-(SP)
+	MOV	R2,R0
+	BIC	#^C7,R0
+	JSR	PC,REGAXS
+	MOV	R2,-(SP)		; the first term
+	MOV	2(SP),R1
+	MOV	4(SP),R0
+	BIC	#^C7,R0
+	JSR	PC,REGAXS
+	ADD	(SP)+,R2
+	CMP	(SP)+,(SP)+
+	MOV	(SP)+,R0
+	TST	R2
+	BPL	10$
+	MOVB	#'~,(R0)+
+	NEG	R2
+10$:	MOV	R2,R3
+	CLR	-(SP)			; digits, last first, above a zero
+20$:	CLR	R2
+	DIV	#10.,R2
+	ADD	#'0,R3
+	MOV	R3,-(SP)
+	MOV	R2,R3
+	BNE	20$
+30$:	MOV	(SP)+,R2
+	BEQ	40$
+	MOVB	R2,(R0)+
+	BR	30$
+40$:	MOVB	#40,(R0)+
+	RTS	PC
+
+; The matrix font name, around the face and the four numbers.
+	.PSECT	REGROD,RO,D
+RGFN0:	.ASCIZ	/-*-/
+RGFN1:	.ASCIZ	/-medium-r-*--[/
+RGFN2:	.ASCIZ	/]-*-*-*-*-*-iso8859-1/
+	.EVEN
+	.PSECT	VTCOD
+
+	.INCLUDE	/rguvc.mac/
+
+	.END

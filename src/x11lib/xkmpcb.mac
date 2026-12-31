@@ -1,0 +1,65 @@
+; xkmpcb.mac -- X11KMP, the callback half of the keyboard mapping walker.
+; X11KMI (XKMAP, in the supervisor library X11RES) checks the reply; this
+; module calls the caller's routine for each keycode, which a supervisor-mode
+; routine cannot do, so it is linked into the task.
+;
+; X11KMP: R0=reply buffer (32-byte header followed by the keysyms),
+;         R1=bytes in the buffer, R2=byte order (0 little, nonzero big),
+;         R3=callback entry.
+;   Calls the callback once per keycode, in order, with R0=first keysym
+;   low word, R1=first keysym high word, R2=zero-based keycode index,
+;   R4=the address of the keycode's keysyms in the reply (wire bytes: the
+;   keysym n is the two words at 4*n(R4) in the byte order of the reply) and
+;   R5=keysyms per keycode. The callback may clobber R0-R5. Keycode count is the reply length divided
+;   by keysyms per keycode, so the reply must hold the whole mapping.
+;   Returns R0=keycodes visited and C clear. C set if X11KMI rejects the
+;   reply; the callback is not called in that case. Clobbers R0-R5.
+
+	.TITLE	XKMPCB Keyboard mapping walker
+	.IDENT	/V0.02/
+	.PSECT	XCODE,I,RO
+
+; Stack slots in X11KMP (decimal byte offsets).
+KMPTR	= 0.			; the next keysym
+KMSTR	= 2.			; bytes per keycode
+KMIDX	= 4.			; the keycode index
+KMCNT	= 6.			; the keycode count
+KMORD	= 8.			; the byte order
+KMCB	= 10.			; the callback
+
+	.ENABL	LSB
+X11KMP::
+	MOV	R3,-(SP)
+	MOV	R2,-(SP)
+	CALL	X11KMI
+	BCS	80$
+	MOV	R0,-(SP)
+	CLR	-(SP)
+	MOV	R1,-(SP)
+	MOV	R2,-(SP)
+10$:
+	CMP	KMIDX(SP),KMCNT(SP)
+	BHIS	70$
+	MOV	KMPTR(SP),R0
+	MOV	KMORD(SP),R1
+	CALL	X11G32
+	MOV	KMIDX(SP),R2
+	MOV	KMPTR(SP),R4
+	MOV	KMSTR(SP),R5
+	ASR	R5
+	ASR	R5
+	JSR	PC,@KMCB(SP)
+	INC	KMIDX(SP)
+	ADD	KMSTR(SP),KMPTR(SP)
+	BR	10$
+70$:
+	MOV	KMCNT(SP),R0
+	ADD	#12.,SP
+	CLC
+	RTS	PC
+80$:
+	ADD	#4,SP
+	SEC
+	RTS	PC
+
+	.END

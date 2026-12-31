@@ -1,0 +1,856 @@
+; XFVTXT.MAC -- XFV record parser, line index and RAD-50 decoder. No I/O of
+; its own: the caller supplies the block routine, so a test can supply blocks.
+;
+; A position is three words: block (high, low) and byte offset 0-511. Line and
+; block numbers are 32 bits, high then low.
+;
+; The caller sets, then calls TXRSET:
+;   TXGET   routine: R2:R3 = block -> R0 = its address, C set on error. It may
+;           clobber R1, R4 and R5.
+;   TXRTYP, TXRATT, TXRSIZ   the FDB record type, attributes and size
+;   TXEOFH, TXEOFL, TXFFBY   the FDB end of file block and first free byte
+;   TXHSCR  first column shown; TXCOLS width of the line buffer
+;
+; TXRSET  Forget the index; go to the start of the file.
+; TXREC   Read the record at TXPOS and move to the next. If TXLBUF is not 0 it
+;         is a TXCOLS byte buffer, blank on entry, that receives the columns
+;         from TXHSCR, and TXWID gets the record's width. C set at the end of
+;         the file or on an error (TXERR not 0). Clobbers R0-R5.
+; TXSEEK  R2:R3 = line (from 0). TXPOS = its start, indexing as far as needed.
+;         C set if the file has fewer lines. Clobbers R0-R5.
+; TXEXT   R0 = records to add to the index. TXPOS is kept. Clobbers R0-R5.
+; TXNOTE  R2:R3 = line: remember that it starts at TXPOS. R2, R3 kept.
+; TXBLK   R2:R3 = block. Returns in R2:R3 the first line that starts in that
+;         block or later (the last line if there is none). Clobbers R0-R5.
+; TXBADF  not 0 if the index stopped at a bad record.
+; TXDONE  not 0 when the whole file is indexed; TXTOTH/TXTOTL lines in it.
+; R50W    R0 = a RAD-50 word, R1 = 3 byte buffer, advanced. C set (and nothing
+;         written) if R0 is not RAD-50 (175000 octal or more). The unassigned
+;         character code 35 octal is returned as byte 0. Clobbers R0, R2, R3.
+;
+; The index holds 256 line starts, STRIDE lines apart (32 at first). When it
+; fills, every second entry is dropped and STRIDE doubles. A ring remembers the
+; starts of 64 recent lines.
+
+	.TITLE	XFVTXT XFV records and line index
+	.IDENT	/V0.01/
+
+TFTN	= 1		; F.RATT bits: FD.FTN
+TPRN	= 4		; FD.PRN
+TBLK	= 10		; FD.BLK
+TFIX	= 1		; F.RTYP: R.FIX, R.VAR, R.SEQ, R.STM
+TVAR	= 2
+TSEQ	= 3
+TSTM	= 4
+NCKPS	= 256.
+NRING	= 64.
+MIDDOT	= 183.
+
+	.PSECT	TXDATA,D,RW
+TXGET::	.WORD	0
+TXRTYP::
+	.WORD	0
+TXRATT::
+	.WORD	0
+TXRSIZ::
+	.WORD	0
+TXEOFH::
+	.WORD	0
+TXEOFL::
+	.WORD	0
+TXFFBY::
+	.WORD	0
+TXHSCR::
+	.WORD	0
+TXCOLS::
+	.WORD	0
+TXLBUF::
+	.WORD	0
+TXPOS::	.WORD	0,1,0		; block high, block low, offset
+TXWID::	.WORD	0
+TXERR::	.WORD	0
+TXBADC::
+	.WORD	0		; bytes shown as not printable
+TXCHRC::
+	.WORD	0		; bytes shown
+TXNULC::
+	.WORD	0		; NUL bytes seen (a text file has none)
+TXDONE::
+	.WORD	0
+TXTOTH::
+	.WORD	0
+TXTOTL::
+	.WORD	0
+TXBADF::
+	.WORD	0		; the index stopped at a bad record
+CADR::	.WORD	0		; address of block CBLK, 0 if none
+CBLK::	.WORD	0,0
+LEN::	.WORD	0		; data bytes of the record
+PAD::	.WORD	0
+SKIP::	.WORD	0		; leading bytes not shown
+FRLNH:	.WORD	0		; lines indexed so far
+FRLNL:	.WORD	0
+FRPOS:	.WORD	0,1,0		; where the next one starts
+LOGS:	.WORD	5		; STRIDE = 1 shifted left by LOGS
+NCKP:	.WORD	0
+SAVPOS:	.WORD	0,0,0
+SAVBUF:	.WORD	0
+EXTN:	.WORD	0
+LINH:	.WORD	0		; TXSEEK and TXBLK work
+LINL:	.WORD	0
+CURH:	.WORD	0
+CURL:	.WORD	0
+BLKH:	.WORD	0
+BLKL:	.WORD	0
+CKPT:	.BLKW	3*NCKPS		; block high, low, offset
+RING:	.BLKW	5*NRING		; line high, low, block high, low, offset
+
+	.PSECT	TXCODE,I,RO
+
+	.ENABL	LSB
+TXRSET::
+	CLR	CADR
+	CLR	TXERR
+	CLR	TXDONE
+	CLR	TXBADF
+	CLR	TXTOTH
+	CLR	TXTOTL
+	CLR	FRLNH
+	CLR	FRLNL
+	CLR	FRPOS
+	MOV	#1,FRPOS+2
+	CLR	FRPOS+4
+	CLR	TXPOS
+	MOV	#1,TXPOS+2
+	CLR	TXPOS+4
+	MOV	#5,LOGS
+	CLR	NCKP
+	MOV	#RING,R0
+	MOV	#NRING,R1
+10$:
+	MOV	#-1,(R0)+
+	MOV	#-1,(R0)+
+	ADD	#6,R0
+	SOB	R1,10$
+	RTS	PC
+
+; C set if TXPOS is at or past the end of the file. Clobbers nothing.
+	.ENABL	LSB
+ATEND:
+	CMP	TXPOS,TXEOFH
+	BLO	20$
+	BHI	10$
+	CMP	TXPOS+2,TXEOFL
+	BLO	20$
+	BHI	10$
+	CMP	TXPOS+4,TXFFBY
+	BLO	20$
+10$:
+	SEC
+	RTS	PC
+20$:
+	CLC
+	RTS	PC
+
+; TXPOS += R0 (unsigned). Clobbers R0.
+	.ENABL	LSB
+ADV:
+	ADD	TXPOS+4,R0
+	BCC	10$
+	ADD	#128.,TXPOS+2		; 65536 bytes are 128 blocks
+	ADC	TXPOS
+10$:
+	MOV	R0,-(SP)
+	BIC	#^C777,R0
+	MOV	R0,TXPOS+4
+	MOV	(SP)+,R0
+	CLRB	R0
+	SWAB	R0
+	ASR	R0			; whole blocks
+	ADD	R0,TXPOS+2
+	ADC	TXPOS
+	RTS	PC
+
+; Go to the start of the next block.
+	.ENABL	LSB
+NXTBLK:
+	CLR	TXPOS+4
+	ADD	#1,TXPOS+2
+	ADC	TXPOS
+	RTS	PC
+
+; R0 = the byte at TXPOS, which then moves on. C set at the end of the file or
+; on a read error. Clobbers R0 only.
+	.ENABL	LSB
+GETC:
+	JSR	PC,ATEND
+	BCS	90$
+	MOV	R1,-(SP)
+	TST	CADR
+	BEQ	10$
+	CMP	TXPOS,CBLK
+	BNE	10$
+	CMP	TXPOS+2,CBLK+2
+	BEQ	20$
+10$:
+	MOV	R2,-(SP)
+	MOV	R3,-(SP)
+	MOV	R4,-(SP)
+	MOV	R5,-(SP)
+	CLR	CADR
+	MOV	TXPOS,R2
+	MOV	TXPOS+2,R3
+	MOV	R2,CBLK
+	MOV	R3,CBLK+2
+	JSR	PC,@TXGET
+	BCS	15$
+	MOV	R0,CADR
+15$:
+	MOV	(SP)+,R5
+	MOV	(SP)+,R4
+	MOV	(SP)+,R3
+	MOV	(SP)+,R2
+	TST	CADR
+	BNE	20$
+	MOV	#1,TXERR
+	MOV	(SP)+,R1
+	SEC
+	RTS	PC
+20$:
+	MOV	CADR,R1
+	ADD	TXPOS+4,R1
+	MOVB	(R1),R0
+	BIC	#^C377,R0
+	MOV	(SP)+,R1
+	INC	TXPOS+4
+	CMP	TXPOS+4,#512.
+	BLO	30$
+	JSR	PC,NXTBLK
+30$:
+	CLC
+90$:
+	RTS	PC
+
+; Put character R0 in the next column. Clobbers R1.
+	.ENABL	LSB
+EMIT:
+	TST	TXLBUF
+	BEQ	10$
+	MOV	TXWID,R1
+	SUB	TXHSCR,R1
+	BLO	10$
+	CMP	R1,TXCOLS
+	BHIS	10$
+	ADD	TXLBUF,R1
+	MOVB	R0,(R1)
+10$:
+	CMP	TXWID,#32000.
+	BHIS	90$
+	INC	TXWID
+90$:
+	RTS	PC
+
+; Show data byte R0. Clobbers R0, R1.
+	.ENABL	LSB
+PUTCH:
+	INC	TXCHRC
+	CMP	R0,#11
+	BNE	10$
+	MOV	TXWID,R0		; to the next multiple of 8
+	ADD	#8.,R0
+	BIC	#7,R0
+	CMP	R0,#32000.
+	BHI	90$
+	MOV	R0,TXWID
+	BR	90$
+10$:
+	CMP	R0,#14
+	BNE	20$
+	MOV	#'<,R0			; a form feed marker
+	JSR	PC,EMIT
+	MOV	#'F,R0
+	JSR	PC,EMIT
+	MOV	#'F,R0
+	JSR	PC,EMIT
+	MOV	#'>,R0
+	BR	EMIT
+20$:
+	CMP	R0,#40
+	BLO	30$
+	CMP	R0,#176
+	BLOS	40$
+30$:
+	TST	R0			; as the file classifier: a NUL is
+	BNE	31$			; binary; backspace, LF and CR are text
+	INC	TXNULC
+	BR	35$
+31$:
+	CMP	R0,#10
+	BEQ	35$
+	CMP	R0,#12
+	BEQ	35$
+	CMP	R0,#15
+	BEQ	35$
+	INC	TXBADC
+35$:
+	MOV	#MIDDOT,R0
+40$:
+	BR	EMIT
+90$:
+	RTS	PC
+
+	.ENABL	LSB
+TXREC::
+	CLR	TXWID
+	CLR	TXERR
+	CLR	SKIP
+	JSR	PC,ATEND
+	BCC	5$
+	JMP	90$
+5$:
+	CMP	TXRTYP,#TSTM
+	BNE	10$
+	JMP	STREAM
+10$:
+	CMP	TXRTYP,#TFIX
+	BNE	30$
+	MOV	TXRSIZ,R0		; fixed length
+	BGT	12$
+	JMP	80$
+12$:
+	MOV	R0,LEN
+	BIT	#TBLK,TXRATT
+	BEQ	20$
+	CMP	R0,#512.
+	BHI	20$
+	ADD	TXPOS+4,R0
+	CMP	R0,#512.
+	BLOS	20$
+	JSR	PC,NXTBLK		; it would span: it starts the next
+	JSR	PC,ATEND
+	BCC	20$
+	JMP	85$
+20$:
+	BR	60$
+30$:
+	CMP	TXRTYP,#TVAR
+	BEQ	40$
+	CMP	TXRTYP,#TSEQ
+	BNE	80$
+	ADD	#2,SKIP			; the sequence number
+40$:
+	BIT	#1,TXPOS+4		; records start on a word
+	BEQ	45$
+	MOV	#1,R0
+	JSR	PC,ADV
+45$:
+	JSR	PC,ATEND
+	BCS	85$
+	JSR	PC,GETC
+	BCS	85$
+	MOV	R0,R2
+	JSR	PC,GETC
+	BCS	85$
+	SWAB	R0
+	BIS	R2,R0
+	CMP	R0,#-1			; no more records in this block
+	BNE	50$
+	TST	TXPOS+4
+	BEQ	45$
+	JSR	PC,NXTBLK
+	BR	45$
+50$:
+	TST	R0
+	BMI	80$
+	MOV	R0,LEN
+	CMP	TXRTYP,#TSEQ
+	BEQ	60$
+	BIT	#TPRN,TXRATT
+	BEQ	60$
+	ADD	#2,SKIP			; the print control word
+60$:
+	MOV	LEN,PAD
+	BIC	#^C1,PAD
+	TST	TXLBUF
+	BNE	65$
+	MOV	LEN,R0			; only skipping
+	ADD	PAD,R0
+	JSR	PC,ADV
+	CLC
+	RTS	PC
+65$:
+	BIT	#TFTN,TXRATT
+	BEQ	66$
+	INC	SKIP			; the carriage control column
+66$:
+	MOV	LEN,R2
+70$:
+	TST	R2
+	BEQ	75$
+	MOV	TXWID,R0		; past the visible part: skip the rest
+	SUB	TXHSCR,R0
+	BLO	72$
+	CMP	R0,TXCOLS
+	BLO	72$
+	MOV	TXWID,R0
+	ADD	R2,R0
+	BCS	71$
+	CMP	R0,#32000.
+	BLOS	715$
+71$:
+	MOV	#32000.,R0
+715$:
+	MOV	R0,TXWID
+	MOV	R2,R0
+	JSR	PC,ADV
+	BR	75$
+72$:
+	JSR	PC,GETC
+	BCS	75$			; a record cut off by the end of file
+	DEC	R2
+	TST	SKIP
+	BEQ	73$
+	DEC	SKIP
+	BR	70$
+73$:
+	JSR	PC,PUTCH
+	BR	70$
+75$:
+	TST	TXERR
+	BNE	85$
+	MOV	PAD,R0
+	JSR	PC,ADV
+	CLC
+	RTS	PC
+80$:
+	MOV	#2,TXERR		; not a record
+85$:
+	SEC
+90$:
+	RTS	PC
+
+; A stream record: bytes up to LF, VT or FF. CR and NUL are not shown.
+	.ENABL	LSB
+STREAM:
+	CLR	R2			; set once a byte has been read
+10$:
+	JSR	PC,GETC
+	BCS	60$
+	CMP	R0,#12
+	BEQ	70$
+	CMP	R0,#13
+	BEQ	70$
+	CMP	R0,#14
+	BNE	20$
+	JSR	PC,PUTCH
+	BR	70$
+20$:
+	CMP	R0,#15
+	BEQ	30$
+	TST	R0
+	BEQ	10$
+	INC	R2
+	JSR	PC,PUTCH
+	BR	10$
+30$:
+	INC	R2
+	BR	10$
+60$:
+	TST	TXERR
+	BNE	80$
+	TST	R2
+	BNE	70$
+80$:
+	SEC
+	RTS	PC
+70$:
+	CLC
+	RTS	PC
+
+; Add up to R0 records to the index. TXPOS and TXLBUF are kept.
+	.ENABL	LSB
+TXEXT::
+	MOV	R0,EXTN
+	MOV	TXPOS,SAVPOS
+	MOV	TXPOS+2,SAVPOS+2
+	MOV	TXPOS+4,SAVPOS+4
+	MOV	TXLBUF,SAVBUF
+	CLR	TXLBUF
+	MOV	FRPOS,TXPOS
+	MOV	FRPOS+2,TXPOS+2
+	MOV	FRPOS+4,TXPOS+4
+10$:
+	TST	EXTN
+	BEQ	80$
+	TST	TXDONE
+	BNE	80$
+	DEC	EXTN
+	JSR	PC,ATEND
+	BCS	60$
+	MOV	#1,R1			; a checkpoint every STRIDE lines
+	MOV	LOGS,R0
+20$:
+	ASL	R1
+	SOB	R0,20$
+	DEC	R1
+	BIT	R1,FRLNL
+	BNE	40$
+	MOV	FRLNH,R2
+	MOV	FRLNL,R3
+	JSR	PC,LINCK		; R0 = its checkpoint number
+	CMP	R0,NCKP
+	BNE	40$
+	CMP	NCKP,#NCKPS
+	BLO	30$
+	JSR	PC,THIN
+	BR	40$			; line 256*old stride is a checkpoint
+30$:
+	JSR	PC,ADDCK
+40$:
+	MOV	TXPOS,FRPOS
+	MOV	TXPOS+2,FRPOS+2
+	MOV	TXPOS+4,FRPOS+4
+	CMP	NCKP,#NCKPS/2		; after thinning, add the deferred one
+	BNE	50$
+	MOV	FRLNH,R2
+	MOV	FRLNL,R3
+	JSR	PC,LINCK
+	CMP	R0,#NCKPS/2
+	BNE	50$
+	MOV	#1,R1
+	MOV	LOGS,R0
+45$:
+	ASL	R1
+	SOB	R0,45$
+	DEC	R1
+	BIT	R1,FRLNL
+	BNE	50$
+	JSR	PC,ADDCK
+50$:
+	JSR	PC,TXREC
+	BCS	60$
+	ADD	#1,FRLNL
+	ADC	FRLNH
+	MOV	TXPOS,FRPOS
+	MOV	TXPOS+2,FRPOS+2
+	MOV	TXPOS+4,FRPOS+4
+	BR	10$
+60$:
+	CMP	TXERR,#2
+	BNE	65$
+	INC	TXBADF
+65$:
+	INC	TXDONE
+	MOV	FRLNH,TXTOTH
+	MOV	FRLNL,TXTOTL
+80$:
+	MOV	SAVPOS,TXPOS
+	MOV	SAVPOS+2,TXPOS+2
+	MOV	SAVPOS+4,TXPOS+4
+	MOV	SAVBUF,TXLBUF
+	RTS	PC
+
+; R0 = (line R2:R3) / STRIDE, at most 32767. Clobbers R1-R3.
+	.ENABL	LSB
+LINCK:
+	MOV	LOGS,R0
+10$:
+	CLC
+	ROR	R2
+	ROR	R3
+	SOB	R0,10$
+	MOV	R3,R0
+	TST	R2
+	BNE	20$
+	TST	R0
+	BPL	90$
+20$:
+	MOV	#32767.,R0
+90$:
+	RTS	PC
+
+; Append TXPOS as checkpoint NCKP. Clobbers R0.
+	.ENABL	LSB
+ADDCK:
+	MOV	NCKP,R0
+	JSR	PC,CKADR
+	MOV	TXPOS,(R0)+
+	MOV	TXPOS+2,(R0)+
+	MOV	TXPOS+4,(R0)
+	INC	NCKP
+	RTS	PC
+
+; R0 = checkpoint number -> its address.
+	.ENABL	LSB
+CKADR:
+	MOV	R1,-(SP)
+	ASL	R0
+	MOV	R0,R1
+	ASL	R0
+	ADD	R1,R0
+	ADD	#CKPT,R0
+	MOV	(SP)+,R1
+	RTS	PC
+
+; Keep checkpoints 0, 2, 4 ... and double the stride. Clobbers R0-R2.
+	.ENABL	LSB
+THIN:
+	MOV	#CKPT,R0
+	MOV	#CKPT,R1
+	MOV	#NCKPS/2,R2
+10$:
+	MOV	(R1)+,(R0)+
+	MOV	(R1)+,(R0)+
+	MOV	(R1)+,(R0)+
+	ADD	#6,R1
+	SOB	R2,10$
+	MOV	#NCKPS/2,NCKP
+	INC	LOGS
+	RTS	PC
+
+; R0 = the ring entry for line R2:R3.
+	.ENABL	LSB
+RNGAD:
+	MOV	R1,-(SP)
+	MOV	R3,R0
+	BIC	#^C<NRING-1>,R0
+	ASL	R0			; * 10
+	MOV	R0,R1
+	ASL	R0
+	ASL	R0
+	ADD	R1,R0
+	ADD	#RING,R0
+	MOV	(SP)+,R1
+	RTS	PC
+
+	.ENABL	LSB
+TXNOTE::
+	JSR	PC,RNGAD
+	MOV	R2,(R0)+
+	MOV	R3,(R0)+
+	MOV	TXPOS,(R0)+
+	MOV	TXPOS+2,(R0)+
+	MOV	TXPOS+4,(R0)
+	RTS	PC
+
+	.ENABL	LSB
+TXSEEK::
+	MOV	R2,LINH
+	MOV	R3,LINL
+10$:				; index up to the line
+	TST	TXDONE
+	BNE	30$
+	CMP	LINH,FRLNH
+	BLO	40$
+	BHI	20$
+	CMP	LINL,FRLNL
+	BLO	40$
+20$:
+	MOV	#64.,R0
+	JSR	PC,TXEXT
+	BR	10$
+30$:
+	CMP	LINH,TXTOTH
+	BLO	40$
+	BHI	35$
+	CMP	LINL,TXTOTL
+	BLO	40$
+35$:
+	MOV	FRPOS,TXPOS
+	MOV	FRPOS+2,TXPOS+2
+	MOV	FRPOS+4,TXPOS+4
+	SEC
+	RTS	PC
+40$:
+	MOV	LINH,R2
+	MOV	LINL,R3
+	JSR	PC,RNGAD
+	CMP	(R0)+,R2
+	BNE	50$
+	CMP	(R0)+,R3
+	BNE	50$
+	MOV	(R0)+,TXPOS
+	MOV	(R0)+,TXPOS+2
+	MOV	(R0),TXPOS+4
+	CLC
+	RTS	PC
+50$:
+	JSR	PC,LINCK
+	CMP	R0,NCKP
+	BLO	60$
+	MOV	NCKP,R0
+	DEC	R0
+60$:
+	JSR	PC,FROMCK
+70$:
+	CMP	CURH,LINH
+	BNE	75$
+	CMP	CURL,LINL
+	BEQ	80$
+75$:
+	JSR	PC,STEP
+	BCC	70$
+	RTS	PC
+80$:
+	MOV	CURH,R2
+	MOV	CURL,R3
+	JSR	PC,TXNOTE
+	CLC
+	RTS	PC
+
+; TXPOS and CURH:CURL from checkpoint R0. Clobbers R0, R1.
+	.ENABL	LSB
+FROMCK:
+	CLR	CURH
+	MOV	R0,CURL
+	MOV	LOGS,R1
+10$:
+	ASL	CURL
+	ROL	CURH
+	SOB	R1,10$
+	JSR	PC,CKADR
+	MOV	(R0)+,TXPOS
+	MOV	(R0)+,TXPOS+2
+	MOV	(R0),TXPOS+4
+	RTS	PC
+
+; Skip one record from line CURH:CURL, noting it in the ring. C as TXREC.
+	.ENABL	LSB
+STEP:
+	MOV	CURH,R2
+	MOV	CURL,R3
+	JSR	PC,TXNOTE
+	MOV	TXLBUF,SAVBUF
+	CLR	TXLBUF
+	JSR	PC,TXREC
+	MOV	SAVBUF,TXLBUF		; MOV leaves the carry alone
+	BCS	90$
+	ADD	#1,CURL
+	ADC	CURH
+	CLC
+90$:
+	RTS	PC
+
+	.ENABL	LSB
+TXBLK::
+	MOV	R2,BLKH
+	MOV	R3,BLKL
+10$:				; index until that block is reached
+	TST	TXDONE
+	BNE	20$
+	CMP	FRPOS,BLKH
+	BHI	20$
+	BLO	15$
+	CMP	FRPOS+2,BLKL
+	BHIS	20$
+15$:
+	MOV	#64.,R0
+	JSR	PC,TXEXT
+	BR	10$
+20$:
+	MOV	NCKP,R4			; the last checkpoint before the block
+30$:
+	DEC	R4
+	BLE	40$
+	MOV	R4,R0
+	JSR	PC,CKADR
+	CMP	(R0),BLKH
+	BHI	30$
+	BLO	40$
+	CMP	2(R0),BLKL
+	BHIS	30$
+40$:
+	CLR	CURH
+	CLR	CURL
+	TST	NCKP
+	BEQ	70$
+	MOV	R4,R0
+	BPL	45$
+	CLR	R0
+45$:
+	JSR	PC,FROMCK
+50$:
+	CMP	TXPOS,BLKH
+	BHI	60$
+	BLO	55$
+	CMP	TXPOS+2,BLKL
+	BHIS	60$
+55$:
+	JSR	PC,STEP
+	BCC	50$
+60$:
+	TST	TXDONE
+	BEQ	70$
+	CMP	CURH,TXTOTH
+	BLO	70$
+	BHI	65$
+	CMP	CURL,TXTOTL
+	BLO	70$
+65$:
+	MOV	TXTOTH,CURH		; past the last line: take it
+	MOV	TXTOTL,CURL
+	MOV	CURH,R0
+	BIS	CURL,R0
+	BEQ	70$
+	SUB	#1,CURL
+	SBC	CURH
+70$:
+	MOV	CURH,R2
+	MOV	CURL,R3
+	JSR	PC,TXSEEK		; position there; keep the number
+	MOV	LINH,R2
+	MOV	LINL,R3
+	RTS	PC
+
+	.ENABL	LSB
+R50W::
+	CMP	R0,#175000
+	BHIS	80$
+	MOV	R0,R3
+	CLR	R2
+	DIV	#1600.,R2		; R2 = first, R3 = rest
+	MOV	R2,R0
+	JSR	PC,40$
+	CLR	R2
+	DIV	#40.,R2
+	MOV	R2,R0
+	JSR	PC,40$
+	MOV	R3,R0
+	JSR	PC,40$
+	CLC
+	RTS	PC
+40$:
+	TST	R0
+	BNE	50$
+	MOVB	#40,(R1)+
+	RTS	PC
+50$:
+	CMP	R0,#26.
+	BHI	60$
+	ADD	#'A-1,R0
+	BR	70$
+60$:
+	CMP	R0,#27.
+	BNE	62$
+	MOV	#'$,R0
+	BR	70$
+62$:
+	CMP	R0,#28.
+	BNE	64$
+	MOV	#'.,R0
+	BR	70$
+64$:
+	CMP	R0,#29.
+	BNE	66$
+	CLR	R0
+	BR	70$
+66$:
+	ADD	#'0-30.,R0
+70$:
+	MOVB	R0,(R1)+
+	RTS	PC
+80$:
+	SEC
+	RTS	PC
+
+	.END

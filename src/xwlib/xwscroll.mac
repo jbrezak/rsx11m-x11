@@ -1,0 +1,628 @@
+; XWSCROL.MAC -- Motif scrollbar: geometry, drawing, hit test and thumb drag.
+;         Reentrant, code only. The caller owns the scroll model and the
+;         blocks. There are two levels. XWSCAL and XWSDRG are the proportional
+;         geometry, on a small parameter block, for a client that draws its
+;         own bar. XWSLAY, XWSDRW, XWSHIT and
+; XWSMOV are the widget: the caller owns a bar block (XS.* offsets from XWS$
+;         in X11.MLB) and the Motif block (XWB$, after XWMPIX and XWMGC); the
+;         bar draws and reports, the client scrolls. Offsets in this file are
+;         decimal (trailing period).
+;
+; XWSCAL  R0 = parameter block. In: track pixels (0), visible entries (2),
+;         total entries (4), top entry (6), minimum thumb pixels (8). Out:
+;         thumb pixels (10), thumb offset in pixels (12), maximum top (14),
+;         thumb travel (16). The thumb is track * visible / total, raised to
+;         the minimum and limited to the track. With nothing to scroll (total
+;         not above visible) the thumb fills the track and the offset, maximum
+;         top and travel are 0. A top past the maximum is treated as the
+;         maximum. Values and products must fit signed word math. Clobbers
+;         R0-R2; R5 is preserved.
+; XWSDRG  R0 = parameter block. In: pixel offset (0), thumb travel (2),
+;         maximum top (4). Out: top entry (6), the offset clamped to 0 through
+;         the travel and scaled to the maximum top (0 when there is no
+;         travel). Clobbers R0; R5 is preserved.
+;
+; A bar wider than it is high is horizontal: XS.W is its length and XS.H its
+; thickness (14), "up" is the left end and "down" the right, and XWSMOV takes
+; the pointer x. XS.TRY is then the track's left. XWSLAY, XWSDRW and XWSHIT
+; handle it by transposing the block and putting it back before they return.
+;
+; The widget bar is XS.W wide (14) and XS.H high from XS.Y: a raised arrow
+; button of XS.AH pixels (14) at each end, and between them a sunken trough
+; holding a raised thumb. The thumb is sized and placed by XWSCAL from the
+; model words XS.VIS, XS.TOT and XS.TOP; with nothing to scroll (XS.TOT not
+; above XS.VIS) there is no thumb. Arrows are drawn in the GC named by XS.AGC,
+; else in the dark shadow. The first nine words of the bar block are an XWSCAL
+; parameter block.
+;
+; XWSLAY  R0 = bar block. Computes the track (XS.TRK, XS.TRY) and the thumb
+;         (XS.TH, XS.TOF, XS.MAX, XS.TRV). Call it after any change to the
+;         model or the geometry and before XWSDRW, XWSHIT or XWSMOV. Clobbers
+;         R0-R2.
+; XWSDRW  R0 = main window descriptor (XWD*), R1 = Motif block, R2 = bar
+;         block. Draws the bar. C set on failure. Clobbers R0-R5.
+; XWSHIT  R0 = bar block, R1 = x, R2 = y of a button press. Returns R0 = the
+;         part: XSPUP or XSPDWN (an arrow: sets XS.PRS, the button is drawn
+;         sunken until XWSREL; the client scrolls one entry),
+;         XSPPGU or XSPPGD (the trough: a page), XSPTHM (the thumb: XS.DRG is
+;         set and the grab offset XS.GRB recorded), or XSPNON. C set if the
+;         point is outside the bar. Clobbers R0.
+; XWSREL  R0 = bar block. A button release: ends a thumb drag and lets go of an
+;         arrow button (clears XS.DRG and XS.PRS). R0 = 1 if the bar needs
+;         redrawing (a button was down), else 0. Clobbers R0.
+; XWSSTP  R0 = bar block, R1 = a part from XWSHIT, or XSPWUP or XSPWDN for a
+;         wheel click. Returns R0 = the signed change of the top entry the
+;         client should apply (and clamp): -1 or +1 for an arrow, -XS.VIS or
+;         +XS.VIS for a page, -3 or +3 for the wheel, 0 for anything else.
+;         Clobbers R0.
+; XWSMOV  R0 = bar block, R1 = pointer y during a thumb drag. Returns R0 = the
+;         new top entry, also stored in XS.TOP. C set if no drag is in
+;         progress. Clobbers R0, R1. The client clears XS.DRG on
+;         ButtonRelease.
+
+	.TITLE	XWSCROL Motif scrollbar
+	.IDENT	/V0.04/
+	.LIBRARY	/SY:[X11]X11.MLB/
+	.MCALL	XWN$, XWB$, XWF$, XWS$
+	XWN$
+	XWB$
+	XWF$
+	XWS$
+
+	.PSECT	XWCODE,I,RO
+	.ENABL	LSB
+XWSCAL::
+	MOV	R5,-(SP)
+	MOV	R0,R5
+	MOV	4(R5),R0
+	SUB	2(R5),R0
+	BHI	10$
+	CLR	R0
+	MOV	R0,14.(R5)		; maximum top
+	MOV	0(R5),R0
+	MOV	R0,10.(R5)		; thumb fills the track
+	CLR	12.(R5)			; offset
+	CLR	16.(R5)			; travel
+	BR	90$
+10$:
+	MOV	R0,14.(R5)		; maximum top = total - visible
+	MOV	0(R5),R0
+	MUL	2(R5),R0
+	DIV	4(R5),R0		; thumb = track * visible / total
+	CMP	R0,8.(R5)
+	BHIS	20$
+	MOV	8.(R5),R0		; at least the minimum
+20$:
+	CMP	R0,0(R5)
+	BLOS	30$
+	MOV	0(R5),R0		; at most the track
+30$:
+	MOV	R0,10.(R5)		; thumb pixels
+	MOV	0(R5),R1
+	SUB	R0,R1
+	MOV	R1,16.(R5)		; travel = track - thumb
+	MOV	6(R5),R2
+	CMP	R2,14.(R5)
+	BLOS	40$
+	MOV	14.(R5),R2		; top limited to the maximum
+40$:
+	TST	14.(R5)
+	BEQ	50$
+	MOV	R1,R0
+	MUL	R2,R0
+	DIV	14.(R5),R0		; offset = travel * top / maximum top
+	BR	60$
+50$:
+	CLR	R0
+60$:
+	MOV	R0,12.(R5)		; thumb offset
+90$:
+	MOV	(SP)+,R5
+	RTS	PC
+
+	.ENABL	LSB
+XWSDRG::
+	MOV	R5,-(SP)
+	MOV	R0,R5
+	MOV	0(R5),R0
+	TST	2(R5)
+	BEQ	20$
+	TST	R0
+	BPL	10$
+	CLR	R0
+10$:
+	CMP	R0,2(R5)
+	BLOS	15$
+	MOV	2(R5),R0		; limited to the travel
+15$:
+	MUL	4(R5),R0
+	DIV	2(R5),R0		; top = offset * maximum top / travel
+	BR	30$
+20$:
+	CLR	R0
+30$:
+	MOV	R0,6(R5)
+90$:
+	MOV	(SP)+,R5
+	RTS	PC
+
+; Exchange x with y and width with height in the bar block at R0. Only MOVs:
+; the carry is kept.
+	.ENABL	LSB
+SWAPXY:
+	MOV	XS.X(R0),-(SP)
+	MOV	XS.Y(R0),XS.X(R0)
+	MOV	(SP)+,XS.Y(R0)
+	MOV	XS.W(R0),-(SP)
+	MOV	XS.H(R0),XS.W(R0)
+	MOV	(SP)+,XS.H(R0)
+	RTS	PC
+
+	.ENABL	LSB
+XWSLAY::
+	CMP	XS.W(R0),XS.H(R0)
+	BLOS	LAYV
+	MOV	R0,-(SP)
+	JSR	PC,SWAPXY
+	JSR	PC,LAYV
+	MOV	(SP)+,R0
+	BR	SWAPXY
+
+	.ENABL	LSB
+LAYV:
+	MOV	R5,-(SP)
+	MOV	R0,R5
+	TST	XS.AH(R5)
+	BNE	10$
+	MOV	#14.,XS.AH(R5)		; the default arrow height
+10$:
+	MOV	XS.H(R5),R0
+	SUB	XS.AH(R5),R0
+	SUB	XS.AH(R5),R0
+	BGT	20$
+	CLR	R0
+20$:
+	MOV	R0,XS.TRK(R5)
+	TST	XS.MIN(R5)
+	BNE	30$
+	MOV	#16.,XS.MIN(R5)		; the default minimum thumb
+30$:
+	MOV	XS.Y(R5),R0
+	ADD	XS.AH(R5),R0
+	MOV	R0,XS.TRY(R5)
+	MOV	R5,R0
+	JSR	PC,XWSCAL
+	MOV	(SP)+,R5
+	RTS	PC
+
+; XWSDRW stack: the frame block for XWFDRW (12 bytes), the PolyFillRectangle
+; parameter block (12) and four rectangles (32); then the saved R0-R5 with the
+; descriptor, the Motif block and the bar block at these offsets. The helpers
+; are entered by JSR, so they see every offset 2 higher.
+SDESC	= 56.
+SMOT	= 58.
+SBAR	= 60.
+
+; A horizontal bar is drawn transposed: bit 15 of XS.GRB (never set by a grab)
+; tells SBOX and SFIL to transpose what they send.
+	.ENABL	LSB
+XWSDRW::
+	CMP	XS.W(R2),XS.H(R2)
+	BLOS	DRWV
+	MOV	R0,-(SP)
+	MOV	R2,R0
+	JSR	PC,SWAPXY
+	MOV	(SP)+,R0
+	BIS	#100000,XS.GRB(R2)
+	JSR	PC,DRWV			; keeps R0-R5 or restores them
+	BIC	#100000,XS.GRB(R2)	; BIC and MOV keep the carry
+	MOV	R0,-(SP)
+	MOV	R2,R0
+	JSR	PC,SWAPXY
+	MOV	(SP)+,R0
+	RTS	PC
+
+	.ENABL	LSB
+DRWV:
+	MOV	R5,-(SP)
+	MOV	R4,-(SP)
+	MOV	R3,-(SP)
+	MOV	R2,-(SP)
+	MOV	R1,-(SP)
+	MOV	R0,-(SP)
+	SUB	#56.,SP
+; the trough color over the track
+	MOV	SBAR(SP),R4
+	MOV	XS.X(R4),24.(SP)
+	MOV	XS.TRY(R4),26.(SP)
+	MOV	XS.W(R4),28.(SP)
+	MOV	XS.TRK(R4),30.(SP)
+	MOV	SMOT(SP),R1
+	ADD	#XB.TRG,R1
+	MOV	#1,R2
+	JSR	PC,SFIL
+	BCS	91$
+; the sunken trough border
+	MOV	SBAR(SP),R4
+	MOV	XS.X(R4),(SP)
+	MOV	XS.TRY(R4),2(SP)
+	MOV	XS.W(R4),4(SP)
+	MOV	XS.TRK(R4),6(SP)
+	MOV	#1,8.(SP)
+	MOV	#XFIN,10.(SP)
+	JSR	PC,SBOX
+	BCS	91$
+	BR	15$
+91$:
+	ADD	#56.,SP
+	MOV	(SP)+,R0
+	MOV	(SP)+,R1
+	MOV	(SP)+,R2
+	MOV	(SP)+,R3
+	MOV	(SP)+,R4
+	MOV	(SP)+,R5
+	SEC
+	RTS	PC
+15$:
+; the thumb, when some entries are out of view
+	MOV	SBAR(SP),R4
+	MOV	XS.TOT(R4),R0
+	CMP	R0,XS.VIS(R4)
+	BLOS	20$
+	MOV	XS.X(R4),(SP)
+	MOV	XS.TRY(R4),R0
+	ADD	XS.TOF(R4),R0
+	MOV	R0,2(SP)
+	MOV	XS.W(R4),4(SP)
+	MOV	XS.TH(R4),6(SP)
+	MOV	#2,8.(SP)
+	MOV	#XFFIL!XFOUT,10.(SP)
+	JSR	PC,SBOX
+	BCS	91$
+20$:
+; the up arrow button and its triangle
+	MOV	SBAR(SP),R4
+	MOV	XS.X(R4),(SP)
+	MOV	XS.Y(R4),2(SP)
+	MOV	XS.W(R4),4(SP)
+	MOV	XS.AH(R4),6(SP)
+	MOV	#2,8.(SP)
+	MOV	#XFFIL!XFOUT,10.(SP)
+	CMP	XS.PRS(R4),#XSPUP
+	BNE	21$
+	MOV	#XFFIL!XFIN,10.(SP)	; held down: sunken
+21$:
+	JSR	PC,SBOX
+	BCS	91$
+	MOV	SBAR(SP),R4
+	MOV	XS.W(R4),R2
+	ASR	R2
+	ADD	XS.X(R4),R2		; centre x
+	MOV	XS.Y(R4),R3
+	ADD	#5.,R3			; top of the triangle
+	CMP	XS.PRS(R4),#XSPUP
+	BNE	22$
+	INC	R2			; a pressed button nudges its triangle
+	INC	R3
+22$:
+	CLR	R4			; pointing up
+	JSR	PC,STRI
+	BCS	91$
+; the down arrow button and its triangle
+	MOV	SBAR(SP),R4
+	MOV	XS.X(R4),(SP)
+	MOV	XS.Y(R4),R0
+	ADD	XS.H(R4),R0
+	SUB	XS.AH(R4),R0
+	MOV	R0,2(SP)
+	MOV	XS.W(R4),4(SP)
+	MOV	XS.AH(R4),6(SP)
+	MOV	#2,8.(SP)
+	MOV	#XFFIL!XFOUT,10.(SP)
+	CMP	XS.PRS(R4),#XSPDWN
+	BNE	23$
+	MOV	#XFFIL!XFIN,10.(SP)	; held down: sunken
+23$:
+	JSR	PC,SBOX
+	BCS	92$
+	MOV	SBAR(SP),R4
+	MOV	XS.W(R4),R2
+	ASR	R2
+	ADD	XS.X(R4),R2
+	MOV	XS.Y(R4),R3
+	ADD	XS.H(R4),R3
+	SUB	XS.AH(R4),R3
+	ADD	#4.,R3
+	CMP	XS.PRS(R4),#XSPDWN
+	BNE	24$
+	INC	R2
+	INC	R3
+24$:
+	MOV	#1,R4			; pointing down
+	JSR	PC,STRI
+	BCS	92$
+	ADD	#56.,SP			; the stack first: ADD changes carry
+	MOV	(SP)+,R0
+	MOV	(SP)+,R1
+	MOV	(SP)+,R2
+	MOV	(SP)+,R3
+	MOV	(SP)+,R4
+	MOV	(SP)+,R5
+	CLC
+	RTS	PC
+92$:
+	ADD	#56.,SP
+	MOV	(SP)+,R0
+	MOV	(SP)+,R1
+	MOV	(SP)+,R2
+	MOV	(SP)+,R3
+	MOV	(SP)+,R4
+	MOV	(SP)+,R5
+	SEC
+	RTS	PC
+
+; Draw the frame block at 2(SP) through XWFDRW.
+	.ENABL	LSB
+SBOX:
+	MOV	SBAR+2(SP),R0
+	TST	XS.GRB(R0)
+	BPL	10$
+	MOV	2(SP),R0		; transpose x, y and width, height
+	MOV	4(SP),2(SP)
+	MOV	R0,4(SP)
+	MOV	6(SP),R0
+	MOV	8.(SP),6(SP)
+	MOV	R0,8.(SP)
+10$:
+	MOV	SDESC+2(SP),R0
+	MOV	SMOT+2(SP),R1
+	MOV	SP,R2
+	ADD	#2,R2
+	CALL	XWFDRW
+	RTS	PC
+
+; Fill R2 rectangles (those at 26(SP) here) with the GC ID pair at R1.
+	.ENABL	LSB
+SFIL:
+	MOV	SBAR+2(SP),R3
+	TST	XS.GRB(R3)
+	BPL	20$
+	MOV	SP,R0
+	ADD	#26.,R0
+	MOV	R2,R4
+10$:
+	MOV	(R0),R3			; x and y
+	MOV	2(R0),(R0)+
+	MOV	R3,(R0)+
+	MOV	(R0),R3			; width and height
+	MOV	2(R0),(R0)+
+	MOV	R3,(R0)+
+	SOB	R4,10$
+20$:
+	MOV	SDESC+2(SP),R3
+	MOV	XWDWIN(R3),14.(SP)
+	MOV	XWDWIN+2(R3),16.(SP)
+	MOV	(R1)+,18.(SP)
+	MOV	(R1),20.(SP)
+	MOV	SP,R0
+	ADD	#26.,R0
+	MOV	R0,22.(SP)
+	MOV	R2,24.(SP)
+	MOV	XWDOBF(R3),R0
+	MOV	SP,R1
+	ADD	#14.,R1
+	CLR	R2
+	CALL	XPFREC
+	MOV	SDESC+2(SP),R2
+	JSR	PC,@XWDWR(R2)
+	RTS	PC
+
+; A four-row arrow triangle: R2 = centre x, R3 = top y, R4 = 0 up or 1 down.
+; The rows are 1, 3, 5 and 7 pixels wide (7 first when pointing down).
+	.ENABL	LSB
+STRI:
+	CLR	R5
+	MOV	SP,R1
+	ADD	#26.,R1
+10$:
+	MOV	R5,R0
+	TST	R4
+	BEQ	15$
+	MOV	#3,R0
+	SUB	R5,R0
+15$:
+	MOV	R2,(R1)
+	SUB	R0,(R1)+		; x = centre less the half width
+	MOV	R3,(R1)
+	ADD	R5,(R1)+		; y = top plus the row
+	ASL	R0
+	INC	R0
+	MOV	R0,(R1)+		; width
+	MOV	#1,(R1)+		; height
+	INC	R5
+	CMP	R5,#4
+	BLO	10$
+	MOV	SBAR+2(SP),R4
+	MOV	XS.AGC(R4),R0
+	BIS	XS.AGC+2(R4),R0
+	BNE	20$
+	MOV	SMOT+2(SP),R1
+	ADD	#XB.BSG,R1
+	BR	30$
+20$:
+	MOV	R4,R1
+	ADD	#XS.AGC,R1
+30$:
+	MOV	#4,R2
+	JMP	SFIL
+
+	.ENABL	LSB
+XWSHIT::
+	CMP	XS.W(R0),XS.H(R0)
+	BLOS	HITV
+	MOV	R0,-(SP)
+	JSR	PC,SWAPXY
+	MOV	R1,-(SP)		; and the point
+	MOV	R2,R1
+	MOV	(SP)+,R2
+	JSR	PC,HITV
+	MOV	R1,-(SP)		; MOVs keep the carry
+	MOV	R2,R1
+	MOV	(SP)+,R2
+	MOV	R0,-(SP)
+	MOV	2(SP),R0
+	JSR	PC,SWAPXY
+	MOV	(SP)+,R0
+	BCS	10$
+	TST	(SP)+			; clears the carry
+	RTS	PC
+10$:
+	TST	(SP)+
+	SEC
+	RTS	PC
+
+	.ENABL	LSB
+HITV:
+	MOV	R5,-(SP)
+	MOV	R0,R5
+	CMP	R1,XS.X(R5)
+	BLO	80$
+	MOV	XS.X(R5),R0
+	ADD	XS.W(R5),R0
+	CMP	R1,R0
+	BHIS	80$
+	CMP	R2,XS.Y(R5)
+	BLO	80$
+	MOV	XS.Y(R5),R0
+	ADD	XS.H(R5),R0
+	CMP	R2,R0
+	BHIS	80$
+	CMP	R2,XS.TRY(R5)
+	BHIS	10$
+	MOV	#XSPUP,R0
+	MOV	R0,XS.PRS(R5)		; the button is held down
+	BR	85$
+10$:
+	MOV	XS.TRY(R5),R0
+	ADD	XS.TRK(R5),R0
+	CMP	R2,R0
+	BLO	20$
+	MOV	#XSPDWN,R0
+	MOV	R0,XS.PRS(R5)
+	BR	85$
+20$:
+	MOV	XS.TOT(R5),R0
+	CMP	R0,XS.VIS(R5)
+	BHI	30$
+	CLR	R0			; nothing to scroll
+	BR	85$
+30$:
+	MOV	XS.TRY(R5),R0
+	ADD	XS.TOF(R5),R0		; the top of the thumb
+	CMP	R2,R0
+	BHIS	40$
+	MOV	#XSPPGU,R0
+	BR	85$
+40$:
+	ADD	XS.TH(R5),R0		; the bottom of the thumb
+	CMP	R2,R0
+	BLO	50$
+	MOV	#XSPPGD,R0
+	BR	85$
+50$:
+	MOV	R2,R0
+	SUB	XS.TRY(R5),R0
+	SUB	XS.TOF(R5),R0
+	MOV	R0,XS.GRB(R5)		; where the thumb was grabbed
+	MOV	#1,XS.DRG(R5)
+	MOV	#XSPTHM,R0
+85$:
+	CLC
+	BR	90$
+80$:
+	CLR	R0
+	SEC
+90$:
+	MOV	(SP)+,R5
+	RTS	PC
+
+	.ENABL	LSB
+XWSMOV::
+	MOV	R5,-(SP)
+	MOV	R0,R5
+	TST	XS.DRG(R5)
+	BEQ	80$
+	SUB	#8.,SP
+	MOV	R1,R0
+	SUB	XS.TRY(R5),R0
+	SUB	XS.GRB(R5),R0		; the thumb's top, from the pointer and the grab
+	MOV	R0,(SP)
+	MOV	XS.TRV(R5),2(SP)
+	MOV	XS.MAX(R5),4(SP)
+	MOV	SP,R0
+	JSR	PC,XWSDRG
+	MOV	6(SP),R0
+	MOV	R0,XS.TOP(R5)
+	ADD	#8.,SP
+	CLC
+	BR	90$
+80$:
+	SEC
+90$:
+	MOV	(SP)+,R5
+	RTS	PC
+
+	.ENABL	LSB
+XWSREL::
+	MOV	XS.PRS(R0),-(SP)
+	BIS	XS.DRG(R0),(SP)		; was anything held?
+	CLR	XS.PRS(R0)
+	CLR	XS.DRG(R0)
+	MOV	(SP)+,R0
+	BEQ	90$
+	MOV	#1,R0
+90$:
+	RTS	PC
+
+	.ENABL	LSB
+XWSSTP::
+	MOV	R5,-(SP)
+	MOV	R0,R5
+	MOV	R1,R0
+	CMP	R0,#XSPUP
+	BNE	10$
+	MOV	#-1,R0
+	BR	90$
+10$:
+	CMP	R0,#XSPDWN
+	BNE	20$
+	MOV	#1,R0
+	BR	90$
+20$:
+	CMP	R0,#XSPPGU
+	BNE	30$
+	MOV	XS.VIS(R5),R0
+	NEG	R0
+	BR	90$
+30$:
+	CMP	R0,#XSPPGD
+	BNE	40$
+	MOV	XS.VIS(R5),R0
+	BR	90$
+40$:
+	CMP	R0,#XSPWUP
+	BNE	50$
+	MOV	#-3,R0
+	BR	90$
+50$:
+	CMP	R0,#XSPWDN
+	BNE	60$
+	MOV	#3,R0
+	BR	90$
+60$:
+	CLR	R0
+90$:
+	MOV	(SP)+,R5
+	RTS	PC
+
+	.END

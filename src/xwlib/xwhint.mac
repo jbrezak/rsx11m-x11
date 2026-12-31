@@ -1,0 +1,49 @@
+; XWHINT.MAC -- Window manager hints for dialogs.  Reentrant, code only.
+;
+; XWMWMH  R0 = window descriptor (XWDWIN, XWDOBF, XWDWR), R1, R2 = the atom
+;         _MOTIF_WM_HINTS, low and high.  Sets the property on the window:
+;         a title and border, and move as the only function, so there are no
+;         resize, minimize, maximize or close buttons.  Call it before the
+;         window is mapped.  C set if the write fails.  Clobbers R0-R4.
+
+	.TITLE	XWHINT dialog window hints
+	.IDENT	/V0.01/
+	.LIBRARY	/SY:[X11]X11.MLB/
+	.MCALL	XWN$
+	XWN$
+	.PSECT	XWCODE,I,RO
+
+	.ENABL	LSB
+XWMWMH::
+	MOV	R5,-(SP)
+	MOV	R0,R5
+	MOV	XWDOBF(R5),R0
+	MOV	#18.,(R0)+		; ChangeProperty, replace
+	MOV	#11.,(R0)+
+	MOV	XWDWIN(R5),(R0)+
+	MOV	XWDWIN+2(R5),(R0)+
+	MOV	R1,(R0)+		; the property
+	MOV	R2,(R0)+
+	MOV	R1,(R0)+		; its type is the same atom
+	MOV	R2,(R0)+
+	MOV	#32.,(R0)+		; format
+	CLR	(R0)+
+	MOV	#5,(R0)+		; five items
+	CLR	(R0)+
+	MOV	#3,(R0)+		; functions and decorations are given
+	CLR	(R0)+
+	MOV	#4,(R0)+		; functions: move
+	CLR	(R0)+
+	MOV	#10.,(R0)+		; decorations: border and title
+	CLR	(R0)+
+	MOV	#4,R1			; input mode and status: none
+10$:
+	CLR	(R0)+
+	SOB	R1,10$
+	MOV	XWDOBF(R5),R0
+	MOV	#44.,R1
+	JSR	PC,@XWDWR(R5)
+	MOV	(SP)+,R5		; (MOV keeps C)
+	RTS	PC
+
+	.END

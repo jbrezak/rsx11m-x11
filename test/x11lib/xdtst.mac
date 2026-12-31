@@ -1,0 +1,254 @@
+; XDTST.MAC -- Exercise the X11RES read-only data: XGETD (copy-out through
+; MSDS$) and XRMCQ (the standard color names).  Linked against the
+; supervisor library (RESSUP=X11RES).  Each stage sets STAGE; a failure
+; prints it with the values that were seen.
+;   1-2  items 0 and 1 are copied whole, the length is returned
+;   3    a bad item gives C and R0 = 1
+;   4    a destination that is one byte short gives C and R0 = 2
+;   5    the supervisor mapping is the same after every call
+;   6    R1-R5 are preserved by XGETD and R3-R5 by XRMCQ
+;   7-8  XRMCQ sets the instance and class pointers, foreground and
+;        background
+;   9    XRMCQ with a bad index gives C
+
+	.TITLE	XDTST X11RES data test
+	.IDENT	/V0.01/
+	.LIBRARY	/LB:[1,1]BQTMAC/
+	.MCALL	.MSG, EXIT$S, MSDS$S
+
+	.PSECT	TSTDAT,D,RW
+STAGE:	.WORD	0
+DBG1:	.WORD	0
+DBG2:	.WORD	0
+MAP0:	.WORD	0
+BLK:	.BLKW	6
+BUF:	.BLKB	32.
+SFG:	.ASCIZ	/foreground/
+	.ASCIZ	/Foreground/
+SBG:	.ASCIZ	/background/
+	.ASCIZ	/Background/
+	.EVEN
+
+	.PSECT	TSTCOD,I,RO
+	.ENABL	LSB
+START:
+	MSDS$S	#100000
+	MOV	@#$DSW,MAP0		; the mapping before any call
+	CALL	T1
+	BCS	80$
+	CALL	T2
+	BCS	80$
+	CALL	T3
+	BCS	80$
+	.MSG	<"XDTST: library data passed">
+	BR	90$
+80$:
+	.MSG	<"XDTST: stage %D failed R1=%O R2=%O">,<STAGE,DBG1,DBG2>
+90$:
+	EXIT$S
+
+; Fail: R1 and R2 are shown.
+	.ENABL	LSB
+FAIL:
+	MOV	R1,DBG1
+	MOV	R2,DBG2
+	SEC
+	RTS	PC
+
+; Compare 22 bytes at R0 with those at R1; Z set when equal.
+	.ENABL	LSB
+CMP22:
+	MOV	#22.,R2
+10$:
+	CMPB	(R0)+,(R1)+
+	BNE	20$
+	SOB	R2,10$
+20$:
+	RTS	PC
+
+; Stage 5 helper: the mapping must be the one at the start.
+	.ENABL	LSB
+MAPCK:
+	MSDS$S	#100000
+	MOV	@#$DSW,R1
+	CMP	R1,MAP0
+	BEQ	10$
+	MOV	MAP0,R2
+	JMP	FAIL
+10$:
+	CLC
+	RTS	PC
+
+; Stages 1, 2: whole items.
+	.ENABL	LSB
+T1:
+	MOV	#1,STAGE
+	CLR	R0
+	MOV	#BUF,R1
+	MOV	#32.,R2
+	CALL	XGETD
+	BCC	10$
+	MOV	R0,R1
+	JMP	FAIL
+10$:
+	CMP	R0,#22.
+	BEQ	20$
+	MOV	R0,R1
+	JMP	FAIL
+20$:
+	MOV	#BUF,R0
+	MOV	#SFG,R1
+	CALL	CMP22
+	BEQ	30$
+	CLR	R1
+	JMP	FAIL
+30$:
+	MOV	#2,STAGE
+	MOV	#1,R0
+	MOV	#BUF,R1
+	MOV	#32.,R2
+	CALL	XGETD
+	BCS	40$
+	CMP	R0,#22.
+	BNE	40$
+	MOV	#BUF,R0
+	MOV	#SBG,R1
+	CALL	CMP22
+	BEQ	50$
+40$:
+	MOV	R0,R1
+	JMP	FAIL
+50$:
+	MOV	#5,STAGE
+	JMP	MAPCK
+
+; Stages 3, 4, 6.
+	.ENABL	LSB
+T3:
+	MOV	#3,STAGE
+	MOV	#2,R0
+	MOV	#BUF,R1
+	MOV	#32.,R2
+	CALL	XGETD
+	BCC	10$
+	CMP	R0,#1
+	BEQ	20$
+10$:
+	MOV	R0,R1
+	JMP	FAIL
+20$:
+	MOV	#4,STAGE
+	CLR	R0
+	MOV	#BUF,R1
+	MOV	#21.,R2
+	CALL	XGETD
+	BCC	30$
+	CMP	R0,#2
+	BEQ	40$
+30$:
+	MOV	R0,R1
+	JMP	FAIL
+40$:
+	MOV	#5,STAGE
+	CALL	MAPCK
+	BCS	99$
+	MOV	#6,STAGE
+	MOV	#1,R1
+	MOV	#2,R2
+	MOV	#3,R3
+	MOV	#4,R4
+	MOV	#5,R5
+	CLR	R0
+	MOV	#BUF,R1
+	MOV	#32.,R2
+	CALL	XGETD
+	CMP	R1,#BUF
+	BNE	50$
+	CMP	R2,#32.
+	BNE	50$
+	CMP	R3,#3
+	BNE	50$
+	CMP	R4,#4
+	BNE	50$
+	CMP	R5,#5
+	BEQ	60$
+50$:
+	MOV	R3,R2
+	JMP	FAIL
+60$:
+	CLC
+99$:
+	RTS	PC
+
+; Stages 7, 8, 9: XRMCQ.
+	.ENABL	LSB
+T2:
+	MOV	#7,STAGE
+	CLR	R1
+	CALL	CQ
+	BCS	99$
+	MOV	#BUF,R0
+	MOV	#SFG,R1
+	CALL	CMP22
+	BEQ	10$
+	CLR	R1
+	JMP	FAIL
+10$:
+	MOV	#8.,STAGE
+	MOV	#1,R1
+	CALL	CQ
+	BCS	99$
+	MOV	#BUF,R0
+	MOV	#SBG,R1
+	CALL	CMP22
+	BEQ	20$
+	MOV	#1,R1
+	JMP	FAIL
+20$:
+	MOV	#9.,STAGE
+	MOV	#BLK,R0
+	MOV	#2,R1
+	MOV	#BUF,R2
+	CALL	XRMCQ
+	BCS	30$
+	CLR	R1
+	JMP	FAIL
+30$:
+	CLC
+99$:
+	RTS	PC
+
+; XRMCQ for index R1 into BLK and BUF; check the two pointers.
+	.ENABL	LSB
+CQ:
+	CLR	BLK+8.
+	CLR	BLK+10.
+	MOV	#BLK,R0
+	MOV	#BUF,R2
+	MOV	#3,R3
+	MOV	#4,R4
+	MOV	#5,R5
+	CALL	XRMCQ
+	BCC	10$
+	MOV	R0,R1
+	JMP	FAIL
+10$:
+	CMP	R3,#3
+	BNE	20$
+	CMP	R4,#4
+	BNE	20$
+	CMP	R5,#5
+	BNE	20$
+	CMP	BLK+8.,#BUF
+	BNE	20$
+	CMP	BLK+10.,#BUF+11.
+	BEQ	30$
+20$:
+	MOV	BLK+8.,R1
+	MOV	BLK+10.,R2
+	JMP	FAIL
+30$:
+	CALL	MAPCK
+	RTS	PC
+
+	.END	START

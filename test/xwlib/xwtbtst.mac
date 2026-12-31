@@ -1,0 +1,682 @@
+; XWTBTST.MAC -- Test client for the property sheet widgets: a dialog (XWDLG)
+; with a tab view (XWTAB) of three pages of items (XWITM): Time (labels and
+; value fields), Protection (four groups of Read, Write, Extend and Delete
+; check marks) and Attributes. A click on a tab, or Left and Right, changes the
+; tab and prints "XWTBTST: tab N"; a click on a live check mark prints
+; "XWTBTST: action N". OK, Return (OK), Cancel, Escape and the window close
+; (Cancel) end the task with "XWTBTST: result B tab T prot P" (B 1 OK, 2
+; Cancel;
+; P the 16 Protection check states, System Read in bit 0, as an octal word).
+; Needs an X server (test/xwlib/xwtbtst.py). The font is the 6 x 13 "fixed".
+
+	.TITLE	XWTBTST property sheet test
+	.IDENT	/V0.01/
+	.LIBRARY	/LB:[1,1]BQTMAC/
+	.MCALL	.MSG, QIOW$S, ALUN$S, EXIT$S, WTSE$S, CLEF$S
+	.MCALL	TLON$S
+	.MCALL	DIR$
+
+	.LIBRARY	/SY:[X11]X11.MLB/
+	.MCALL	X11EV$, X11KY$, X11WM$, XWN$, XWB$, XWQ$, XWG$, XWK$, XWP$, XWV$
+	.MCALL	X11OPN$, X11SND$, X11SYA$, X11POL$
+	X11EV$
+	X11KY$
+	X11WM$
+	XWN$
+	XWB$
+	XWQ$
+	XWG$
+	XWK$
+	XWP$
+	XWV$
+
+TCPLUN	= 1
+TCPEFN	= 1
+TILUN	== 3
+TIEFN	== 5.
+REPLYL	= 4096.
+OUTLEN	= 512.
+TABW	= 300.			; the page area
+TABH	= 126.
+KSLEFT	= ^X0FF51		; the Left and Right keysyms
+KSRGHT	= ^X0FF53
+
+	.PSECT	XDATA,D,RW
+IOSB:	.BLKW	2
+SENDLEN:
+	.WORD	0
+ENDPT:	.BLKB	6
+DPYLEN:	.WORD	0
+DPYBUF:	.BLKB	64.
+REPLY:	.BLKB	REPLYL
+OUTBUF:	.BLKB	OUTLEN
+STAGE:	.WORD	0
+XFAIL:	.WORD	0
+CLOSEF:	.WORD	0
+RESULT:	.WORD	0
+XERR:	.WORD	0
+XOP:	.WORD	0
+XPOS:	.WORD	0
+YPOS:	.WORD	0
+TMP:	.WORD	0
+ACT:	.WORD	0
+EVT:	.WORD	0
+KPRM:	.BLKB	2
+KEYCODE:
+	.BLKB	248.
+
+; The main window descriptor.
+XWD:	.WORD	0,0			; root window (out)
+	.WORD	SENDREQ,READX		; write and read entries
+	.WORD	REPLY,REPLYL		; reply buffer and capacity
+	.WORD	0,0			; property atom
+	.WORD	0,0			; colormap (out)
+	.WORD	0,0			; black pixel (out)
+	.WORD	0,0			; white pixel (out)
+	.WORD	0,0			; window ID (out)
+	.WORD	0,0			; GC ID (out)
+	.WORD	0,0,0,0,0		; ID base, ID mask, next index
+	.WORD	OUTBUF,OUTLEN		; request buffer and size
+	.WORD	XWNDEL			; flags: WM_DELETE_WINDOW
+	.WORD	RESNAM,RESCLS		; instance and class names
+	.WORD	TITLE,TITLEL		; WM_NAME
+	.WORD	COMMAND,8.		; WM_COMMAND
+	.WORD	0,0			; WM_CLIENT_MACHINE (none)
+	.WORD	40.,40.,240.,100.,0	; x, y, width, height, border
+	.WORD	XHPMIN!XHPMAX!XHPBAS	; size-hint flags
+	.WORD	240.,100.,240.,100.	; minimum and maximum size
+	.WORD	0,0,240.,100.		; resize increments and base size
+	.WORD	XMSCAL,0		; event mask
+	.WORD	REPLY,0			; setup reply (length out)
+	.BLKW	<XWDFNM-XWDQRY>/2	; frame internals, keycode range
+	.WORD	FONTNM,FONTNL		; font name
+	.BLKW	<XWDSIZ-XWDFNM-4>/2	; font ID (out)
+	.IF	NE,<.-XWD-XWDSIZ>
+	.ERROR	; XWD size does not match XWDSIZ
+	.ENDC
+KEYMIN	= XWD+XWDKMN
+KEYMAX	= XWD+XWDKMX
+; The dialog shell's descriptor: XWPOPN copies the connection from XWD.
+POPD:	.BLKB	XWDSIZ
+XWBLK:	.BLKW	XB.SIZ/2
+DLG:	.BLKB	XK.SIZ
+TABB:	.BLKB	XTV.SIZ
+
+; One check mark: x, y, label, length, action id, initial state.
+	.MACRO	CHK	X,Y,TXT,LEN,ID,ON
+	.WORD	XPKCHK,X,Y,0,0,TXT,LEN,<ID*256.>!ON
+	.ENDM
+; A label, and a value field beside it.
+	.MACRO	ROW	Y,LT,LL,VT,VL
+	.WORD	XPKLBL,0,Y+3,0,0,LT,LL,0
+	.WORD	XPKVAL,80.,Y,0,0,VT,VL,0
+	.ENDM
+; One protection group: its frame and the four check marks.
+	.MACRO	GRP	X,TXT,LEN,ID
+	.WORD	XPKGRP,X,0,66.,84.,TXT,LEN,0
+	CHK	X+8.,18.,SRD,4,ID+1,XPFON
+	CHK	X+8.,34.,SWR,5,ID+2,XPFON
+	CHK	X+8.,50.,SEX,6,ID+3,XPFON
+	CHK	X+8.,66.,SDL,6,ID+4,XPFON
+	.ENDM
+
+; The pages: item count, table, size (out), focus, width routine, line height
+; and ascent.
+PAGE1:	.WORD	8.,ITEMS1,0,0,0,TWID,14.,11.
+PAGE2:	.WORD	20.,ITEMS2,0,0,0,TWID,14.,11.
+PAGE3:	.WORD	8.,ITEMS3,0,0,0,TWID,14.,11.
+PGS:	.WORD	PAGE1,PAGE2,PAGE3
+LBLS:	.WORD	TB1,4,TB2,10.,TB3,10.
+ITEMS1:
+	ROW	0.,S1,7,V1,20.
+	ROW	22.,S2,8.,V2,20.
+	ROW	44.,S3,7,V3,20.
+	ROW	66.,S4,6,V4,4
+ITEMS2:
+	GRP	0.,GS,6,0
+	GRP	70.,GO,5,4
+	GRP	140.,GG,5,8.
+	GRP	210.,GW,5,12.
+ITEMS3:
+	ROW	0.,A1,13.,B1,8.
+	ROW	22.,A2,11.,B2,3
+	ROW	44.,A3,9.,B3,9.
+	CHK	0.,68.,A4,10.,20.,0
+	.WORD	XPKCHK,0,86.,0,0,A5,17.,XPFON!XPFRO
+
+SRD:	.ASCII	/Read/
+SWR:	.ASCII	/Write/
+SEX:	.ASCII	/Extend/
+SDL:	.ASCII	/Delete/
+GS:	.ASCII	/System/
+GO:	.ASCII	/Owner/
+GG:	.ASCII	/Group/
+GW:	.ASCII	/World/
+S1:	.ASCII	/Created/
+S2:	.ASCII	/Modified/
+S3:	.ASCII	/Expires/
+S4:	.ASCII	/Backup/
+V1:	.ASCII	/06-DEC-2026 12:00:00/
+V2:	.ASCII	/07-DEC-2026 09:30:15/
+V3:	.ASCII	/31-DEC-2027 00:00:00/
+V4:	.ASCII	/None/
+A1:	.ASCII	/Record format/
+A2:	.ASCII	/Record size/
+A3:	.ASCII	/Allocated/
+A4:	.ASCII	/Contiguous/
+A5:	.ASCII	/Marked for delete/
+B1:	.ASCII	/Variable/
+B2:	.ASCII	/512/
+B3:	.ASCII	/40 blocks/
+TB1:	.ASCII	/Time/
+TB2:	.ASCII	/Protection/
+TB3:	.ASCII	/Attributes/
+TTLD:	.ASCII	/Properties/
+TTLDL	=.-TTLD
+LOK:	.ASCII	/OK/
+LCAN:	.ASCII	/Cancel/
+	.EVEN
+
+	.PSECT	XTEXT,D,RO
+RESNAM:	.ASCIZ	/xwtbtst/
+RESCLS:	.ASCIZ	/XWtbtst/
+	.EVEN
+DPYNAM:	.ASCII	/DECW$DISPLAY/
+DPNML	=.-DPYNAM
+	.EVEN
+SETUP:	.BYTE	'l,0,11.,0,0,0,0,0,0,0,0,0
+TITLE:	.ASCII	/XWTBTST/
+TITLEL	=.-TITLE
+COMMAND:
+	.ASCII	/XWTBTST/
+	.BYTE	0
+FONTNM:	.ASCII	/fixed/
+FONTNL	=.-FONTNM
+	.EVEN
+
+	.PSECT	XCODE,I,RO
+	.ENABL	LSB
+START::
+	ALUN$S	#TILUN,#"TI
+	ALUN$S	#TCPLUN,#"TC
+	JSR	PC,OPENX
+	BCC	10$
+	JMP	90$
+10$:
+	MOV	#70.,STAGE
+	MOV	#XWD,R0
+	CALL	XWNSET
+	BCC	15$
+	MOV	R0,STAGE
+	JMP	90$
+15$:
+	MOV	#75.,STAGE
+	MOV	#XWD,R0
+	MOV	#XWBLK,R1
+	CALL	XWMPIX
+	BCC	19$
+	JMP	90$
+19$:
+	MOV	#80.,STAGE
+	MOV	#XWD,R0
+	CALL	XWNWIN
+	BCC	18$
+	MOV	R0,STAGE
+	JMP	90$
+18$:
+	MOV	#XWD,R0
+	MOV	#XWBLK,R1
+	CALL	XWMGC
+	BCC	20$
+	JMP	90$
+20$:
+	MOV	#45.,STAGE
+	JSR	PC,GETKEYS
+	BCC	22$
+	JMP	90$
+22$:
+	MOV	#85.,STAGE
+	JSR	PC,SETDLG
+	BCC	25$
+	JMP	90$
+25$:
+	MOV	#100.,STAGE
+	JSR	PC,SYNCX
+	BCS	90$
+	MOV	#110.,STAGE
+	CALL	XRSTRT
+	BCS	90$
+60$:
+	JSR	PC,POLLX
+	BCS	90$
+	TST	XFAIL
+	BNE	90$
+	TST	CLOSEF
+	BNE	80$
+	WTSE$S	#XREFN
+	BR	60$
+80$:
+	MOV	#POPD,R0
+	CALL	XWNEND
+	JSR	PC,PROTMK
+	MOV	R0,TMP
+	MOV	TABB+XTV.SEL,R1
+	MOV	R1,ACT
+	.MSG	<"XWTBTST: result %D tab %D prot %O">,<RESULT,ACT,TMP>
+	MOV	#XWD,R0
+	CALL	XWNEND
+	BR	95$
+90$:
+	.MSG	<"XWTBTST: failed stage %D IOSB %D count %D">,<STAGE,IOSB,IOSB+2.>
+95$:
+	QIOW$S	#IO.CLN,#TCPLUN,#TCPEFN,,#IOSB
+	EXIT$S
+
+; The width routine: R2 = 6 * R1 (the fixed font).
+	.ENABL	LSB
+TWID:
+	MOV	R1,R2
+	ASL	R2
+	ADD	R1,R2
+	ASL	R2
+	RTS	PC
+
+; R0 = the Protection check states: the check marks of page 2 in order,
+; System Read in bit 0 (the group frames are skipped).
+	.ENABL	LSB
+PROTMK:
+	CLR	R0
+	MOV	#ITEMS2+<19.*16.>,R1
+	MOV	#20.,R2
+10$:
+	CMP	XPI.KND(R1),#XPKCHK
+	BNE	20$
+	ASL	R0
+	BIT	#XPFON,XPI.FLG(R1)
+	BEQ	20$
+	INC	R0
+20$:
+	SUB	#16.,R1
+	SOB	R2,10$
+	RTS	PC
+
+; Lay out the dialog and its tab view, create the dialog window over the main
+; window and draw it.
+	.ENABL	LSB
+SETDLG:
+	MOV	#PAGE1,R0
+	JSR	PC,XWILAY
+	MOV	#PAGE2,R0
+	JSR	PC,XWILAY
+	MOV	#PAGE3,R0
+	JSR	PC,XWILAY
+	MOV	#TABB,R0
+	MOV	#XTV.SIZ/2,R1
+5$:
+	CLR	(R0)+
+	SOB	R1,5$
+	MOV	#10.,TABB+XTV.X
+	MOV	#10.,TABB+XTV.Y
+	MOV	#TABW,TABB+XTV.W
+	MOV	#TABH,TABB+XTV.H
+	MOV	#3,TABB+XTV.CNT
+	MOV	#LBLS,TABB+XTV.LBL
+	MOV	#PGS,TABB+XTV.PGS
+	MOV	#TWID,TABB+XTV.WFN
+	MOV	#14.,TABB+XTV.LH
+	MOV	#11.,TABB+XTV.ASC
+	MOV	#TABB,R0
+	JSR	PC,XWVLAY
+	MOV	#DLG,R0
+	MOV	#XK.SIZ/2,R1
+6$:
+	CLR	(R0)+
+	SOB	R1,6$
+	MOV	#XKBOK!XKBCAN,DLG+XK.FLG
+	MOV	#TABW,DLG+XK.BDW
+	MOV	TABB+XTV.TH,DLG+XK.BDH
+	ADD	#TABH,DLG+XK.BDH
+	MOV	#TWID,DLG+XK.WFN
+	MOV	#14.,DLG+XK.LH
+	MOV	#11.,DLG+XK.ASC
+	MOV	#36.,DLG+XK.BTW
+	MOV	#6.,DLG+XK.CHW
+	MOV	#LOK,DLG+XK.TXO
+	MOV	#2,DLG+XK.LNO
+	MOV	#LCAN,DLG+XK.TXC
+	MOV	#6.,DLG+XK.LNC
+	MOV	#TTLD,POPD+XWDTTL
+	MOV	#TTLDL,POPD+XWDTLN
+	MOV	#DLG,R0
+	JSR	PC,XWDLAY
+	BCC	10$
+	RTS	PC
+10$:
+	MOV	#POPD,R5
+	MOV	#60.,XWDX(R5)
+	MOV	#60.,XWDY(R5)
+	MOV	DLG+XK.W,XWDW(R5)
+	MOV	DLG+XK.H,XWDH(R5)
+	CLR	XWDBRD(R5)
+	MOV	#RESNAM,XWDINS(R5)
+	MOV	#RESCLS,XWDCLS(R5)
+	MOV	#COMMAND,XWDCMD(R5)
+	MOV	#8.,XWDCLN(R5)
+	MOV	#XHPPOS!XHPMIN!XHPMAX!XHPBAS,XWDHFL(R5)
+	MOV	DLG+XK.W,XWDMNW(R5)
+	MOV	DLG+XK.H,XWDMNH(R5)
+	MOV	DLG+XK.W,XWDMXW(R5)
+	MOV	DLG+XK.H,XWDMXH(R5)
+	MOV	DLG+XK.W,XWDBW(R5)
+	MOV	DLG+XK.H,XWDBH(R5)
+	MOV	#XMSCAL,XWDEMK(R5)
+	MOV	#XWD,R0			; centred over the main window
+	MOV	#DLG,R1
+	MOV	#POPD,R2
+	CLR	R3
+	CALL	XWGPOS
+	MOV	#XWD,R0
+	MOV	#POPD,R1
+	CALL	XWPOPN
+	BCC	20$
+	MOV	R0,STAGE
+	RTS	PC
+20$:
+	BR	DRAWALL
+
+; Draw the dialog: its separator and buttons, then the tab view.
+	.ENABL	LSB
+DRAWALL:
+	MOV	#POPD,R0
+	MOV	#XWBLK,R1
+	MOV	#DLG,R2
+	CALL	XWDDRW
+	BCS	90$
+	MOV	#POPD,R0
+	MOV	#XWBLK,R1
+	MOV	#TABB,R2
+	CALL	XWVDRW
+90$:
+	RTS	PC
+
+; Transport routines from the X11.MLB macros.
+	X11OPN$	OPENX,12.,XWD+XWDSLN
+	X11SYA$	SYNCX,<"XWTBTST: X connection read failed">
+	X11POL$	POLLX,<"XWTBTST: X connection read failed">
+READX:
+	CALLR	XRREAD
+	X11SND$	SENDREQ,SENDLEN,<"XWTBTST: write IOSB %O got %D want %D">
+
+; Event hook. R0 = the 32-byte packet in REPLY. The dialog window takes the
+; Expose, the close request, the buttons and the keys; an X error is reported.
+	.ENABL	LSB
+EVHOOK:
+	MOV	R0,R1
+	TSTB	(R1)
+	BEQ	30$
+	MOV	#POPD,R0
+	CALL	XWNEVT
+	CMP	R0,#XWAEXP
+	BEQ	40$
+	CMP	R0,#XWACLS
+	BEQ	50$
+	MOVB	REPLY,R0
+	BIC	#^C177,R0
+	CMP	R0,#XEVBPR
+	BEQ	60$
+	CMP	R0,#XEVBRL
+	BEQ	61$
+	CMP	R0,#XEVPMO
+	BEQ	62$
+	CMP	R0,#XEVKPR
+	BEQ	63$
+	RTS	PC
+30$:
+	MOVB	REPLY+1.,XERR
+	BIC	#^C377,XERR
+	MOVB	REPLY+10.,XOP
+	BIC	#^C377,XOP
+	.MSG	<"XWTBTST: X error %D opcode %D">,<XERR,XOP>
+	RTS	PC
+40$:
+	JSR	PC,DRAWALL
+	BCC	66$
+	INC	XFAIL
+	RTS	PC
+50$:
+	MOV	#DLG,R0			; the window manager's close is Escape
+	MOV	#XGKESC,R1
+	CALL	XWDKEY
+	MOV	R0,RESULT
+	INC	CLOSEF
+	RTS	PC
+66$:
+	RTS	PC
+60$:
+	CMPB	REPLY+1.,#1
+	BNE	66$
+	MOV	#XQEDN,EVT
+	BR	70$
+61$:
+	CMPB	REPLY+1.,#1
+	BNE	66$
+	MOV	#XQEUP,EVT
+	BR	70$
+62$:
+	MOV	#XQEMV,EVT
+	BR	70$
+63$:
+	CMP	REPLY+12.,POPD+XWDWIN		; the dialog's window only
+	BNE	66$
+	JSR	PC,KEYEV
+	BR	80$
+70$:
+	CMP	REPLY+12.,POPD+XWDWIN		; the dialog's window only
+	BNE	66$
+	MOV	#REPLY+24.,R0
+	CLR	R1
+	CALL	X11G16
+	MOV	R0,XPOS
+	MOV	#REPLY+26.,R0
+	CLR	R1
+	CALL	X11G16
+	MOV	R0,YPOS
+	TST	EVT
+	BNE	72$
+	MOV	#TABB,R0		; a press: the tabs and the page first
+	MOV	XPOS,R1
+	MOV	YPOS,R2
+	CLR	R3
+	CALL	XWVEVT
+	TST	R0
+	BEQ	72$
+	MOV	R1,ACT
+	CMP	R0,#XVFCHG
+	BNE	71$
+	MOV	TABB+XTV.SEL,TMP
+	.MSG	<"XWTBTST: tab %D">,<TMP>
+	BR	73$
+71$:
+	.MSG	<"XWTBTST: action %D">,<ACT>
+73$:
+	JSR	PC,DRAWALL
+	BCC	90$
+	INC	XFAIL
+	RTS	PC
+72$:
+	MOV	#DLG,R0
+	MOV	XPOS,R1
+	MOV	YPOS,R2
+	MOV	EVT,R3
+	CALL	XWDEVT
+	TST	R1
+	BEQ	80$
+	MOV	R0,-(SP)
+	JSR	PC,DRAWALL
+	BCC	75$
+	INC	XFAIL
+75$:
+	MOV	(SP)+,R0
+80$:
+	TST	R0
+	BEQ	90$
+	MOV	R0,RESULT
+	INC	CLOSEF
+90$:
+	RTS	PC
+
+; A key press for the dialog: R0 = the button it activates, or 0. Left and
+; Right change the tab (class 4 and 5).
+	.ENABL	LSB
+KEYEV:
+	MOVB	REPLY+1.,R0
+	BIC	#^C377,R0
+	CMP	R0,XWD+XWDKMN
+	BLO	80$
+	CMP	R0,XWD+XWDKMX
+	BHI	80$
+	SUB	XWD+XWDKMN,R0
+	ADD	#KEYCODE,R0
+	MOVB	(R0),R1
+	BIC	#^C377,R1
+	BEQ	80$
+	CMP	R1,#5
+	BHI	80$
+	CMP	R1,#3
+	BHI	20$
+	DEC	R1			; 1 Return, 2 Escape, 3 F1 -> XGKRET..XGKHLP
+	MOV	#DLG,R0
+	CALL	XWDKEY
+	RTS	PC
+20$:
+	SUB	#4,R1			; 0 Left, 1 Right
+	MOV	#TABB,R0
+	CALL	XWVKEY
+	TST	R0
+	BEQ	80$
+	MOV	TABB+XTV.SEL,TMP
+	.MSG	<"XWTBTST: tab %D">,<TMP>
+	JSR	PC,DRAWALL
+	BCC	80$
+	INC	XFAIL
+80$:
+	CLR	R0
+	RTS	PC
+
+; Query the server key map and cache the keysyms used by the calculator.
+; Events that arrive before the reply are skipped; the caller redraws.
+	.ENABL	LSB
+GETKEYS:
+	MOV	KEYMIN,R0
+	MOVB	R0,KPRM
+	MOV	KEYMAX,R0
+	SUB	KEYMIN,R0
+	INC	R0
+	MOVB	R0,KPRM+1
+	MOV	#OUTBUF,R0
+	MOV	#KPRM,R1
+	CLR	R2
+	CALL	XGKMAP
+	JSR	PC,SENDREQ
+	BCS	80$
+10$:
+	MOV	#REPLY,R0
+	MOV	#32.,R1
+	JSR	PC,READX
+	BCS	80$
+	MOVB	REPLY,R0
+	BIC	#^C177,R0
+	CMP	R0,#1
+	BEQ	20$
+	TST	R0
+	BEQ	80$
+	BR	10$
+20$:
+	MOV	#REPLY+4.,R0
+	CLR	R1
+	CALL	X11G32
+	TST	R1
+	BNE	80$
+	ASL	R0
+	ASL	R0
+	CMP	R0,#4064.
+	BHI	80$
+	MOV	R0,R1
+	MOV	#REPLY+32.,R0
+	JSR	PC,READX
+	BCS	80$
+	MOV	#KEYCODE,R0
+	MOV	KEYMAX,R1
+	SUB	KEYMIN,R1
+	INC	R1
+30$:
+	TST	R1
+	BEQ	40$
+	MOVB	#^X0FF,(R0)+
+	DEC	R1
+	BR	30$
+40$:
+	MOV	#REPLY,R0
+	MOV	#REPLYL,R1
+	CLR	R2
+	MOV	#KEYCB,R3
+	CALL	X11KMP
+	BCS	80$
+	CLC
+	BR	90$
+80$:
+	SEC
+90$:
+	RTS	PC
+
+; X11KMP callback. R0:R1=first keysym, R2=keycode index. Store the key ID.
+	.ENABL	LSB
+KEYCB:
+	CMP	R2,#248.
+	BHIS	90$
+	MOV	R2,-(SP)
+	JSR	PC,KEYSYM
+	MOV	(SP)+,R1
+	ADD	#KEYCODE,R1
+	MOVB	R0,(R1)
+90$:
+	RTS	PC
+
+; Map the keysym in R0:R1 to a key class in R0 (1 Return, 2 Escape, 3 F1,
+; 4 Left, 5 Right, 0 for any other key).
+	.ENABL	LSB
+KEYSYM:
+	TST	R1
+	BNE	80$
+	CMP	R0,#XKRET
+	BEQ	10$
+	CMP	R0,#XKKPE
+	BEQ	10$
+	CMP	R0,#XKESC
+	BEQ	20$
+	CMP	R0,#XKF1
+	BEQ	30$
+	CMP	R0,#KSLEFT
+	BEQ	40$
+	CMP	R0,#KSRGHT
+	BEQ	50$
+80$:
+	CLR	R0
+	RTS	PC
+10$:
+	MOV	#1,R0
+	RTS	PC
+20$:
+	MOV	#2,R0
+	RTS	PC
+30$:
+	MOV	#3,R0
+	RTS	PC
+40$:
+	MOV	#4,R0
+	RTS	PC
+50$:
+	MOV	#5,R0
+	RTS	PC
+
+	.END	START

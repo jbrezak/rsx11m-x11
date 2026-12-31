@@ -1,0 +1,16 @@
+; vtx.mac -- VT overlay: double-size lines. A child of the VT parser overlay (VTSEG: the VT*.MAC modules), loaded on demand.
+
+	.TITLE	RSXTERM VT double-size overlay
+	.IDENT	/V0.01/
+	.LIBRARY	/LB:[1,1]BQTMAC/
+	SCRSTR	= 80.
+	CELSIZ	= 2
+	ROWBYT	= SCRSTR*CELSIZ
+	HISTROWS= 460.
+	DRDIRT	= 1
+	DRBLNK	= 2
+	SCRMAX	= SCRSTR*45.
+	XGCMASK	= ^X400C
+	XOPOPF	= 45.
+	.INCLUDE	/rtdbl.mac/
+	.END

@@ -1,0 +1,652 @@
+; rtpty.mac -- RSXTERM master side for Phase 1 PTYCOM real-TT ports.
+; System-state routines use the task's D APR5 and PTYCOM at D APR6.
+; TTDRV entry addresses and relocation biases come from live vector tables.
+
+; PDP-11 APR windows and the TTDRV output chain layout in TTODN/STAXL.
+APBLKS	= APRSIZ/BLKSIZ
+KDATA5	= PTBASE-APRSIZ
+KDMAX	= PTBASE+APRSIZ
+TTOPTR	= U.TOP+2
+TTSTAT	= U.TSTA+2
+OBLINK	= 0
+OBCNT	= OBLINK+2
+OBDATA	= OBCNT+2
+TTMINW	= 16.			; TTDRV SF.SMC width minimum
+
+	.PSECT	XDATA,D,RW
+PTOWN:	.WORD	0
+PTGEN:	.WORD	0
+PTICK:	.WORD	0
+PTEXIT::	.WORD	0
+PTFAIL:	.WORD	0
+PTLOGIN:	.WORD	0
+PTDIRT::	.WORD	0
+PTSZIO:	.WORD	0,0
+PTSZPN:	.WORD	0
+PTSZCB::	.BYTE	TC.TTP,T.V2XX
+	.BYTE	TC.WID,0
+	.BYTE	TC.LPP,0
+	.BYTE	TC.COL,0
+	.BYTE	TC.RGS,1		; the terminal supports ReGIS
+PTSZLN	= .-PTSZCB
+; The TT type for the device attributes reply (decTerminalID, DECID 1 to 4:
+; VT220, VT102, VT101, VT100), or, with the default (0), for the conformance
+; level in force: indexes 5 to 7 are levels 1 to 3 (VT102, VT220, VT340). Level 3
+; gives T.V2XX, not T.V3XX: TTDRV tables stop at T.L2XX (TTPHI), so a T.V3XX
+; unit has no cursor positioning and the CLR command no longer clears.
+PTTYTB:	.BYTE	T.V2XX,T.V2XX,T.V102,T.V101,T.V100,T.V102,T.V2XX,T.V2XX
+PTVECQ:	GIN$	GI.VEC,RTVECT,RTVLEN
+RTVECT:	.WORD	0
+RTTCB:	.WORD	$TKTCB
+RTACT:	.WORD	$ACTHD
+RTMAPP:	.WORD	$MPPRO
+RTVLEN	= <.-RTVECT>/2
+
+	.PSECT	XCODE,I,RO
+
+; Read the authenticated source account before selecting another TI.
+; Claim a real TT and start HEL via MCR. Carry reports startup failure.
+	.ENABL	LSB
+STARTP:
+	GIN$S	#GI.UAB,#OUTBUF,#132.,#0,#0
+	BCS	80$
+	GIN$S	#GI.UIC,#UICBUF,#5.
+	BCS	80$
+	TST	UICBUF+GILUIC
+	BEQ	90$
+	DIR$	#PTVECQ
+	BCS	80$
+	SREX$S	#PTAST
+	BCS	80$
+	MOV	#61.,STAGE
+	SWSTK$	10$
+	BR	PTCLAM
+10$:	TST	PTOWN
+	BEQ	90$
+	ALUN$S	#VTLUN,#"TT,VTUNIT
+	BCS	80$
+	CALL	PTINIT
+	BCS	80$
+	.MSG	<"RSXTERM: using TT%O:">,<VTUNIT>
+	JMP	LOGIN
+80$:	MOV	$DSW,VTERROR
+90$:	SEC
+	RTS	PC
+
+; Claim only an online, unowned, logged-off line. Sweep a dead owner
+; before checking closing slots. A reused TCB address retains the claim.
+	.ENABL	LSB
+PTCLAM:
+	TST	RTTCB
+	BEQ	90$
+	TST	RTACT
+	BEQ	90$
+	TST	RTMAPP
+	BEQ	90$
+	; In split I/D, the Executive's KISAR6 alias is the data PAR.
+	CMP	#KINAR6,#KDSAR6
+	BEQ	90$
+	MOV	@RTTCB,R5
+	BEQ	90$
+	MOV	T.UCB(R5),R5
+	BEQ	90$
+	BIT	#U2.LOG,U.CW2(R5)
+	BNE	90$
+	CMP	U.LUIC(R5),UICBUF+GILUIC
+	BNE	90$
+	CMP	PTABI,#PTVERS
+	BNE	90$
+	TST	PTLIVE
+	BEQ	90$
+	MOV	PTIN,R4
+	JSR	PC,PTVCHK
+	BCS	90$
+	MOV	PTOUT,R4
+	JSR	PC,PTVCHK
+	BCS	90$
+	MOV	PTSET,R4
+	JSR	PC,PTVCHK
+	BCS	90$
+	MOV	PTHUP,R4
+	JSR	PC,PTVCHK
+	BCS	90$
+	MOV	PTCNT,R1
+	BEQ	90$
+	CMP	R1,#PTMAX
+	BHI	90$
+	MOV	#PTSLOT,R0
+10$:	MOV	R0,-(SP)
+	MOV	R1,-(SP)
+	JSR	PC,PTREAP
+	MOV	(SP)+,R1
+	MOV	(SP)+,R0
+	MOV	PS.UCB(R0),R5
+	BEQ	40$
+	TST	PS.STA(R0)
+	BNE	40$
+	BITB	#US.OFL,U.ST2(R5)
+	BNE	40$
+	BIT	#U2.LOG,U.CW2(R5)
+	BEQ	40$
+	TST	U.ATT(R5)
+	BNE	40$
+	MOV	@RTTCB,PS.TCB(R0)
+	INC	PS.GEN(R0)
+	MOV	PS.GEN(R0),PTGEN
+	CLR	PS.EVT(R0)
+	MOV	#PTBUSY,PS.STA(R0)
+	MOV	R0,PTOWN
+	MOV	PS.UNI(R0),VTUNIT
+	BIS	#U2.CRT!U2.ESC,U.CW2(R5)
+	BIS	#S3.8BC,U.TSTA+4(R5)	; TC.8BC lives at U.TSTA+4 (TTICH tests 4(R5), R5=>U.TSTA)
+	BICB	#US.CRW!US.DSB,U.STS(R5)
+	BR	90$
+40$:	ADD	#PS.LEN,R0
+	SOB	R1,10$
+	MOV	#1,VTERROR
+90$:	RTS	PC
+
+; R0=slot. Quarantine a line until logout, detach, and terminal tasks
+; have drained. Bound the Executive list scan and fail closed on overflow.
+	.ENABL	LSB
+PTREAP:
+	MOV	PS.UCB(R0),R5
+	BEQ	90$
+	CMP	PS.STA(R0),#PTBUSY
+	BNE	30$
+	MOV	@RTACT,R2
+	MOV	#256.,R1
+10$:	TST	R2
+	BEQ	20$
+	CMP	R2,PS.TCB(R0)
+	BEQ	90$
+	MOV	T.ACTL(R2),R2
+	SOB	R1,10$
+	BR	90$
+20$:	MOV	R0,-(SP)
+	JSR	PC,PTHANG
+	MOV	(SP)+,R0
+	MOV	PS.UCB(R0),R5
+30$:	CMP	PS.STA(R0),#PTCLSG
+	BNE	90$
+	BIT	#U2.LOG,U.CW2(R5)
+	BEQ	90$
+	TST	U.ATT(R5)
+	BNE	90$
+	MOV	@RTACT,R2
+	MOV	#256.,R1
+40$:	TST	R2
+	BEQ	50$
+	CMP	T.UCB(R2),R5
+	BEQ	90$
+	MOV	T.ACTL(R2),R2
+	SOB	R1,40$
+	BR	90$
+50$:	CLR	PS.TCB(R0)
+	CLR	PS.EVT(R0)
+	CLR	PS.STA(R0)
+90$:	RTS	PC
+
+; Validate this task's ownership under SWSTK. R0=slot, R5=real TT UCB.
+	.ENABL	LSB
+PTGET:
+	MOV	PTOWN,R0
+	BEQ	80$
+	CMP	PS.STA(R0),#PTBUSY
+	BNE	80$
+	CMP	PS.GEN(R0),PTGEN
+	BNE	80$
+	CMP	PS.TCB(R0),@RTTCB
+	BNE	80$
+	MOV	PS.UCB(R0),R5
+	BEQ	80$
+	CLC
+	BR	90$
+80$:	SEC
+90$:	RTS	PC
+
+; R1=input byte. TTDRV supplies echo, editing, and real-TT CLI dispatch.
+	.ENABL	LSB
+PTKEY::
+	SWSTK$	90$
+	MOV	R1,R2
+	JSR	PC,PTGET
+	BCS	80$
+	BITB	#US.OFL,U.ST2(R5)
+	BNE	80$
+	MOV	PTIN,R4
+	MOV	PTSET,R3
+	JSR	PC,PTCALL
+80$:	RTS	PC
+90$:	CLC
+	RTS	PC
+
+; R4 is a TTDRV entry point. Carry set rejects odd or unmapped entries.
+	.ENABL	LSB
+PTVCHK:
+	CMP	R4,#KDATA5
+	BLO	80$
+	CMP	R4,#KDMAX
+	BHIS	80$
+	BIT	#1,R4
+	BNE	80$
+	CLC
+	BR	90$
+80$:	SEC
+90$:	RTS	PC
+
+; R4=driver entry, R3=optional TTSET1, R5=real TT UCB, R2=parameter.
+; Follow TELNETD's mapped TTDRV call contract, including interrupt priority.
+	.ENABL	LSB
+PTCALL:
+	JSR	PC,PTVCHK
+	BCS	80$
+	TST	R3
+	BEQ	10$
+	MOV	R4,-(SP)
+	MOV	R3,R4
+	JSR	PC,PTVCHK
+	MOV	(SP)+,R4
+	BCS	80$
+10$:	MOV	RTMAPP,R0
+	MOV	PTBIAS,R1
+	ADD	#U.TSTA,R5
+	MOV	@#KINAR6,-(SP)
+	MOV	@#KDSAR6,-(SP)
+	MOV	@#KDSAR5,-(SP)
+	MFPS	-(SP)
+	MOV	R0,-(SP)
+	MOV	R1,-(SP)
+	MOV	R3,-(SP)
+	ADD	#APBLKS,R1
+	MOV	R1,@#KINAR6
+	MOV	PTDATA,@#KDSAR6
+	MTPS	#TTPRI
+	MOV	2(SP),-(SP)
+	MOV	R4,-(SP)
+	JSR	PC,(R0)
+	MOV	(SP)+,R4
+	BEQ	20$
+	; $MPPRO restored I APR5. Keep TT mapped at D APR6 for TTSET1.
+	MOV	(SP),-(SP)
+	MOV	R4,-(SP)
+	JSR	PC,@6(SP)
+20$:	CMP	(SP)+,(SP)+
+	MOV	(SP)+,R0
+	MOV	(SP)+,@#KDSAR5
+	MOV	(SP)+,@#KDSAR6
+	MOV	(SP)+,@#KINAR6
+	MTPS	R0
+	BR	90$
+80$:	INC	PTFAIL
+90$:	RTS	PC
+
+; The TT type that matches the device attributes this terminal answers with.
+; Out: R0 = the T.Vnnn code. Uses no other register.
+	.ENABL	LSB
+PTTYPE:
+	MOV	DECID,R0
+	BNE	10$
+	MOV	VPLVL,R0
+	ADD	#4,R0
+10$:
+	CMP	R0,#7
+	BLOS	20$
+	MOV	#1,R0			; out of range: VT220
+20$:
+	MOVB	PTTYTB(R0),R0
+	RTS	PC
+
+; Set the terminal type before MCR startup. Publish later geometry changes
+; asynchronously because SF.SMC may wait until the line is idle.
+	.ENABL	LSB
+PTINIT:
+	JSR	PC,PTTYPE
+	MOVB	R0,PTSZCB+1
+	MOV	COLS,R0
+	CMP	R0,#TTMINW
+	BHIS	10$
+	MOV	#TTMINW,R0
+10$:
+	MOVB	R0,PTSZCB+3
+	MOVB	ROWS,PTSZCB+5
+	CLR	PTSZIO
+	CLR	PTSZIO+2
+	QIOW$S	#SF.SMC,#VTLUN,#VTIOEF,,#PTSZIO,,<#PTSZCB,#PTSZLN>
+	BCC	20$
+	.MSG	<"RSXTERM: TT setup DSW %D">,<$DSW>
+	SEC
+	RTS	PC
+20$:
+	TSTB	PTSZIO
+	BMI	30$
+	CMPB	PTSZIO,#IS.SUC
+	BNE	30$
+	CMP	PTSZIO+2,#PTSZLN
+	BEQ	40$
+30$:
+	.MSG	<"RSXTERM: TT setup IOSB %D,%D">,<PTSZIO,PTSZIO+2>
+	SEC
+	RTS	PC
+40$:
+	CLC
+	RTS	PC
+
+	.ENABL	LSB
+PTSIZE:
+	TST	CHILDRUN
+	BNE	90$
+	TST	PTSZPN
+	BEQ	20$
+	TSTB	PTSZIO
+	BEQ	90$
+	CLR	PTSZPN
+	CMPB	PTSZIO,#IS.SUC
+	BNE	10$
+	CMP	PTSZIO+2,#PTSZLN
+	BEQ	20$
+10$:
+	.MSG	<"RSXTERM: TT size IOSB %D,%D">,<PTSZIO,PTSZIO+2>
+20$:
+	MOV	COLS,R0
+	CMP	R0,#TTMINW
+	BHIS	30$
+	MOV	#TTMINW,R0
+30$:
+	MOV	R0,-(SP)
+	JSR	PC,PTTYPE		; the device attributes changed the type?
+	CMPB	R0,PTSZCB+1
+	BEQ	35$
+	MOVB	R0,PTSZCB+1
+	MOV	(SP)+,R0
+	BR	40$
+35$:
+	MOV	(SP)+,R0
+	CMPB	R0,PTSZCB+3
+	BNE	40$
+	CMPB	ROWS,PTSZCB+5
+	BEQ	90$
+40$:
+	MOVB	R0,PTSZCB+3
+	MOVB	ROWS,PTSZCB+5
+	CLR	PTSZIO
+	CLR	PTSZIO+2
+	QIO$S	#SF.SMC,#VTLUN,#VTIOEF,,#PTSZIO,,<#PTSZCB,#PTSZLN>
+	BCC	50$
+	.MSG	<"RSXTERM: TT size DSW %D">,<$DSW>
+	BR	90$
+50$:
+	MOV	#1,PTSZPN
+90$:
+	RTS	PC
+
+; Jump scroll: R0 = nonzero if a redraw is due. While lines are scrolling,
+; hold it back and leave it to the cursor tick (at most CURTICK ticks away),
+; rather than drawing after every line the child sends. fastScroll never
+; forces a draw; otherwise one is forced once a page has scrolled.
+; Returns R0 = 0 to defer, else unchanged. Preserves R1.
+	.ENABL	LSB
+PTJUMP:
+	TST	R0
+	BEQ	90$
+	TST	JUMPSC
+	BEQ	90$
+	TST	DRSCNT
+	BEQ	90$
+	TST	FASTSC
+	BNE	80$
+	MOV	R1,-(SP)
+	MOV	ROWS,R1
+	DEC	R1
+	CMP	DRSCNT,R1
+	MOV	(SP)+,R1
+	BHIS	90$
+80$:
+	CLR	R0
+	INC	PTHOLD			; the cursor tick draws it
+90$:
+	RTS	PC
+
+; Drain the host's output, then let the loop draw and take X events. Only user
+; mode renders. The loop has no pass limit, and that is wanted: stopping every
+; eight passes made DIR four times slower, in bursts.
+	.ENABL	LSB
+PTEVNT:
+	CLEF$S	#VTEFN			; PTYCOM sets it when output arrives
+	MOV	PTHOLD,PTDIRT		; a held redraw is due now
+	TST	PTEXIT
+	BNE	80$
+10$:	CLR	VTCOUNT
+	TST	GINHLD			; one-shot graphics input: the host's
+	BNE	20$			; output waits (user state: SWSTK
+	SWSTK$	20$			; does not map this task's data)
+	BR	PTREAD
+20$:	TST	PTFAIL
+	BNE	80$
+	TST	PTEXIT
+	BNE	80$
+	TST	VTCOUNT
+	BNE	25$
+	JSR	PC,VPSEND
+	BR	30$
+25$:	MOV	#1,PTDIRT
+	CLR	VTVFC
+	JSR	PC,PROCESSVT
+	TST	GINREQ
+	BEQ	27$
+	CLR	R0
+	CALL	GINPT
+27$:	BR	10$
+30$:	TST	CHILDRUN
+	BEQ	50$
+	DIR$	#DRMCR
+	CMP	$DSW,#IS.SET
+	BNE	50$
+	CLEF$S	#MCREFN
+	CLR	CHILDRUN
+	MOV	MCRESB,VTERROR
+	; SPWN$ to MCR... reports command status, not CLI-session status.
+	; Check HEL's effect on the TT during initial login.
+	TST	BOOTVT
+	BEQ	50$
+	CLR	PTLOGIN
+	SWSTK$	50$
+	JSR	PC,PTGET
+	BCS	40$
+	BIT	#U2.LOG,U.CW2(R5)
+	BNE	45$
+	CMP	U.LUIC(R5),UICBUF+GILUIC
+	BNE	45$
+	INC	PTLOGIN
+	BR	45$
+40$:	INC	PTFAIL
+45$:	RTS	PC
+50$:	TST	BOOTVT
+	BEQ	55$
+	TST	PTLOGIN
+	BEQ	55$
+	CLR	BOOTVT
+55$:	TST	PTFAIL
+	BNE	80$
+	CALL	PTSIZE
+	MOV	PTDIRT,R0
+	CALL	PTJUMP
+	CLC
+	BR	90$
+80$:	SEC
+90$:	RTS	PC
+
+; Drain the TTDRV UCBX using the TTUS output handshake. The saved task
+; D APR5 is restored before writing VTBUF. Each copy is at most VTMAX.
+	.ENABL	LSB
+PTREAD:
+	JSR	PC,PTGET
+	BCC	10$
+	JMP	80$
+10$:	BIT	#PE.HUP,PS.EVT(R0)
+	BEQ	15$
+	MOV	#1,PTEXIT
+	RTS	PC
+15$:	BIC	#PE.ABO,PS.EVT(R0)
+	BIT	#PE.STP,PS.EVT(R0)
+	BNE	17$
+	BIT	#PE.OUT,PS.EVT(R0)
+	BNE	18$
+17$:	RTS	PC
+18$:	BITB	#US.OFL,U.ST2(R5)
+	BNE	19$
+	BITB	#US.OIU,U.STS(R5)
+	BEQ	20$
+	BIC	#PE.OUT,PS.EVT(R0)
+	; Match telnetd: acknowledge an output callback even when TTDRV says
+	; another output interrupt is already expected.
+	MOV	PTOUT,R4
+	MOV	PTSET,R3
+	JMP	PTCALL
+19$:	JMP	80$
+20$:	MOV	R0,-(SP)
+	MOV	@#KDSAR6,-(SP)
+	MOV	@#KDSAR5,-(SP)
+	MOV	PTDATA,@#KDSAR6
+	MOV	U.TAPR(R5),@#KDSAR5
+	MOV	#KDATA5,R4
+	CLRB	U.TOTI(R4)
+	BIT	#S2.OBF,TTSTAT(R5)
+	BEQ	30$
+	TST	U.TOC(R4)
+	BNE	25$
+	MOV	U.TOP(R4),R0
+	BEQ	60$
+	MOV	OBLINK(R0),R0
+	BEQ	60$
+	MOV	R0,U.TOP(R4)
+	ADD	#OBDATA,R0
+	MOV	R0,TTOPTR(R4)
+	MOV	OBCNT-OBDATA(R0),U.TOC(R4)
+25$:	MOV	TTOPTR(R4),R0
+	; Recompute the physical mapping before crossing a kernel APR.
+	MOV	R0,R3
+	BIC	#^C<APRSIZ-1>,R3
+	NEG	R3
+	ADD	#APRSIZ,R3
+	MOV	R0,R1
+	ASH	#-6,R1
+	BIC	#^C<APBLKS-1>,R1
+	MOV	R0,R2
+	ASH	#-12.,R2
+	BIC	#177761,R2
+	ADD	KDSAR0(R2),R1
+	MOV	R0,R2
+	BIC	#^C<BLKSIZ-1>,R2
+	BIS	#PTBASE,R2
+	BR	40$
+30$:	MOV	#VTMAX,R3
+	TST	U.TOC(R4)
+	BEQ	60$
+	MOV	TTOPTR(R4),R2
+	CMP	R2,#PTBASE
+	BLO	70$
+	CMP	R2,#KDMAX
+	BHIS	70$
+	MOV	R2,R1
+	BIC	#PTBASE,R1
+	ASH	#-6,R1
+	ADD	U.TOP(R4),R1
+	MOV	R1,U.TOP(R4)
+	BIC	#^C<BLKSIZ-1>,R2
+	BIS	#PTBASE,R2
+	MOV	R2,TTOPTR(R4)
+40$:	CMP	R3,#VTMAX
+	BLOS	43$
+	MOV	#VTMAX,R3
+43$:	CMP	R3,U.TOC(R4)
+	BLOS	45$
+	MOV	U.TOC(R4),R3
+45$:	TST	R3
+	BEQ	60$
+	SUB	R3,U.TOC(R4)
+	ADD	R3,TTOPTR(R4)
+	BIT	#S2.OBF,TTSTAT(R5)
+	BNE	50$
+	; Normalize the stored address to the first block of the next slice.
+	MOV	TTOPTR(R4),R0
+	BIC	#PTBASE,R0
+	MOV	R0,-(SP)
+	ASH	#-6,R0
+	ADD	R0,U.TOP(R4)
+	MOV	(SP)+,R0
+	BIC	#^C<BLKSIZ-1>,R0
+	BIS	#PTBASE,R0
+	MOV	R0,TTOPTR(R4)
+50$:	MOV	(SP)+,@#KDSAR5
+	MOV	R3,VTCOUNT
+	MOV	R1,@#KDSAR6
+	MOV	#VTBUF,R0
+55$:	MOVB	(R2)+,(R0)+
+	SOB	R3,55$
+	MOV	(SP)+,@#KDSAR6
+	TST	(SP)+
+	BR	90$
+60$:	MOV	(SP)+,@#KDSAR5
+	MOV	(SP)+,@#KDSAR6
+	MOV	(SP)+,R0
+	BIC	#PE.OUT,PS.EVT(R0)
+	MOV	PTOUT,R4
+	MOV	PTSET,R3
+	JSR	PC,PTCALL
+	BR	90$
+70$:	MOV	(SP)+,@#KDSAR5
+	MOV	(SP)+,@#KDSAR6
+	TST	(SP)+
+80$:	INC	PTFAIL
+90$:	RTS	PC
+
+; Mark the slot closing before MHUP so callbacks cannot publish new work.
+; Carrier stays down while the TT driver's asynchronous BYE completes.
+	.ENABL	LSB
+PTHANG:
+	MOV	#PTCLSG,PS.STA(R0)
+	CLR	PS.EVT(R0)
+	BISB	#US.CRW!US.DSB,U.STS(R5)
+	BIC	#UM.CLI!UM.OVR,U.MUP(R5)
+	MOV	PTHUP,R4
+	CLR	R3
+	JMP	PTCALL
+
+; Common X/TT close path. Reclaim now if TT rundown has already finished.
+	.ENABL	LSB
+STOPPT:
+	TST	PTOWN
+	BEQ	90$
+	SWSTK$	90$
+	JSR	PC,PTGET
+	BCS	80$
+	JSR	PC,PTHANG
+	MOV	PTOWN,R0
+	JSR	PC,PTREAP
+80$:	CLR	PTOWN
+	RTS	PC
+90$:	RTS	PC
+
+; Requested exit AST: wake the normal teardown path in task state.
+	.ENABL	LSB
+PTAST:
+	MOV	#1,PTEXIT
+	SETF$S	#VTEFN
+	ADD	(SP),SP
+	ASTX$S
+
+; The event loop's read. While the crosshair is up GINPUT has the pointer and
+; keys first; an event it takes is left with type 0, which the loop ignores.
+; Arguments and C as XRREAD.
+	.ENABL	LSB
+GINRD::
+	CALL	XRREAD
+	BCS	90$
+	TST	GINON
+	BEQ	90$			; (TST leaves C clear)
+	MOV	SP,R0			; nonzero: an event
+	CALL	GINPT
+	CALL	VPSEND			; its report, if any
+	CLC
+90$:	RTS	PC

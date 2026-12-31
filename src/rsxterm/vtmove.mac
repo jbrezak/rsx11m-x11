@@ -1,0 +1,203 @@
+; vtmove.mac -- cursor movement and margins
+;
+; Moving the cursor, the scroll margins, and the scrolls that moving causes.
+
+	.TITLE	VTMOVE
+	.SBTTL	RSXTERM VT move
+	.IDENT	/V0.02/
+	.LIBRARY	/LB:[1,1]BQTMAC/
+	.INCLUDE	/vtdef.mac/
+
+	.PSECT	VTCOD,I,RO
+
+; ; VPMOVE -- put the cursor at a position, inside what the modes allow.
+; ; In:  R1 = row, R2 = column, zero based, signed.
+; ; Under DECOM the row is held inside the margins (the caller has already
+; ; added the top margin).  Out: VTROW, VTCOL, CURPTR.  Uses R4, R5.
+; R1/R2 are signed zero-based row and column. Clamp to the live grid.
+	.ENABL	LSB
+VPMOVE::
+	CLR	R4			; the rows allowed: R4 first,
+	MOV	ROWS,R5			; R5 one past the last
+	TST	VPORIG			; origin mode?
+	BEQ	5$
+	JSR	PC,VPMARG		; yes: the scrolling region
+5$:	CMP	R1,R4			; clamp the row below ...
+	BGE	10$
+	MOV	R4,R1
+10$:	CMP	R1,R5			; ... and above
+	BLO	20$
+	MOV	R5,R1
+	DEC	R1
+20$:	TST	R2			; clamp the column to the
+	BPL	30$
+	CLR	R2			; width of the screen
+30$:	CMP	R2,COLS
+	BLO	40$
+	MOV	COLS,R2
+	DEC	R2
+40$:	MOV	R1,VTROW		; move there
+	MOV	R2,VTCOL
+	CLR	VPWRAP			; a move cancels a pending wrap
+	JMP	SETCUR			; compute CURPTR
+
+; ; VPRWRP -- BS in column 0 (PUTCHAR): with reverse wraparound (xterm's
+; ; reverseWrap, mode 45) and autowrap on, the cursor goes to the last column of
+; ; the row above, unless it is at the top of the scrolling region.
+	.ENABL	LSB
+VPRWRP::
+	TST	VPRWM
+	BEQ	90$
+	TST	VPAWM
+	BEQ	90$
+	MOV	VPTOP,R0		; the top margin row (0: none)
+	CMP	VTROW,R0
+	BLOS	90$
+	DEC	VTROW
+	MOV	COLS,VTCOL
+	DEC	VTCOL
+	JMP	SETCUR
+90$:
+	RTS	PC
+
+; ; VPVIEW -- a line has gone into the history.  With scrollTtyOutput the view
+; ; returns to the live screen; without it the view keeps the same rows (it
+; ; is that much further back).
+	.ENABL	LSB
+VPVIEW::
+	TST	SCROUT
+	BNE	20$
+	TST	VIEWBACK
+	BEQ	90$
+	INC	VIEWBACK
+	CMP	VIEWBACK,HISTCNT
+	BLOS	90$
+	MOV	HISTCNT,VIEWBACK
+	BR	90$
+20$:
+	CLR	VIEWBACK
+90$:
+	RTS	PC
+
+; ; VPHT -- TAB: to the next tab stop, or the last column if there is none.
+; ; Uses R0-R2, R4, R5.
+	.ENABL	LSB
+VPHT::
+	MOV	VTCOL,R2
+10$:	INC	R2
+	CMP	R2,COLS
+	BHIS	20$			; VPMOVE holds it on the screen
+	JSR	PC,VPTBIT
+	BITB	R5,(R0)
+	BEQ	10$
+20$:	MOV	VTROW,R1
+	JMP	VPMOVE
+
+; ; VPTBIT -- the tab stop bit of column R2.  Out: R0 = the byte of TABSTP,
+; ; R5 = its mask.  R4 changed.
+	.ENABL	LSB
+VPTBIT::
+	MOV	R2,R0
+	ASH	#-3,R0
+	ADD	#TABSTP,R0
+	MOV	R2,R4
+	BIC	#^C7,R4
+	MOV	#1,R5
+	ASH	R4,R5
+	RTS	PC
+
+; ; VPHOME -- the cursor to the home position of the addressing mode.
+; Home to the origin of the active addressing mode.
+	.ENABL	LSB
+VPHOME::
+	CLR	R1			; home; VPMOVE applies the
+	CLR	R2			; top margin under DECOM
+	JMP	VPMOVE
+
+; ; VPNEXT -- next line (IND with a return to column 0).  At the lower margin
+; ; the region scrolls up; below it the cursor just stops at the last row.
+; ; A scroll of the whole screen is only requested (VPSCRQ), so that the
+; ; line going off the top can be saved by the caller's level.
+; Index down, scrolling only at the lower margin.
+	.ENABL	LSB
+VPNEXT::
+	CLR	VTCOL			; column 0
+	JSR	PC,VPMARG		; R4/R5 = the margins
+	INC	VTROW			; one row down
+	CMP	VTROW,R5		; did that pass the margin?
+	BNE	30$
+	TST	R4			; yes; is the region the whole
+	BNE	10$
+	CMP	R5,ROWS			; screen (top 0, bottom last)?
+	BNE	10$
+	MOV	#1,VPSCRQ		; root scroll: not from a leaf
+	RTS	PC			; (VMSAVE is another one)
+10$:	DEC	VTROW			; a region: stay on its last row
+	MOV	#1,R2			; and scroll it up one line,
+	CLR	R3			; deleting at the top
+	JSR	PC,VPLSFT
+	BR	90$
+30$:	CMP	VTROW,ROWS		; not at the margin: still on
+	BLO	90$			; the screen?
+	DEC	VTROW			; no: stay on the last row
+90$:	JMP	SETCUR
+
+; Reverse index preserves the column and scrolls at the upper margin.
+	.ENABL	LSB
+; ; VPREV -- RI: one row up, the region scrolling down at the top margin.
+VPREV::
+	CLR	VPWRAP			; cancels a pending wrap
+	JSR	PC,VPMARG		; R4 = the top margin
+	CMP	VTROW,R4		; on it?
+	BNE	10$
+	MOV	#1,R2			; yes: scroll the region down,
+	MOV	#1,R3			; a blank line appearing at R4
+	JMP	VPLSFT
+10$:	TST	VTROW			; else move up, unless already
+	BEQ	90$			; on row 0
+	DEC	VTROW
+	JMP	SETCUR
+90$:	RTS	PC
+
+; Effective scroll margins in R4/R5, with R5 exclusive.
+	.ENABL	LSB
+; ; VPMARG -- the scrolling region in effect.
+; ; Out: R4 = first row, R5 = one past the last.  Stored margins that no
+; ; longer fit (the window shrank) give the whole screen.
+VPMARG::
+	MOV	ROWS,R5			; assume the bottom of the screen
+	MOV	VPBOT,R4		; a lower margin set?
+	BEQ	10$
+	CMP	R4,R5			; and still on the screen?
+	BHIS	10$
+	MOV	R4,R5			; use it
+10$:	MOV	VPTOP,R4		; the top margin, if it is above
+	CMP	R4,R5			; the bottom
+	BLO	90$
+	CLR	R4			; else row 0
+90$:	RTS	PC
+
+; Install a valid DECSTBM region and home the cursor.
+	.ENABL	LSB
+; ; VPSTBM -- DECSTBM, CSI Pt ; Pb r.
+; ; In: R3 = Pt (1 based, 0 for none), VPNUM+2 = Pb.
+; ; A region must be at least two rows; anything else is ignored.
+VPSTBM::
+	TST	R3			; make Pt zero based
+	BEQ	10$
+	DEC	R3
+10$:	MOV	VPNUM+2,R0		; Pb, default ...
+	BNE	20$
+	MOV	ROWS,R0			; ... the last row
+20$:	CMP	R0,ROWS			; beyond the screen: ignore
+	BHI	90$
+	MOV	R3,R1			; the lowest legal Pb is
+	INC	R1			; two rows down from Pt
+	CMP	R1,R0
+	BHIS	90$
+	MOV	R3,VPTOP		; install it
+	MOV	R0,VPBOT
+	JMP	VPHOME			; and home the cursor
+90$:	RTS	PC
+
+	.END

@@ -1,0 +1,66 @@
+; rgera.mac -- ReGIS screen erase, S(E)
+;
+; In the text overlay (with RGTEXT), which has the room. It calls the core
+; only.
+
+	.TITLE	RGERA
+	.SBTTL	RSXTERM ReGIS erase
+	.IDENT	/V0.01/
+	.LIBRARY	/LB:[1,1]BQTMAC/
+	.INCLUDE	/rgdef.mac/
+
+	.PSECT	VTCOD,I,RO
+
+; S(E): erase, to the S(I) background if one was chosen (a filled rectangle
+; over the 800 by 480 area).
+	.ENABL	LSB
+REGERB::
+	JSR	PC,REGERA		; erase the picture and window
+	TST	RGBG			; -1: no background chosen
+	BMI	90$
+	MOV	RGWMD,-(SP)		; the fill overlays
+	CLR	RGWMD
+	MOV	RGPEN,-(SP)		; borrow the pen
+	MOV	RGBG,RGPEN
+	MOV	#REGOFS,RGVTX		; the 800 by 480 area
+	MOV	#REGOFS,RGVTX+2.
+	MOV	#RGMXX+1+REGOFS,RGVTX+4.
+	MOV	#REGOFS,RGVTX+6.
+	MOV	#RGMXX+1+REGOFS,RGVTX+8.
+	MOV	#RGMXY+1+REGOFS,RGVTX+10.
+	MOV	#REGOFS,RGVTX+12.
+	MOV	#RGMXY+1+REGOFS,RGVTX+14.
+	MOV	#4,RGNV
+	MOV	#3,RGARF		; draw RGVTX filled
+	JSR	PC,REGDRW
+	CLR	RGARF
+	MOV	(SP)+,RGPEN
+	MOV	(SP)+,RGWMD
+90$:	RTS	PC
+
+; Erase: refill the pixmap, clear the window, have the text redrawn.
+	.ENABL	LSB
+REGERA::
+	TST	RGPW			; no pixmap: only the window
+	BEQ	10$
+	JSR	PC,REGPM
+	BCS	90$
+	MOV	RGPI,R0
+	JSR	PC,REGFIL		; blank the picture
+	BCS	90$
+10$:	MOV	WINL,RPRM		; ClearArea over the whole window
+	MOV	WINH,RPRM+2.
+	CLR	RPRM+4.
+	CLR	RPRM+6.
+	MOV	WINW,RPRM+8.
+	MOV	WINHGT,RPRM+10.
+	CLR	RPRM+12.
+	MOV	#OUTBUF,R0
+	MOV	#RPRM,R1
+	CLR	R2
+	CALL	XCLRAR
+	CALL	SENDREQ
+	MOV	#1,DRALL		; the terminal redraws the text
+90$:	RTS	PC
+
+	.END

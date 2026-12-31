@@ -1,0 +1,367 @@
+; XWTREE.MAC -- Tree view geometry: rows, indentation, hit testing, selection,
+; scrolling and the tree key semantics.
+;
+; The caller owns the descriptor (offsets from XWT$ in X11.MLB), the node data
+; and the drawing. It lists the visible rows in order, children included, and
+; keeps one flag byte per row at XT.LVL: the level in bits 0-3, XTLEXP if the
+; row has children, XTLOPN if they are shown. Expanding or collapsing a node
+; means the client rebuilds the row list and flag bytes. Reentrant, code only.
+;
+; XWTLAY  R0 = descriptor. Computes XT.VIS and clamps XT.TOP.
+;         C set if the row height is zero.
+; XWTROW  R0 = descriptor, R1 = row. Returns R0 = the row's top in window
+;         coordinates. C set if the row is not in the visible rows.
+; XWTHIT  R0 = descriptor, R1 = x, R2 = y. Returns R0 = row and R1 = part: 1 for
+;         the expand/collapse glyph of a row that has children, else 0.
+;         C set if there is no row there. R1 is overwritten with the part; R2
+;         is preserved. C also set if the row height is zero.
+; XWTSEL  R0 = descriptor, R1 = row. Selects it and scrolls it into view.
+;         Returns R0 = XTFSEL and XTFSCR flags. C set if R1 is out of range.
+; XWTSCR  R0 = descriptor, R1 = signed row count. Scrolls, clamped. Returns
+;         R0 = 1 if XT.TOP changed, else 0.
+; XWTKEY  R0 = descriptor, R1 = XTK action (XTKUP to XTKRGT; any other value
+;         changes nothing and returns R0 = 0 with C clear). Up, Down, Home,
+;         End, Page Up and Page Down move the selection; a page is XT.VIS-1
+;         rows, so one row of the old view stays in sight, as in a Motif list.
+;         Right on a closed node returns XTFEXP, on an open node selects its
+;         first child; Left on an open node returns XTFCOL, otherwise selects
+;         the parent. The first key with no selection selects row 0. Returns
+;         R0 as for XWTSEL. C set if there are no rows. Clobbers R1.
+; XWTKEY with a selection at or past XT.CNT (the client shortened the list)
+; selects the last row, whatever the action.
+; Registers other than those returned or noted are preserved.
+
+	.TITLE	XWTREE Tree view geometry
+	.IDENT	/V0.01/
+	.LIBRARY	/SY:[X11]X11.MLB/
+	.MCALL	XWT$
+	XWT$
+	.PSECT	XWCODE,I,RO
+
+	.ENABL	LSB
+XWTLAY::
+	MOV	R5,-(SP)
+	MOV	R3,-(SP)
+	MOV	R2,-(SP)
+	MOV	R0,R5
+	TST	XT.RH(R5)
+	BEQ	80$
+	CLR	R2
+	MOV	XT.H(R5),R3
+	DIV	XT.RH(R5),R2
+	BNE	10$
+	INC	R2
+10$:
+	MOV	R2,XT.VIS(R5)
+	MOV	XT.CNT(R5),R3
+	SUB	R2,R3
+	BGE	20$
+	CLR	R3
+20$:
+	CMP	XT.TOP(R5),R3
+	BLOS	30$
+	MOV	R3,XT.TOP(R5)
+30$:
+	CLC
+	BR	90$
+80$:
+	SEC
+90$:
+	MOV	(SP)+,R2
+	MOV	(SP)+,R3
+	MOV	(SP)+,R5
+	RTS	PC
+
+	.ENABL	LSB
+XWTROW::
+	MOV	R5,-(SP)
+	MOV	R3,-(SP)
+	MOV	R2,-(SP)
+	MOV	R0,R5
+	MOV	R1,R2
+	SUB	XT.TOP(R5),R2
+	BLT	80$
+	CMP	R2,XT.VIS(R5)
+	BHIS	80$
+	MUL	XT.RH(R5),R2
+	ADD	XT.Y(R5),R3
+	MOV	R3,R0
+	CLC
+	BR	90$
+80$:
+	SEC
+90$:
+	MOV	(SP)+,R2
+	MOV	(SP)+,R3
+	MOV	(SP)+,R5
+	RTS	PC
+
+	.ENABL	LSB
+XWTHIT::
+	MOV	R5,-(SP)
+	MOV	R4,-(SP)
+	MOV	R3,-(SP)
+	MOV	R2,-(SP)
+	MOV	R0,R5
+	MOV	R2,R0
+	TST	XT.RH(R5)		; no layout
+	BEQ	80$
+	SUB	XT.X(R5),R1
+	BLT	80$
+	CMP	R1,XT.W(R5)
+	BHIS	80$
+	SUB	XT.Y(R5),R0
+	BLT	80$
+	CLR	R2
+	MOV	R0,R3
+	DIV	XT.RH(R5),R2
+	CMP	R2,XT.VIS(R5)
+	BHIS	80$
+	ADD	XT.TOP(R5),R2
+	CMP	R2,XT.CNT(R5)
+	BHIS	80$
+	MOV	R2,R0
+	CLR	R4
+	MOV	XT.LVL(R5),R3
+	BEQ	50$
+	ADD	R0,R3
+	MOVB	(R3),R3
+	BIC	#^C377,R3
+	BIT	#XTLEXP,R3
+	BEQ	50$
+	BIC	#^C17,R3
+	MUL	XT.IND(R5),R3
+	CMP	R1,R3
+	BLO	50$
+	ADD	XT.TWD(R5),R3
+	CMP	R1,R3
+	BHIS	50$
+	INC	R4
+50$:
+	MOV	R4,R1
+	CLC
+	BR	90$
+80$:
+	SEC
+90$:
+	MOV	(SP)+,R2
+	MOV	(SP)+,R3
+	MOV	(SP)+,R4
+	MOV	(SP)+,R5
+	RTS	PC
+
+	.ENABL	LSB
+XWTSEL::
+	MOV	R5,-(SP)
+	MOV	R4,-(SP)
+	MOV	R3,-(SP)
+	MOV	R2,-(SP)
+	MOV	R0,R5
+	CLR	R4
+	CMP	R1,XT.CNT(R5)
+	BHIS	80$
+	CMP	R1,XT.SEL(R5)
+	BEQ	10$
+	MOV	R1,XT.SEL(R5)
+	BIS	#XTFSEL,R4
+10$:
+	CMP	R1,XT.TOP(R5)
+	BHIS	20$
+	MOV	R1,XT.TOP(R5)
+	BIS	#XTFSCR,R4
+	BR	40$
+20$:
+	MOV	XT.TOP(R5),R3
+	ADD	XT.VIS(R5),R3
+	CMP	R1,R3
+	BLO	40$
+	MOV	R1,R2
+	SUB	XT.VIS(R5),R2
+	INC	R2
+	MOV	R2,XT.TOP(R5)
+	BIS	#XTFSCR,R4
+40$:
+	MOV	R4,R0
+	CLC
+	BR	90$
+80$:
+	SEC
+90$:
+	MOV	(SP)+,R2
+	MOV	(SP)+,R3
+	MOV	(SP)+,R4
+	MOV	(SP)+,R5
+	RTS	PC
+
+	.ENABL	LSB
+XWTSCR::
+	MOV	R5,-(SP)
+	MOV	R3,-(SP)
+	MOV	R2,-(SP)
+	MOV	R0,R5
+	MOV	XT.TOP(R5),R3
+	ADD	R1,R3
+	BGE	10$
+	CLR	R3
+10$:
+	MOV	XT.CNT(R5),R2
+	SUB	XT.VIS(R5),R2
+	BGE	20$
+	CLR	R2
+20$:
+	CMP	R3,R2
+	BLE	30$
+	MOV	R2,R3
+30$:
+	CLR	R0
+	CMP	R3,XT.TOP(R5)
+	BEQ	40$
+	INC	R0
+	MOV	R3,XT.TOP(R5)
+40$:
+	MOV	(SP)+,R2
+	MOV	(SP)+,R3
+	MOV	(SP)+,R5
+	RTS	PC
+
+	.ENABL	LSB
+XWTKEY::
+	MOV	R5,-(SP)
+	MOV	R4,-(SP)
+	MOV	R3,-(SP)
+	MOV	R2,-(SP)
+	MOV	R0,R5
+	MOV	R1,R4
+	TST	XT.CNT(R5)
+	BNE	10$
+	JMP	94$
+10$:
+	CMP	R4,#XTKRGT
+	BHI	90$			; not an action: no change
+	MOV	XT.SEL(R5),R1
+	BGE	12$
+	CLR	R1
+	BR	34$
+12$:
+	CMP	R1,XT.CNT(R5)
+	BLO	13$
+	MOV	XT.CNT(R5),R1		; a stale selection: take the last row
+	DEC	R1
+	BR	34$
+13$:
+	CMP	R4,#XTKLFT
+	BNE	14$
+	BR	36$
+14$:
+	CMP	R4,#XTKRGT
+	BNE	16$
+	BR	42$
+16$:
+	CMP	R4,#XTKUP
+	BNE	18$
+	DEC	R1
+	BR	30$
+18$:
+	CMP	R4,#XTKDWN
+	BNE	20$
+	INC	R1
+	BR	30$
+20$:
+	CMP	R4,#XTKHOM
+	BNE	22$
+	CLR	R1
+	BR	34$
+22$:
+	CMP	R4,#XTKEND
+	BNE	24$
+	MOV	XT.CNT(R5),R1
+	DEC	R1
+	BR	34$
+24$:
+	MOV	XT.VIS(R5),R3
+	DEC	R3
+	BGT	26$
+	MOV	#1,R3
+26$:
+	CMP	R4,#XTKPGU
+	BNE	28$
+	SUB	R3,R1
+	BR	30$
+28$:
+	ADD	R3,R1
+30$:
+	TST	R1
+	BGE	32$
+	CLR	R1
+32$:
+	CMP	R1,XT.CNT(R5)
+	BLO	34$
+	MOV	XT.CNT(R5),R1
+	DEC	R1
+34$:
+	MOV	R5,R0
+	JSR	PC,XWTSEL
+	BR	92$
+; Left: collapse an open node, else select the parent.
+36$:
+	MOV	XT.LVL(R5),R2
+	ADD	R1,R2
+	MOVB	(R2),R3
+	BIC	#^C377,R3
+	BIT	#XTLOPN,R3
+	BEQ	38$
+	MOV	#XTFCOL,R0
+	BR	92$
+38$:
+	BIC	#^C17,R3
+	BEQ	90$
+40$:
+	DEC	R1
+	BLT	90$
+	MOV	XT.LVL(R5),R2
+	ADD	R1,R2
+	MOVB	(R2),R0
+	BIC	#^C17,R0
+	CMP	R0,R3
+	BHIS	40$
+	BR	34$
+90$:
+	CLR	R0
+	BR	92$
+; Right: expand a closed node, else select the first child.
+42$:
+	MOV	XT.LVL(R5),R2
+	ADD	R1,R2
+	MOVB	(R2),R3
+	BIC	#^C377,R3
+	BIT	#XTLEXP,R3
+	BEQ	90$
+	BIT	#XTLOPN,R3
+	BNE	44$
+	MOV	#XTFEXP,R0
+	BR	92$
+44$:
+	BIC	#^C17,R3
+	INC	R1
+	CMP	R1,XT.CNT(R5)
+	BHIS	90$
+	MOV	XT.LVL(R5),R2
+	ADD	R1,R2
+	MOVB	(R2),R0
+	BIC	#^C17,R0
+	CMP	R0,R3
+	BLOS	90$
+	BR	34$
+92$:
+	CLC
+	BR	96$
+94$:
+	SEC
+96$:
+	MOV	(SP)+,R2
+	MOV	(SP)+,R3
+	MOV	(SP)+,R4
+	MOV	(SP)+,R5
+	RTS	PC
+
+	.END

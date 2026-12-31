@@ -1,0 +1,58 @@
+; XICCCM.MAC -- ICCCM property builders shared by X11 clients.
+; X11HNT: R0=36-word output CARD32 array, R1=native input block.
+; Input words: flags, min width/height, max width/height, width/height
+; increments, base width/height. Optional input words are X/Y, width/height,
+; and gravity, read only when their respective flags are set.
+; Output is the 18 CARD32 WM_SIZE_HINTS fields.
+; Clobbers R0-R3; SP and all caller-owned inputs are restored/unchanged.
+	.TITLE	XICCCM ICCCM helpers
+	.IDENT	/V0.01/
+	.LIBRARY	/SY:[X11]X11.MLB/
+	.MCALL	X11WM$
+	X11WM$
+	.PSECT	XCODE,I,RO
+
+; Fill the output array at R0 from the geometry block at R1.
+; The caller provides both buffers.
+	.ENABL	LSB
+X11HNT::
+	MOV	R1,-(SP)
+	MOV	R0,-(SP)
+	MOV	R0,R2
+	MOV	#36.,R3
+10$:
+	CLR	(R2)+
+	DEC	R3
+	BNE	10$
+	MOV	(SP),R0
+	MOV	2(SP),R1
+	MOV	(R1),R2
+	MOV	R2,(R0)
+	MOV	2.(R1),20.(R0)
+	MOV	4.(R1),24.(R0)
+	MOV	6.(R1),28.(R0)
+	MOV	8.(R1),32.(R0)
+	MOV	10.(R1),36.(R0)
+	MOV	12.(R1),40.(R0)
+	MOV	14.(R1),60.(R0)
+	MOV	16.(R1),64.(R0)
+	BIT	#XHPPOS,R2
+	BEQ	20$
+	MOV	18.(R1),4.(R0)
+	SXT	6.(R0)
+	MOV	20.(R1),8.(R0)
+	SXT	10.(R0)
+20$:
+	BIT	#XHPSIZ,R2
+	BEQ	30$
+	MOV	22.(R1),12.(R0)
+	MOV	24.(R1),16.(R0)
+30$:
+	BIT	#XHPGRV,R2
+	BEQ	90$
+	MOV	26.(R1),68.(R0)
+90$:
+	ADD	#4,SP
+	RTS	PC
+
+	.END

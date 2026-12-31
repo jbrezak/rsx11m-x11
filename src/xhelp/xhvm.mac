@@ -1,0 +1,528 @@
+; XHVM.MAC -- VM-backed store for XHELP's scanned heading tables.
+;
+; XHPARS keeps the headings of a help file in a slot, and only two slots fit
+; in the task. Rescanning a big file (a file open and every record read) each
+; time a third file is needed made phrase-link scanning take minutes. Here a
+; scanned slot is copied once into VMLIB pages, and a later slot miss copies
+; it back instead of reading the file.
+;
+; All VM use goes through the VMEM wrappers (VALLOC, VLOCK, VUNLOCK, VFREE),
+; never VMLIB's own calls: VMLIB has no free, VMEM supplies the reusable pool.
+; A file's image is one directory page and NP data pages (VM.UPG bytes each):
+;   directory: NP, CNT, NPL, E, then the NP data page handles
+;   data:      the slot bytes [0,E) (header and the entries in use), then
+;              the include and synonym pool, NPL*10 bytes.
+; E is SL.END minus the slot's address; SL.END is an address, so a load
+; rebases it for the slot it lands in.
+;
+; Any VMLIB fatal error comes to $ERMSG, which returns from the XHVM routine
+; that was running with C set and turns the store off: XHPARS then goes back
+; to rescanning, as it did before the store existed.
+;
+;   XVINIT   once, at startup: DMM pool, VMLIB and the handle layer. C set if
+;            the store is not available (every other routine then fails).
+;   XVSAVE   R0 = file id, R5 = a scanned slot. Stores its headings. C set if
+;            not stored. Clobbers R0-R5.
+;   XVLOAD   R0 = file id, R5 = the slot to fill. C clear if the headings were
+;            loaded; C set if the file is not in the store. Clobbers R0-R5.
+;   XVFLUSH  Frees every stored file (a help file changed, or exit).
+
+	.TITLE	XHVM XHELP VM heading store
+	.IDENT	/V0.01/
+	.ENABL	GBL
+	.MCALL	CALL, RETURN, ALUN$S
+	.INCLUDE	/VMEMDEF.MAC/
+
+; The slot layout of XHPARS.MAC.
+SL.CNT	= 2.
+SL.NPL	= 8.
+SL.END	= 10.
+SL.POL	= 12.+<448.*24.>
+E$R4	== 4		; VMLIB's error codes, resolved here as RSXTERM does
+E$R73	== 73.
+E$R76	== 76.
+S$V2	== -76
+VMLUN	== 6.		; the work file's LUN (GBLDEF=W$KLUN)
+XVNF	= 64.		; file ids the store keeps
+XVMXP	= 26.		; data pages one file may use
+XD.NP	= 0.		; directory fields
+XD.CNT	= 2.
+XD.NPL	= 4.
+XD.E	= 6.
+XD.HND	= 8.
+XTRS	= 24.		; bytes of a tree row's record (XHELP's TRRS)
+XTRPP	= 20.		; records to a page: VM.UPG / XTRS
+XTNP	= 20.		; pages of records: XHELP's TRMAX / XTRPP
+XRRS	= 80.		; bytes of a search hit's record (XHELP's RSLEN)
+XRRPP	= 6.		; records to a page: VM.UPG / XRRS
+XRNP	= 40.		; pages of hits: 240 (XHELP's SRMAX)
+
+	.PSECT	ADATA,D,RW		; sorts first: VMLIB's page window covers 160000 up
+$FRHD::	.BLKW	2
+$FRSIZ::
+	.WORD	0
+XVSTK:	.WORD	0		; SP at entry of the running routine
+XVOFF:	.WORD	1		; the store is off (until XVINIT succeeds)
+XVERR:	.WORD	0		; the last VMLIB fatal error
+XVTAB:	.BLKW	XVNF		; a file's directory page handle, 0 if none
+XVH:	.BLKW	XVMXP		; the data page handles of the file in hand
+XVDIR:	.WORD	0
+XVSLP:	.WORD	0		; the slot
+XVFID:	.WORD	0
+XVE:	.WORD	0
+XVNP:	.WORD	0
+XVNPL:	.WORD	0
+XVT:	.WORD	0		; bytes of the image
+XVI:	.WORD	0		; the page being copied
+XVOF:	.WORD	0		; the image offset of its first byte
+XVVA:	.WORD	0		; its handle
+XVAL:	.WORD	0		; pages allocated so far
+XTPH:	.BLKW	XTNP		; the handles of the tree record pages (0: none yet)
+XRPH:	.BLKW	XRNP		; the handles of the hit pages
+XTCPH:	.WORD	0		; the store in use: its handle table,
+XTCRS:	.WORD	0		; record size,
+XTCPP:	.WORD	0		; records to a page,
+XTCNP:	.WORD	0		; pages
+XTPIX:	.WORD	0		; the page's offset in XTPH
+XTOFS:	.WORD	0		; the record's offset in its page
+XTHND:	.WORD	0
+XTBUF:	.WORD	0		; the caller's buffer
+XVSVS::	.WORD	0		; images stored
+XVLDS::	.WORD	0		; images loaded back
+	.EVEN
+
+	.PSECT	XCODE,I,RO
+
+; Two record stores in VM pages: the tree rows' records (XTRD, XTWR: XTRS
+; bytes, XTRPP to a page) and the search hits (XRRD, XRWR: XRRS bytes, XRRPP to
+; a page). A record is addressed by its slot, 1 up; a page is allocated when its
+; first record is written. XTCRS and the others hold the parameters of the store
+; in use.
+;
+; XTLOC: slot R0 -> XTPIX, XTOFS, R1 = the page's handle (0 if the page is not
+; allocated). C set if the slot is out of range.
+	.ENABL	LSB
+XTLOC:
+	DEC	R0
+	MOV	R0,R3
+	CLR	R2
+	DIV	XTCPP,R2		; R2 = page, R3 = record in it
+	CMP	R2,XTCNP
+	BHIS	80$
+	MUL	XTCRS,R3
+	MOV	R3,XTOFS
+	ASL	R2
+	MOV	R2,XTPIX
+	ADD	XTCPH,R2
+	MOV	(R2),R1
+	CLC
+	RETURN
+80$:
+	SEC
+	RETURN
+
+; XTRD / XRRD: R0 = slot, R1 = a buffer for the record (even address). Copies
+; the record into it. C set if the record is not available. Clobbers R0-R5.
+	.ENABL	LSB
+XTRD::
+	MOV	#XTPH,XTCPH
+	MOV	#XTRS,XTCRS
+	MOV	#XTRPP,XTCPP
+	MOV	#XTNP,XTCNP
+	BR	XTRDC
+XRRD::
+	MOV	#XRPH,XTCPH
+	MOV	#XRRS,XTCRS
+	MOV	#XRRPP,XTCPP
+	MOV	#XRNP,XTCNP
+XTRDC:
+	MOV	SP,XVSTK
+	TST	XVOFF
+	BNE	85$
+	MOV	R1,XTBUF
+	CALL	XTLOC
+	BCS	85$
+	TST	R1
+	BEQ	85$
+	MOV	R1,XTHND
+	CLR	R0
+	CALL	VLOCK
+	BCS	85$
+	ADD	XTOFS,R0
+	MOV	XTBUF,R1
+	MOV	XTCRS,R2
+	ASR	R2
+10$:
+	MOV	(R0)+,(R1)+
+	SOB	R2,10$
+	MOV	XTHND,R1
+	CALL	VUNLOCK
+	BCS	85$
+	CLC
+	RETURN
+85$:
+	SEC
+	RETURN
+
+; XTWR / XRWR: R0 = slot, R1 = the record (even address). Stores it,
+; allocating the page the first time. C set if it is not stored.
+	.ENABL	LSB
+XTWR::
+	MOV	#XTPH,XTCPH
+	MOV	#XTRS,XTCRS
+	MOV	#XTRPP,XTCPP
+	MOV	#XTNP,XTCNP
+	BR	XTWRC
+XRWR::
+	MOV	#XRPH,XTCPH
+	MOV	#XRRS,XTCRS
+	MOV	#XRRPP,XTCPP
+	MOV	#XRNP,XTCNP
+XTWRC:
+	MOV	SP,XVSTK
+	TST	XVOFF
+	BNE	85$
+	MOV	R1,XTBUF
+	CALL	XTLOC
+	BCS	85$
+	TST	R1
+	BNE	20$
+	MOV	#VM.UPG,R1
+	CALL	VALLOC
+	BCS	85$
+	MOV	XTPIX,R0
+	ADD	XTCPH,R0
+	MOV	R1,(R0)
+20$:
+	MOV	R1,XTHND
+	MOV	#1,R0
+	CALL	VLOCK
+	BCS	85$
+	ADD	XTOFS,R0
+	MOV	XTBUF,R1
+	MOV	XTCRS,R2
+	ASR	R2
+30$:
+	MOV	(R1)+,(R0)+
+	SOB	R2,30$
+	MOV	XTHND,R1
+	CALL	VUNLOCK
+	BCS	85$
+	CLC
+	RETURN
+85$:
+	SEC
+	RETURN
+
+	.ENABL	LSB
+XVINIT::
+	MOV	SP,XVSTK
+	CLR	XVSVS
+	CLR	XVLDS
+	MOV	#XVTAB,R0
+	MOV	#XVNF,R1
+10$:
+	CLR	(R0)+
+	SOB	R1,10$
+	MOV	#XTPH,R0
+	MOV	#XTNP+XRNP,R1		; XRPH follows XTPH
+15$:
+	CLR	(R0)+
+	SOB	R1,15$
+	ALUN$S	#VMLUN,#"SY,#0
+	BCS	90$
+	MOV	#$FRHD,R0
+	CALL	$INIDM
+	MOV	R2,$FRSIZ
+	CALL	VINIT
+	BCS	90$
+	CLR	XVOFF
+	CLC
+90$:
+	RETURN
+
+; VMLIB's fatal error path: leave the routine that was running.
+	.ENABL	LSB
+$ERMSG::
+	MOV	R1,XVERR
+	MOV	#1,XVOFF
+	MOV	XVSTK,SP
+	SEC
+	RETURN
+
+; The slot's byte for image offset R4 -> R0. R5 = the slot.
+	.ENABL	LSB
+XVADR:
+	MOV	R4,R0
+	CMP	R4,XVE
+	BLO	10$
+	SUB	XVE,R0
+	ADD	#SL.POL,R0
+10$:
+	ADD	R5,R0
+	RETURN
+
+; Set XVT and XVNP from XVE and XVNPL. C set if the image needs too many
+; pages.
+	.ENABL	LSB
+XVSIZE:
+	MOV	XVNPL,R0
+	MOV	R0,R1
+	ASL	R0
+	ASL	R0
+	ASL	R0
+	ASL	R1
+	ADD	R1,R0			; NPL * 10
+	ADD	XVE,R0
+	MOV	R0,XVT
+	CLR	R2
+	MOV	R0,R3
+	ADD	#VM.UPG-1,R3
+	DIV	#VM.UPG,R2
+	MOV	R2,XVNP
+	CMP	R2,#XVMXP
+	BHI	90$
+	CLC
+	RETURN
+90$:
+	SEC
+	RETURN
+
+	.ENABL	LSB
+XVSAVE::
+	MOV	SP,XVSTK
+	TST	XVOFF
+	BEQ	11$
+	JMP	85$
+11$:
+	CMP	R0,#XVNF
+	BLO	12$
+	JMP	85$
+12$:
+	MOV	R0,XVFID
+	ASL	R0
+	TST	XVTAB(R0)
+	BEQ	13$
+	JMP	80$			; already stored
+13$:
+	MOV	R5,XVSLP
+	MOV	SL.END(R5),R0
+	SUB	R5,R0
+	MOV	R0,XVE
+	MOV	SL.NPL(R5),XVNPL
+	CALL	XVSIZE
+	BCS	85$
+	CLR	XVAL
+	MOV	#VM.UPG,R1		; the directory page
+	CALL	VALLOC
+	BCS	85$
+	MOV	R1,XVDIR
+10$:
+	CMP	XVAL,XVNP
+	BHIS	20$
+	MOV	#VM.UPG,R1
+	CALL	VALLOC
+	BCS	84$
+	MOV	XVAL,R0
+	ASL	R0
+	MOV	R1,XVH(R0)
+	INC	XVAL
+	BR	10$
+20$:
+	CLR	XVI
+	CLR	XVOF
+30$:					; the data pages
+	CMP	XVI,XVNP
+	BHIS	50$
+	MOV	XVI,R0
+	ASL	R0
+	MOV	XVH(R0),R1
+	MOV	R1,XVVA
+	MOV	#1,R0
+	CALL	VLOCK
+	BCS	84$
+	MOV	R0,R2			; the page
+	MOV	XVSLP,R5
+	MOV	XVOF,R4
+	MOV	XVT,R3
+	SUB	R4,R3			; bytes left
+	CMP	R3,#VM.UPG
+	BLOS	35$
+	MOV	#VM.UPG,R3
+35$:
+	MOV	R3,-(SP)
+40$:
+	CALL	XVADR
+	MOVB	(R0),(R2)+
+	INC	R4
+	DEC	R3
+	BNE	40$
+	MOV	(SP)+,R3
+	ADD	R3,XVOF
+	MOV	XVVA,R1
+	CALL	VUNLOCK
+	BCS	84$
+	INC	XVI
+	BR	30$
+50$:					; the directory page
+	MOV	XVDIR,R1
+	MOV	#1,R0
+	CALL	VLOCK
+	BCS	84$
+	MOV	XVNP,XD.NP(R0)
+	MOV	XVSLP,R5
+	MOV	SL.CNT(R5),XD.CNT(R0)
+	MOV	XVNPL,XD.NPL(R0)
+	MOV	XVE,XD.E(R0)
+	ADD	#XD.HND,R0
+	MOV	#XVH,R1
+	MOV	XVNP,R2
+60$:
+	MOV	(R1)+,(R0)+
+	SOB	R2,60$
+	MOV	XVDIR,R1
+	CALL	VUNLOCK
+	BCS	84$
+	MOV	XVFID,R0
+	ASL	R0
+	MOV	XVDIR,XVTAB(R0)
+	INC	XVSVS
+80$:
+	CLC
+	RETURN
+84$:
+	CALL	XVDROP			; give back what was allocated
+85$:
+	SEC
+	RETURN
+
+; Free the directory page XVDIR and the first XVAL data pages in XVH (a save
+; that failed part way). Clobbers R0-R2.
+	.ENABL	LSB
+XVDROP:
+	CLR	XVI
+10$:
+	CMP	XVI,XVAL
+	BHIS	20$
+	MOV	XVI,R0
+	ASL	R0
+	MOV	XVH(R0),R1
+	CALL	VFREE
+	INC	XVI
+	BR	10$
+20$:
+	MOV	XVDIR,R1
+	CALL	VFREE
+	CLC
+	RETURN
+
+	.ENABL	LSB
+XVLOAD::
+	MOV	SP,XVSTK
+	TST	XVOFF
+	BNE	85$
+	CMP	R0,#XVNF
+	BHIS	85$
+	ASL	R0
+	MOV	XVTAB(R0),R1
+	BEQ	85$
+	MOV	R1,XVDIR
+	MOV	R5,XVSLP
+	CLR	R0
+	CALL	VLOCK
+	BCS	85$
+	MOV	XD.NP(R0),XVNP
+	MOV	XD.NPL(R0),XVNPL
+	MOV	XD.E(R0),XVE
+	ADD	#XD.HND,R0
+	MOV	#XVH,R1
+	MOV	XVNP,R2
+10$:
+	MOV	(R0)+,(R1)+
+	SOB	R2,10$
+	MOV	XVDIR,R1
+	CALL	VUNLOCK
+	BCS	85$
+	CALL	XVSIZE
+	BCS	85$
+	CLR	XVI
+	CLR	XVOF
+30$:
+	CMP	XVI,XVNP
+	BHIS	50$
+	MOV	XVI,R0
+	ASL	R0
+	MOV	XVH(R0),R1
+	MOV	R1,XVVA
+	CLR	R0
+	CALL	VLOCK
+	BCS	85$
+	MOV	R0,R2			; the page
+	MOV	XVSLP,R5
+	MOV	XVOF,R4
+	MOV	XVT,R3
+	SUB	R4,R3
+	CMP	R3,#VM.UPG
+	BLOS	35$
+	MOV	#VM.UPG,R3
+35$:
+	MOV	R3,-(SP)
+40$:
+	CALL	XVADR
+	MOVB	(R2)+,(R0)
+	INC	R4
+	DEC	R3
+	BNE	40$
+	MOV	(SP)+,R3
+	ADD	R3,XVOF
+	MOV	XVVA,R1
+	CALL	VUNLOCK
+	BCS	85$
+	INC	XVI
+	BR	30$
+50$:
+	MOV	XVSLP,R5
+	MOV	R5,SL.END(R5)		; SL.END is an address in this slot
+	ADD	XVE,SL.END(R5)
+	INC	XVLDS
+	CLC
+	RETURN
+85$:
+	SEC
+	RETURN
+
+	.ENABL	LSB
+XVFLUSH::
+	MOV	SP,XVSTK
+	TST	XVOFF
+	BNE	90$
+	CLR	XVFID
+10$:
+	MOV	XVFID,R0
+	ASL	R0
+	MOV	XVTAB(R0),XVDIR
+	BEQ	40$
+	CLR	XVTAB(R0)
+	MOV	XVDIR,R1
+	CLR	R0
+	CALL	VLOCK
+	BCS	40$
+	MOV	XD.NP(R0),XVAL
+	ADD	#XD.HND,R0
+	MOV	#XVH,R1
+	MOV	XVAL,R2
+20$:
+	MOV	(R0)+,(R1)+
+	SOB	R2,20$
+	MOV	XVDIR,R1
+	CALL	VUNLOCK
+	BCS	40$
+	CALL	XVDROP
+40$:
+	INC	XVFID
+	CMP	XVFID,#XVNF
+	BLO	10$
+90$:
+	RETURN
+
+	.END

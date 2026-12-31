@@ -1,0 +1,13 @@
+; XRMDSEG.MAC -- Live partition segment table for XRMD.
+; Collector records are converted to pixel-independent spans at each tick:
+; XRSEGS holds MAXSEG six-word records and XRNAMS the six-byte names. MAXSEG is
+; 96. in xrmd.mac, which stops converting there: keep the two in step.
+	.TITLE	XRMD live partition segment table
+	.IDENT	/V1.02/
+	.PSECT	XDATA,D,RW
+XRMTOT::	.WORD	0		; total 32-word blocks from GETSYS
+XRMCNT::	.WORD	0		; live segment count
+XRSEGS::	.BLKW	6.*96.
+XRNAMS::	.BLKB	6.*96.
+	.EVEN
+	.END

@@ -1,0 +1,48 @@
+XCALC
+
+Provides a basic four-function calculator for the connected X server. Use
+the keypad or supported keyboard input to enter numbers and operations.
+The display shows the current number and calculation result.
+
+Topics:
+  NUMBER ADD SUBTRACT MULTIPLY DIVIDE SIGN PERCENT DECIMAL EQUALS CLEAR
+  EXIT
+For operation help, type HELP /XCALC operation, for example
+HELP /XCALC ADD.
+
+The X server can supply foreground and background colors for the
+xcalc instance or XCalc class.
+
+1 NUMBER
+Enter a digit to build the current number. Digits range from 0 through 9.
+
+1 ADD
+Select + to add the current number to the stored value.
+
+1 SUBTRACT
+Select - to subtract the current number from the stored value.
+
+1 MULTIPLY
+Select * to multiply the stored value by the current number.
+
+1 DIVIDE
+Select / to divide the stored value by the current number.
+
+1 SIGN
+Select +/- to change the sign of the current number.
+
+1 PERCENT
+Select % to divide the current number by 100.
+
+1 DECIMAL
+Select . to enter a decimal point. The calculator keeps up to two digits
+after the decimal point.
+
+1 EQUALS
+Select = to complete the pending arithmetic operation.
+
+1 CLEAR
+Select AC to clear the current number, stored value, and pending operation.
+
+1 EXIT
+Close the calculator window or terminate XCALC to stop the task.

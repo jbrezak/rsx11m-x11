@@ -1,0 +1,13 @@
+; vmovl.mac -- VMLIB-backed terminal history overlay.
+; VMM pages and this overlay remain independent of the APR7 screen VSECT.
+	.TITLE	RSXTERM VMM overlay
+	.IDENT	/V0.01/
+	.LIBRARY	/LB:[1,1]BQTMAC/
+	VMSTR	== 80.
+	VMROWB	== 160.
+	CLRSLT	= 32.
+	VMHIST	== 460.		; history rows: 230 pages of 2 rows
+	SELNPG	== 20.		; selection pages (230 + 20 + 6 spare = 256)
+	.PSECT	XCODE,I,RO
+	.INCLUDE	/rtvmm.mac/
+	.END

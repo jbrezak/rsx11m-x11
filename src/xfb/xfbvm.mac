@@ -1,0 +1,136 @@
+; XFBVM.MAC -- standalone VMLIB allocator test for XFB integration.
+;
+; Exercise initialization, the 128-byte item class, VADDR locks, scrubbed
+; reuse, and free-list accounting without linking the production XFB client.
+
+	.TITLE	XFBVM VMLIB test
+	.IDENT	/V0.01/
+	.LIBRARY /LB:[1,1]BQTMAC/
+	.MCALL	ALUN$S, EXIT$S, FSRSZ$, .MSG
+	.INCLUDE /VMEMDEF.MAC/
+
+VMLUN	== 4.
+E$R4	== 4
+E$R73	== 73.
+E$R76	== 76.
+S$V2	== -76		; signed byte for 302 octal severity
+
+	FSRSZ$	1.
+
+	.PSECT	XDATA,D,RW
+$FRHD::	.BLKW	2
+$FRSIZ::	.BLKW	1
+VMERR::	.WORD	0
+VMRSN::	.WORD	0
+VMESP::	.WORD	0
+VMHND:	.WORD	0
+VMNEW:	.WORD	0
+VMPHSE:	.WORD	0
+VMSBUF:	.BLKB	VMS.SIZ
+	.EVEN
+
+	.PSECT	XCODE,I,RO
+
+; Initialize VMLIB and test one reusable 128-byte-class slot.
+	.ENABL	LSB
+START::
+	ALUN$S	#TILUN,#"TI,#0
+	BCC	10$
+	EXIT$S
+10$:
+	ALUN$S	#VMLUN,#"SY,#0
+	BCC	15$
+	EXIT$S
+15$:
+	MOV	SP,VMESP
+	MOV	#$FRHD,R0
+	CALL	$INIDM
+	MOV	R2,$FRSIZ
+	CALL	VINIT
+	BCC	20$
+	JMP	80$
+20$:
+
+	MOV	#1,VMPHSE
+	MOV	#VM.U128,R1
+	CALL	VALLOC
+	BCC	30$
+	JMP	80$
+30$:
+	MOV	R1,VMHND
+
+	MOV	#2,VMPHSE
+	MOV	#1,R0
+	MOV	VMHND,R1
+	CALL	VLOCK
+	BCC	40$
+	JMP	80$
+40$:
+	MOV	#012345,(R0)
+	MOV	VMHND,R1
+	CALL	VUNLOCK
+	BCC	50$
+	JMP	80$
+50$:
+
+	MOV	#3,VMPHSE
+	MOV	VMHND,R1
+	CALL	VFREE
+	BCC	60$
+	JMP	80$
+60$:
+
+	MOV	#4,VMPHSE
+	MOV	#VM.U128,R1
+	CALL	VALLOC
+	BCC	70$
+	JMP	80$
+70$:
+	MOV	R1,VMNEW
+	CMP	R1,VMHND
+	BNE	80$
+
+	MOV	#5,VMPHSE
+	CLR	R0
+	MOV	VMNEW,R1
+	CALL	VLOCK
+	BCC	75$
+	JMP	80$
+75$:
+	TST	(R0)
+	BEQ	120$
+	MOV	#7,VMPHSE
+120$:
+	MOV	VMNEW,R1
+	CALL	VUNLOCK
+	BCC	100$
+	JMP	80$
+100$:
+
+	MOV	#6,VMPHSE
+	MOV	VMNEW,R1
+	CALL	VFREE
+	BCC	110$
+	JMP	80$
+110$:
+	MOV	#VMSBUF,R0
+	CALL	VMSTAT
+	TST	VMSBUF+VMS.LIV
+	BNE	80$
+	.MSG	<"XFBVM: PASS">
+	BR	90$
+80$:
+	.MSG	<"XFBVM: FAIL phase=%D status=%P">,<VMPHSE,R0>
+90$:
+	EXIT$S
+
+; VMLIB fatal errors abandon their call chain. Restore the task's startup
+; stack, report the failure, and terminate instead of returning to VMLIB.
+	.ENABL	LSB
+$ERMSG::
+	MOV	R1,VMRSN
+	MOV	VMESP,SP
+	.MSG	<"XFBVM: VMLIB fatal reason=%P">,<VMRSN>
+	EXIT$S
+
+	.END	START

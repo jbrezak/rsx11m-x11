@@ -1,0 +1,273 @@
+; xrmtest.mac -- Verify X11LIB resource lookup, including dotted resource paths on RSX.
+	.TITLE	XRMTEST resource lookup probe
+	.IDENT	/V0.01/
+	.LIBRARY	/LB:[1,1]BQTMAC/
+	.MCALL	.MSG,ALUN$S,EXIT$S
+	.LIBRARY	/SY:[X11]X11.MLB/
+	.MCALL	X11OP$,X11AT$
+	X11OP$
+	X11AT$
+
+TILUN	= 3
+LF	= 12
+
+	.PSECT	DATA,D,RW
+QUERY:	.WORD	DB,DBLEN
+	.BLKW	4
+TESTP:	.WORD	TESTS
+TESTNO:	.WORD	0
+
+PROPCF:	.WORD	^X0110,0,WIREWR,WIRERD,PROPBF,128.
+PROPBF:	.BLKB	128.
+PIXQRY:	.WORD	0,0,INAME,ICLASS,0,0
+PIXCM:	.WORD	^X21,0
+PIXFG:	.WORD	0,0
+PIXBG:	.WORD	-1,0
+PIXCFG:	.WORD	PROPCF,PIXQRY,PIXCM,PIXFG,PIXBG
+RXPTR:	.WORD	RXTAB
+TXPTR:	.WORD	TXTAB
+
+	.PSECT	TEXT,D,RO
+DB:	.ASCII	/! resource test/
+	.BYTE	LF
+	.ASCII	/*font: generic/
+	.BYTE	LF
+	.ASCII	/XTerm.Font: class/
+	.BYTE	LF
+	.ASCII	/rsxterm*font: instance/
+	.BYTE	LF
+	.ASCII	/rsxterm.geometry: earlier/
+	.BYTE	LF
+	.ASCII	/rsxterm*geometry: loose/
+	.BYTE	LF
+	.ASCII	/rsxterm.geometry: 80x45/
+	.BYTE	LF
+	.ASCII	/XTerm*BoldFont: 8x13bold/
+	.BYTE	LF
+	.ASCII	/?.bell: wildcard/
+	.BYTE	LF
+	.ASCII	/rsxterm*empty:/
+	.BYTE	LF
+; dotted resource paths (a path of several components after the application)
+	.ASCII	/rsxterm*map.partition.color: gray/
+	.BYTE	LF
+	.ASCII	/rsxterm.map.task.color: tight/
+	.BYTE	LF
+	.ASCII	/XTerm*Map.Task.Color: class/
+	.BYTE	LF
+	.ASCII	/*map.common.color: bare/
+	.BYTE	LF
+	.ASCII	/rsxterm*map.driver.color: red/
+	.BYTE	LF
+	.ASCII	/*map.driver.color: bare/
+	.BYTE	LF
+	.ASCII	/rsxterm*task.color: wrong/
+	.BYTE	LF
+	.ASCII	/rsxterm*map.partition: short/
+	.BYTE	LF
+	.ASCII	/rsxterm*map.partition.color.extra: long/
+DBLEN	= .-DB
+
+INAME:	.ASCIZ	/rsxterm/
+ICLASS:	.ASCIZ	/XTerm/
+OTHER:	.ASCIZ	/other/
+FONT:	.ASCIZ	/font/
+CFONT:	.ASCIZ	/Font/
+BOLD:	.ASCIZ	/boldFont/
+CBOLD:	.ASCIZ	/BoldFont/
+GEOM:	.ASCIZ	/geometry/
+BELL:	.ASCIZ	/bell/
+EMPTY:	.ASCIZ	/empty/
+ABSENT:	.ASCIZ	/absent/
+MPART:	.ASCIZ	/map.partition.color/
+CMPART:	.ASCIZ	/Map.Partition.Color/
+MTASK:	.ASCIZ	/map.task.color/
+CMTASK:	.ASCIZ	/Map.Task.Color/
+MCOMM:	.ASCIZ	/map.common.color/
+CMCOMM:	.ASCIZ	/Map.Common.Color/
+MDRV:	.ASCIZ	/map.driver.color/
+CMDRV:	.ASCIZ	/Map.Driver.Color/
+MDRVSZ:	.ASCIZ	/map.driver.size/
+CMDRSZ:	.ASCIZ	/Map.Driver.Size/
+TCOL:	.ASCIZ	/task.color/
+CTCOL:	.ASCIZ	/Task.Color/
+MPSHRT:	.ASCIZ	/map.partition/
+CMPSHR:	.ASCIZ	/Map.Partition/
+MPLONG:	.ASCIZ	/map.partition.color.extra/
+CMPLNG:	.ASCIZ	/Map.Partition.Color.Extra/
+
+VINS:	.ASCII	/instance/
+VCLS:	.ASCII	/class/
+VGEN:	.ASCII	/generic/
+VGEO:	.ASCII	/80x45/
+VBLD:	.ASCII	/8x13bold/
+VBEL:	.ASCII	/wildcard/
+VGRAY:	.ASCII	/gray/
+VTIGHT:	.ASCII	/tight/
+VBARE:	.ASCII	/bare/
+VRED:	.ASCII	/red/
+VWRONG:	.ASCII	/wrong/
+VSHORT:	.ASCII	/short/
+VLONG:	.ASCII	/long/
+	.EVEN
+TESTS:
+	.WORD	INAME,ICLASS,FONT,CFONT,VINS,8.
+	.WORD	OTHER,ICLASS,FONT,CFONT,VCLS,5.
+	.WORD	OTHER,0,FONT,CFONT,VGEN,7.
+	.WORD	INAME,ICLASS,GEOM,0,VGEO,5.
+	.WORD	INAME,ICLASS,BOLD,CBOLD,VBLD,8.
+	.WORD	OTHER,0,BELL,0,VBEL,8.
+	.WORD	INAME,0,EMPTY,0,EMPTY,0
+	.WORD	INAME,0,ABSENT,0,0,0
+; dotted paths: the instance and a loose binding to the first component
+	.WORD	INAME,ICLASS,MPART,CMPART,VGRAY,4
+; tight beats the class entry; the class entry alone matches another instance
+	.WORD	INAME,ICLASS,MTASK,CMTASK,VTIGHT,5
+	.WORD	OTHER,ICLASS,MTASK,CMTASK,VCLS,5
+; a leading loose binding skips the application
+	.WORD	OTHER,0,MCOMM,CMCOMM,VBARE,4
+	.WORD	INAME,ICLASS,MCOMM,CMCOMM,VBARE,4
+; the instance beats the entry that skips the application
+	.WORD	INAME,ICLASS,MDRV,CMDRV,VRED,3
+; a path with a different last component, a shorter path, a longer path
+	.WORD	INAME,ICLASS,MDRVSZ,CMDRSZ,0,0
+	.WORD	INAME,ICLASS,TCOL,CTCOL,VWRONG,5
+	.WORD	INAME,ICLASS,MPSHRT,CMPSHR,VSHORT,5
+	.WORD	INAME,ICLASS,MPLONG,CMPLNG,VLONG,4
+	.WORD	0
+
+RMTEXT:	.ASCII	/rsxterm*foreground: yellow/
+	.BYTE	LF
+	.ASCII	/XTerm*background: #123456/
+	.BYTE	LF
+RMLEN	= .-RMTEXT
+RMPAD	= <RMLEN+3>&^C3
+	.BLKB	RMPAD-RMLEN
+RMHDR:	.BYTE	1,8.
+	.WORD	0,RMPAD/4,0,XATSTR,0,0,0,RMLEN,0
+	.BLKW	6
+
+FGHDR:	.BYTE	1,0
+	.BLKW	3
+	.WORD	^X0FF00,^X00FF
+	.BLKW	10.
+BGHDR:	.BYTE	1,0
+	.BLKW	7
+	.WORD	^X3456,^X0012
+	.BLKW	6
+
+RXTAB:	.WORD	RMHDR,32.,RMTEXT,RMPAD,FGHDR,32.,BGHDR,32.,0,0
+TXTAB:	.WORD	XOPGPR,24.,XOPANC,20.,XOPALC,16.,0,0
+
+	.PSECT	CODE,I,RO
+; Compare each resource value and report the failing case number.
+	.ENABL	LSB
+START:
+	ALUN$S	#TILUN,#"TI
+10$:
+	MOV	TESTP,R0
+	TST	(R0)
+	BEQ	80$
+	INC	TESTNO
+	MOV	#QUERY+4,R1
+	MOV	#4,R2
+20$:
+	MOV	(R0)+,(R1)+
+	SOB	R2,20$
+	MOV	R0,TESTP
+	MOV	#QUERY,R0
+	CALL	XRMFND
+	MOV	TESTP,R2
+	MOV	(R2)+,R3
+	BCC	30$
+	TST	R3
+	BEQ	60$
+	BR	70$
+30$:
+	TST	R3
+	BEQ	70$
+	CMP	R1,(R2)
+	BNE	70$
+	TST	R1
+	BEQ	60$
+40$:
+	CMPB	(R0)+,(R3)+
+	BNE	70$
+	SOB	R1,40$
+60$:
+	ADD	#4,TESTP
+	BR	10$
+70$:
+	.MSG	<"XRMTEST: case %D failed">,<TESTNO>
+	BR	90$
+80$:
+	INC	TESTNO
+	CALL	TESTPX
+	BCS	70$
+	.MSG	<"XRMTEST: %D cases passed">,<TESTNO>
+90$:
+	EXIT$S
+; Verify the shared root-property and color-allocation callback path.
+	.ENABL	LSB
+TESTPX:
+	MOV	#PIXCFG,R0
+	CALL	XRMCLR
+	BCS	80$
+	CMP	PIXFG,#^X0FF00
+	BNE	80$
+	CMP	PIXFG+2,#^X00FF
+	BNE	80$
+	CMP	PIXBG,#^X3456
+	BNE	80$
+	CMP	PIXBG+2,#^X0012
+	BNE	80$
+	MOV	TXPTR,R0
+	TST	(R0)
+	BNE	80$
+	MOV	RXPTR,R0
+	TST	(R0)
+	BNE	80$
+	CLC
+	BR	90$
+80$:
+	SEC
+90$:
+	RTS	PC
+
+; Check the opcode and byte count of each outgoing request.
+	.ENABL	LSB
+WIREWR:
+	MOV	TXPTR,R2
+	CMPB	(R0),(R2)
+	BNE	80$
+	CMP	R1,2(R2)
+	BNE	80$
+	ADD	#4,TXPTR
+	CLC
+	BR	90$
+80$:
+	SEC
+90$:
+	RTS	PC
+
+; Supply the next expected reply fragment.
+	.ENABL	LSB
+WIRERD:
+	MOV	RXPTR,R2
+	MOV	(R2)+,R3
+	TST	R3
+	BEQ	80$
+	CMP	R1,(R2)+
+	BNE	80$
+	MOV	R2,RXPTR
+10$:
+	MOVB	(R3)+,(R0)+
+	SOB	R1,10$
+	CLC
+	BR	90$
+80$:
+	SEC
+90$:
+	RTS	PC
+
+	.END	START

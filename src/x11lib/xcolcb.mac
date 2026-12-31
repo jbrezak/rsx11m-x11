@@ -1,0 +1,51 @@
+; xcolcb.mac -- X11PIX, the callback half of the color allocation.
+; The request builder (XALCLR) and the reply parser (XPIXRP) are in XCOLOR,
+; which is in the supervisor library X11RES; this module calls the caller's
+; write and read routines, which a supervisor-mode routine cannot do (only
+; the library is mapped for instructions there), so it is linked into the task.
+	.TITLE	XCOLCB X11 color allocation driver
+	.IDENT	/V0.01/
+	.LIBRARY	/SY:[X11]X11.MLB/
+	.PSECT	XCODE,I,RO
+
+; Allocate a pixel using XALCLR and a connected client's I/O callbacks.
+; R0=colormap CARD32 pointer, R1=write/read callback pair, R2/R3=text and
+; length (1..127). Return R0/R1=pixel on success and C on failure.
+XPSIZE	= 140.
+	.ENABL	LSB
+X11PIX::
+	TST	R3
+	BLE	80$
+	CMP	R3,#127.
+	BHI	80$
+	MOV	R1,-(SP)
+	MOV	R0,R1
+	SUB	#XPSIZE,SP
+	MOV	SP,R0
+	CALL	XALCLR
+	BCS	70$
+	MOV	R2,-(SP)
+	MOV	XPSIZE+2(SP),R2
+	CALL	@0(R2)
+	BCS	60$
+	MOV	XPSIZE+2(SP),R2
+	MOV	SP,R0
+	ADD	#2,R0
+	MOV	#32.,R1
+	CALL	@2(R2)
+	BCS	60$
+	MOV	(SP)+,R2
+	MOV	SP,R0
+	CALL	XPIXRP
+	BCS	70$
+	ADD	#XPSIZE+2,SP
+	RTS	PC
+60$:
+	TST	(SP)+
+70$:
+	ADD	#XPSIZE+2,SP
+80$:
+	SEC
+	RTS	PC
+
+	.END

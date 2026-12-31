@@ -1,0 +1,18 @@
+; vtcol.mac -- VT overlay child: the color lists (ANSI color state).
+
+	.TITLE	RSXTERM VT color drawing
+	.IDENT	/V0.01/
+	.LIBRARY	/LB:[1,1]BQTMAC/
+	SCRSTR	= 80.
+	CELSIZ	= 2
+	ROWBYT	= SCRSTR*CELSIZ
+	HISTROWS= 460.
+	CLRSLT	= 32.
+	CLRMAX	= 10.
+	DRDIRT	= 1
+	DRBLNK	= 2
+	SCRMAX	= SCRSTR*45.
+	XGCMASK	= ^X400C
+	XOPOPF	= 45.
+	.INCLUDE	/rtcol.mac/
+	.END

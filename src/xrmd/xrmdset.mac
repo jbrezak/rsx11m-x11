@@ -1,0 +1,422 @@
+; XRMDSET.MAC -- XRMD start-up code: theme and font resources, font opening and
+; the font metrics. Linked in the OVSET overlay with the other start-up modules
+; (see xrmd.odl): it is dead after the first redraw, so it costs no root space.
+; The root's data it uses is exported with :: in xrmd.mac.
+
+	.TITLE	XRMDSET XRMD start-up
+	.IDENT	/V1.00/
+	.LIBRARY	/LB:[1,1]BQTMAC/
+	.MCALL	.MSG, CALL, RETURN
+	.LIBRARY	/SY:[X11]X11.MLB/
+	.MCALL	X11OP$, X11EV$, X11GC$, X11QF$, XWN$, XWB$
+	X11OP$
+	X11EV$
+	X11GC$
+	X11QF$
+	XWN$
+	XWB$
+
+
+	.PSECT	XCODE,I,RO
+; Apply Xresources unless an explicit command-line theme was supplied.
+	.ENABL	LSB
+GETTHE::
+	JSR	PC,BLDRES
+	MOV	#XWD+XWDROT,R0
+	MOV	#RESQRY,R1
+	MOV	#OUTBUF+640.,R2		; the table, built in OUTBUF
+	MOV	CLIMSK,R3
+	MOV	#OUTBUF,R4		; the value slots, 128 bytes each
+	JMP	XRMAPP
+
+; Build the resource table in OUTBUF after the five value slots (640 bytes): the
+; theme, then the four map colors with names map.<kind>.color and classes
+; Map.<Kind>.Color put together from MAPKND. A record is a mask (2, 4, 8, 16: a
+; command line switch cannot hide these), the callback, the name and the class.
+	.ENABL	LSB
+BLDRES:
+	MOV	#OUTBUF+640.,R4
+	MOV	#1,(R4)+		; the theme: the /TH switch is mask 1
+	MOV	#SETTHE,(R4)+
+	MOV	#THMNAME,(R4)+
+	MOV	#THMCLAS,(R4)+
+	MOV	#OUTBUF+704.,R5		; the strings
+	MOV	#MAPKND,R3
+	MOV	#2,R2
+10$:
+	TSTB	(R3)
+	BEQ	90$
+	MOV	R2,(R4)+
+	MOV	#MAPRES,(R4)+
+	MOV	R5,(R4)+		; the name: map.<kind>.color
+	MOV	#MAPN1,R0
+	JSR	PC,BLDCPY
+	MOV	R3,R0
+	JSR	PC,BLDCPY
+	MOV	#MAPN2,R0
+	JSR	PC,BLDCPY
+	CLRB	(R5)+
+	MOV	R5,(R4)+		; the class: Map.<Kind>.Color
+	MOV	#MAPC1,R0
+	JSR	PC,BLDCPY
+	MOVB	(R3)+,R0		; the kind, first letter in capitals
+	BIC	#40,R0
+	MOVB	R0,(R5)+
+	MOV	R3,R0
+	JSR	PC,BLDCPY
+	MOV	R0,R3
+	INC	R3			; past the zero: the next kind
+	MOV	#MAPC2,R0
+	JSR	PC,BLDCPY
+	CLRB	(R5)+
+	ASL	R2
+	BR	10$
+90$:
+	CLR	(R4)
+	RTS	PC
+
+; Read xrmd*map.itemFont and xrmd*map.legendFont (classes Map.ItemFont and
+; Map.LegendFont) with a second XRMAPP pass, after the colors have been taken
+; from OUTBUF: the two value slots are the first 256 bytes and the table follows
+; the slots. The names are copied out by MAPFNT. C is the caller's to ignore.
+	.ENABL	LSB
+GETFNT::
+	CLR	ITMFNL
+	CLR	LGDFNL
+	MOV	#OUTBUF+640.,R4
+	MOV	#32.,(R4)+
+	MOV	#MAPFNT,(R4)+
+	MOV	#MAPFN1,(R4)+
+	MOV	#MAPFC1,(R4)+
+	MOV	#64.,(R4)+
+	MOV	#MAPFNT,(R4)+
+	MOV	#MAPFN2,(R4)+
+	MOV	#MAPFC2,(R4)+
+	CLR	(R4)
+	MOV	#XWD+XWDROT,R0
+	MOV	#RESQRY,R1
+	MOV	#OUTBUF+640.,R2
+	MOV	CLIMSK,R3
+	MOV	#OUTBUF,R4
+	JMP	XRMAPP
+
+; A font resource was found: R0 = its value slot, R3 = the length. Slot 0 is the
+; item font, slot 1 the legend font. Trailing blanks go; a name over 63 bytes is
+; ignored.
+	.ENABL	LSB
+MAPFNT:
+	MOV	#ITMFNM,R2
+	MOV	R0,R1
+	SUB	#OUTBUF,R1
+	ASH	#-7.,R1
+	BEQ	10$
+	MOV	#LGDFNM,R2
+10$:
+	CMP	R3,#63.
+	BHI	80$
+	MOV	R0,R4
+	ADD	R3,R4			; the end of the value
+20$:
+	TST	R3
+	BEQ	80$
+	CMPB	-1(R4),#40
+	BEQ	25$
+	CMPB	-1(R4),#11
+	BNE	30$
+25$:
+	DEC	R4
+	DEC	R3
+	BR	20$
+30$:
+	MOV	R3,64.(R2)
+	MOV	R3,R1
+40$:
+	MOVB	(R0)+,(R2)+
+	SOB	R1,40$
+80$:
+	CLC
+	RTS	PC
+
+; Copy the ASCIZ string at R0 to (R5)+, without the zero. R0 ends at the zero.
+	.ENABL	LSB
+BLDCPY:
+10$:
+	TSTB	(R0)
+	BEQ	90$
+	MOVB	(R0)+,(R5)+
+	BR	10$
+90$:
+	RTS	PC
+
+; A map color resource was found: R0 = its value slot. Note its palette entry.
+	.ENABL	LSB
+MAPRES:
+	SUB	#OUTBUF,R0
+	ASH	#-7.,R0			; the slot number
+	MOV	#1,R1
+	ASH	R0,R1
+	BIS	R1,MAPMSK
+	CLC
+	RTS	PC
+
+; Accept dark/light from either the command line or RESOURCE_MANAGER.
+	.ENABL	LSB
+SETTHE::
+	MOV	R0,R4
+	ADD	R3,R4
+10$:
+	TST	R3
+	BEQ	30$
+	CMPB	-1(R4),#40
+	BEQ	20$
+	CMPB	-1(R4),#11
+	BNE	30$
+20$:
+	DEC	R4
+	DEC	R3
+	BR	10$
+30$:
+	CMP	R3,#5.
+	BEQ	40$
+	CMP	R3,#4.
+	BEQ	60$
+	SEC
+	BR	90$
+40$:
+	MOVB	(R0)+,R1
+	BIC	#40,R1
+	CMPB	R1,#'L
+	BNE	80$
+	MOVB	(R0)+,R1
+	BIC	#40,R1
+	CMPB	R1,#'I
+	BNE	80$
+	MOVB	(R0)+,R1
+	BIC	#40,R1
+	CMPB	R1,#'G
+	BNE	80$
+	MOVB	(R0)+,R1
+	BIC	#40,R1
+	CMPB	R1,#'H
+	BNE	80$
+	MOVB	(R0)+,R1
+	BIC	#40,R1
+	CMPB	R1,#'T
+	BNE	80$
+	MOV	#1,THEME
+	CLC
+	BR	90$
+60$:
+	MOVB	(R0)+,R1
+	BIC	#40,R1
+	CMPB	R1,#'D
+	BNE	80$
+	MOVB	(R0)+,R1
+	BIC	#40,R1
+	CMPB	R1,#'A
+	BNE	80$
+	MOVB	(R0)+,R1
+	BIC	#40,R1
+	CMPB	R1,#'R
+	BNE	80$
+	MOVB	(R0)+,R1
+	BIC	#40,R1
+	CMPB	R1,#'K
+	BNE	80$
+	CLR	THEME
+	CLC
+	BR	90$
+80$:
+	SEC
+90$:
+	RTS	PC
+
+; Open "variable" for the canvas panes and load its widths. Without it, use the
+; fixed font and its cell width.
+	.ENABL	LSB
+OPENVF:
+	MOV	VARFNT,FPRM
+	MOV	VARFNT+2,FPRM+2.
+	MOV	#VARNAM,FPRM+4.
+	MOV	#VARNML,FPRM+8.
+	MOV	#OUTBUF,R0
+	MOV	#FPRM,R1
+	CLR	R2
+	CALL	XOPENF
+	JSR	PC,SENDRG
+	BCS	90$
+	MOV	#XWD,R0
+	MOV	#VARFNT,R1
+	MOV	#FWID,R2
+	CALL	XWFNTW
+	BCC	90$
+	MOV	FONTL,VARFNT
+	MOV	FONTH,VARFNT+2
+	MOV	#FWID,R0
+	MOV	#128.,R1
+10$:
+	MOVB	CELLW,(R0)+
+	SOB	R1,10$
+	CLC
+90$:
+	RTS	PC
+
+; Load the fonts: the layout and item fonts (OPENF0), then the legend font when
+; map.legendFont is set. A legend font that does not open is dropped: the legend
+; keeps the fixed font.
+	.ENABL	LSB
+OPENFNT::
+	JSR	PC,OPENF0
+	BCS	90$
+	TST	LGDFNL
+	BEQ	80$
+	MOV	LGDFL,FNTID
+	MOV	LGDFL+2,FNTIDH
+	MOV	#LGDFNM,FNTNAM
+	MOV	LGDFNL,FNTLEN
+	MOV	#LGDMET,FNTMET
+	JSR	PC,TRYFNT
+	BCS	70$
+	JSR	PC,MAKELGD
+	BCC	80$
+70$:
+	CLR	LGDFNL
+80$:
+	CLC
+90$:
+	RTS	PC
+
+; Load fixed for layout text, then the item font: map.itemFont if set, else 5x7,
+; with fixed as the fallback.
+	.ENABL	LSB
+OPENF0:
+	MOV	FONTL,FNTID
+	MOV	FONTH,FNTIDH
+	MOV	#FIXFONT,FNTNAM
+	MOV	#FIXFNL,FNTLEN
+	MOV	#CELLW,FNTMET
+	JSR	PC,TRYFNT
+	BCS	80$
+	JSR	PC,OPENVF
+	BCS	80$
+	TST	ITMFNL
+	BEQ	5$
+	MOV	SMFNTL,FNTID
+	MOV	SMFNTH,FNTIDH
+	MOV	#ITMFNM,FNTNAM
+	MOV	ITMFNL,FNTLEN
+	MOV	#SMLCW,FNTMET
+	JSR	PC,TRYFNT
+	BCC	90$
+5$:
+	MOV	SMFNTL,FNTID
+	MOV	SMFNTH,FNTIDH
+	MOV	#FONTNM,FNTNAM
+	MOV	#FONTNL,FNTLEN
+	MOV	#SMLCW,FNTMET
+	JSR	PC,TRYFNT
+	BCC	90$
+	MOV	FONTL,SMFNTL
+	MOV	FONTH,SMFNTH
+	MOV	CELLW,R0
+	MOV	R0,SMLCW
+	MOV	CELLH,R0
+	MOV	R0,SMLCH
+	MOV	FNTASC,R0
+	MOV	R0,SMLASC
+	CLC
+	BR	90$
+80$:
+	SEC
+90$:
+	RTS	PC
+
+; Open and query the selected font, then retain its cell metrics.
+	.ENABL	LSB
+TRYFNT:
+	MOV	FNTID,FPRM
+	MOV	FNTIDH,FPRM+2.
+	MOV	FNTNAM,FPRM+4.
+	MOV	FNTLEN,FPRM+8.
+	MOV	#OUTBUF,R0
+	MOV	#FPRM,R1
+	CLR	R2
+	CALL	XOPENF
+	JSR	PC,SENDRG
+	BCC	10$
+	JMP	TSCERR
+10$:
+	CLR	FONTER
+	MOV	#1,FONTCK
+	JSR	PC,SYNCXG
+	CLR	FONTCK
+	BCC	20$
+	JMP	TSCERR
+20$:
+	TST	FONTER
+	BEQ	30$
+	JMP	TSCERR
+30$:
+	MOV	#OUTBUF,R0
+	MOV	#FPRM,R1
+	CLR	R2
+	CALL	XQFNT
+	JSR	PC,SENDRG
+	BCC	40$
+	JMP	TSCERR
+40$:
+	; Ignore asynchronous events until the QueryFont reply arrives.
+50$:
+	MOV	#REPLY,R0
+	MOV	#32.,R1
+	JSR	PC,READX
+	BCS	80$
+	CMPB	REPLY,#XEVREP
+	BEQ	60$
+	TSTB	REPLY
+	BEQ	80$
+	BR	50$
+60$:
+	CMP	REPLY+4.,#7.
+	BLO	80$
+	CMP	REPLY+4.,#16383.
+	BHI	80$
+	TST	REPLY+6.
+	BNE	80$
+	MOV	#REPLY+32.,R0
+	MOV	#28.,R1
+	JSR	PC,READX
+	BCS	80$
+	MOV	REPLY+4.,R1
+	SUB	#7.,R1
+	ASL	R1
+	ASL	R1
+	JSR	PC,DRAINX
+	BCC	70$
+	JMP	TSCERR
+70$:
+	MOV	REPLY+XQFMIN,R0
+	CMP	R0,REPLY+XQFMAX
+	BNE	80$
+	TST	R0
+	BLE	80$
+	MOV	FNTMET,R2
+	MOV	R0,(R2)
+	MOV	REPLY+XQFASC,R0
+	TST	R0
+	BLE	80$
+	MOV	R0,2(R2)
+	MOV	REPLY+XQFDES,R1
+	TST	R1
+	BMI	80$
+	ADD	R1,R0
+	BLE	80$
+	MOV	R0,4(R2)
+	CLC
+	BR	90$
+80$:
+	SEC
+90$:
+	RTS	PC
+
+	.END

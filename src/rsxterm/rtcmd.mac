@@ -1,0 +1,250 @@
+; rtcmd.mac -- RSXTERM callbacks for X11LIB's MCR option scanner.
+
+; Parse standard X11 geometry. Commit only after all checks succeed.
+	.ENABL	LSB
+GEOPRS:
+	MOV	R0,-(SP)
+	MOV	#COLS,R0
+	MOV	#GEOOPT,R1
+	CALL	GEOCOP
+	MOV	(SP)+,R0
+	MOV	#GEOOPT,R1
+	CALL	X11GEO
+	BCS	90$
+	CMP	GEOOPT,#10.
+	BLO	80$
+	CMP	GEOOPT,#999.
+	BHI	80$
+	CMP	GEOOPT+2,#999.
+	BHI	80$
+	MOV	#GEOOPT,R0
+	MOV	#COLS,R1
+	CALL	GEOCOP
+	CLC
+	BR	90$
+80$:
+	SEC
+90$:
+	RTS	PC
+
+; Copy the geometry block from R0 to R1.
+	.ENABL	LSB
+GEOCOP:
+	MOV	#6,R2
+10$:
+	MOV	(R0)+,(R1)+
+	SOB	R2,10$
+90$:
+	RTS	PC
+
+; Load defaults into the same callbacks used by startup options. The
+; live screen buffer is scratch until the initial screen is cleared.
+	.ENABL	LSB
+GETRES:
+	MOV	ROOTL,RESGET
+	MOV	ROOTH,RESGET+2
+	MOV	#RESGET,R0
+	MOV	#RESQRY,R1
+	MOV	#RESTAB,R2
+	MOV	CLIMSK,R3
+	MOV	#SCREEN+RESCAP,R4
+	CALL	XRMAPP
+	BCS	90$
+	BIT	#2,CLIMSK
+	BNE	90$
+	TST	SBMODE
+	BEQ	90$
+	TST	SBRGHT
+	BEQ	90$
+	MOV	#XSBRGT,SBMODE
+90$:
+	RTS	PC
+
+; Store the shared scrollbar selector on a successful match.
+	.ENABL	LSB
+SBPRS:
+	CALL	X11SB
+	BCS	90$
+	MOV	R1,SBMODE
+90$:
+	RTS	PC
+
+; Apply scrollBar as the XTerm default side, unless /SB was supplied.
+	.ENABL	LSB
+SBRRES:
+	CALL	X11BOOL
+	BCS	90$
+	TST	R1
+	BEQ	10$
+	MOV	#XSBLFT,SBMODE
+	BR	90$
+10$:
+	MOV	#XSBNON,SBMODE
+90$:
+	RTS	PC
+
+; Record the rightScrollBar side preference when its value is valid.
+	.ENABL	LSB
+RSBRES:
+	CALL	X11BOOL
+	BCS	90$
+	MOV	R1,SBRGHT
+90$:
+	RTS	PC
+
+; The menuBar resource: false, true (the bar is pinned, 22 rows above the
+; text) or hide (the bar shows when the pointer reaches the top edge).  Any
+; other value is ignored.
+	.ENABL	LSB
+BARRES:
+	MOV	R0,-(SP)		; X11BOOL moves R0
+	CALL	X11BOOL
+	BCS	10$
+	CLR	BARHID
+	MUL	#22.,R1
+	MOV	R1,BARH
+	BR	90$
+10$:
+	CMP	R3,#4
+	BNE	90$
+	MOV	(SP),R0
+	MOV	#BARHDN,R2
+	MOV	R3,R4
+20$:
+	MOVB	(R0)+,R5
+	BIC	#40,R5
+	CMPB	R5,(R2)+
+	BNE	90$
+	SOB	R4,20$
+	MOV	#1,BARHID
+	CLR	BARH
+90$:
+	TST	(SP)+
+	RTS	PC
+
+; jumpScroll and fastScroll resources, as in xterm (default true).
+; The other true/false resources: scrollKey, scrollTtyOutput, visualBell,
+; reverseWrap and the like.  GENBOL finds the variable in BOOLVT by the entry
+; (R2), then BOOLSE stores the value.
+	.ENABL	LSB
+GENBOL:
+	SUB	#RESTAB,R2		; the entry: 8 bytes, BOOLVT: 2
+	ASR	R2
+	ASR	R2
+	MOV	BOOLVT(R2),-(SP)
+BOOLSE:
+	CALL	X11BOOL
+	BCS	80$
+	MOV	R1,@(SP)+
+	RTS	PC			; (C is clear)
+80$:
+	TST	(SP)+
+	SEC
+	RTS	PC
+
+; Parse a case-insensitive true/false resource value into R1.
+	.ENABL	LSB
+X11BOOL:
+	CMP	R3,#4.
+	BEQ	10$
+	CMP	R3,#5.
+	BNE	80$
+	MOV	#BOOLNO,R2
+	BR	20$
+10$:
+	MOV	#BOOLYES,R2
+20$:
+	MOV	R3,R4
+30$:
+	MOVB	(R0)+,R5
+	BIC	#40,R5
+	CMPB	R5,(R2)+
+	BNE	80$
+	SOB	R4,30$
+	CLR	R1
+	CMP	R3,#4.
+	BNE	40$
+	INC	R1
+40$:
+	CLC
+	BR	90$
+80$:
+	SEC
+90$:
+	RTS	PC
+
+; Save the font name and length. Fold font names for the server's
+; lower-case aliases, even when MCR uppercases the command line.
+	.ENABL	LSB
+FNPRS:
+	MOV	R0,FNTPTR
+	MOV	R3,FNTLEN
+	JMP	X11FNM
+
+; Take the resource instance name from /NA, as xterm's -name does: both the
+; resource query and the WM_CLASS instance use it, so one `name*font:` block
+; configures xterm and RSXTERM alike. MCR upper-cases the command line, and
+; instance names are lower case; X11CMD leaves the value NUL-terminated.
+	.ENABL	LSB
+NAPRS:
+	MOV	R0,RESQRY+4.
+	MOV	R0,XWD+XWDINS
+	JMP	X11FNM
+
+; Record the foreground color text for allocation after X11 setup.
+	.ENABL	LSB
+FGPRS:
+	MOV	R0,FGPTR
+	MOV	R3,FGLEN
+	CLC
+90$:
+	RTS	PC
+
+; Record the background color text for allocation after X11 setup.
+	.ENABL	LSB
+BGPRS:
+	MOV	R0,BGPTR
+	MOV	R3,BGLEN
+	CLC
+90$:
+	RTS	PC
+
+
+; Save the bold font selection for the font loader.
+	.ENABL	LSB
+BFPRS:
+	MOV	R0,BFNPTR
+	MOV	R3,BFNLEN
+	JMP	X11FNM
+
+; Read the selectToClipboard X resource as a strict boolean.
+	.ENABL	LSB
+CLIPRS:
+	MOV	R0,R2
+	MOV	R3,R5
+	CMP	R3,#4.
+	BEQ	10$
+	CMP	R3,#5.
+	BNE	80$
+	MOV	#CLIPNO,R4
+	BR	20$
+10$:
+	MOV	#CLIPYES,R4
+20$:
+	MOV	R2,R0
+30$:
+	MOVB	(R0)+,R1
+	BIC	#40,R1
+	CMPB	R1,(R4)+
+	BNE	80$
+	SOB	R5,30$
+	CMP	R3,#4.
+	BEQ	40$
+	CLR	SELCLIP
+	BR	50$
+40$:
+	MOV	#1,SELCLIP
+50$:	CLC
+	BR	90$
+80$:	SEC
+90$:	RTS	PC

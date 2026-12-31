@@ -1,0 +1,117 @@
+; keyprb.mac -- Show the bytes the terminal sends for each key.
+; Run in RSXTERM: RUN SY:[X11]KEYPRB. It clears the screen, reads raw bytes
+; and writes each one back visibly: ESC as ^, CR as |, LF as ~, BS as <.
+; A grave accent starts a new line, and an apostrophe followed by a letter
+; writes a control sequence to the terminal (modes, reports); 'q ends.  (No
+; reply or key sends either character.)  test/rsxterm/keys.py
+; drives it and compares the lines with the expected text.
+	.TITLE	KEYPRB terminal key probe
+	.IDENT	/V0.01/
+	.MCALL	ALUN$S,QIOW$S,EXIT$S
+
+TILUN	= 1
+TIEFN	= 1
+ESCCHR	= 33
+
+	.PSECT	DATA,D,RW
+IOSB:	.BLKW	2
+CHBUF:	.BYTE	0
+CMD:	.BYTE	0		; nonzero: the next byte is a command
+
+	.PSECT	TEXT,D,RO
+CLEAR:	.BYTE	ESCCHR
+	.ASCII	/[H/
+	.BYTE	ESCCHR
+	.ASCII	/[J/
+CLEARL	= .-CLEAR
+CRLF:	.BYTE	15,12
+
+; SEQ LETTER,<text> -- ESC and the text, written for \letter.
+	.MACRO	SEQ	LETTER,NAME,STR
+	.WORD	LETTER,NAME,NAME'E-NAME
+	.PSECT	SEQS,D,RO
+NAME:	.BYTE	ESCCHR
+	.ASCII	|STR|
+NAME'E:
+	.PSECT	TEXT
+	.ENDM
+
+TABLE:
+	SEQ	'a,QA,^%=%			; DECKPAM
+	SEQ	'b,QB,^%>%			; DECKPNM
+	SEQ	'c,QC,^%[?1h%		; DECCKM
+	SEQ	'd,QD,^%[20h%		; LNM
+	SEQ	'e,QE,^%[61"p%		; level 1
+	SEQ	'f,QF,^%[63;1"p%		; level 3
+	SEQ	'g,QG,^%[?1;66l%		; DECCKM and DECNKM off
+	SEQ	'h,QH,^%[?66h%		; DECNKM
+	SEQ	'i,QI,^%[20l%		; LNM off
+	SEQ	't,QT,^%[2$w%		; DECRQPSR: tab stops
+	SEQ	'r,QR,^%P2$t5/10/44%	; DECRSPS (its ST is \s)
+	SEQ	's,QS,^%\%
+	SEQ	'j,QJ,^%[?5$p%		; DECRQM of the new modes
+	SEQ	'k,QK,^/[?25$p/
+	SEQ	'l,QL,^/[?42$p/
+	SEQ	'm,QM,^/[?66$p/
+	SEQ	'n,QN,^/[20$p/
+; The status line: 'u host-writable; 'x goes there, asks the column and comes
+; back; 'w goes there and asks DECSASD (RSXTERM keeps one reply a write); 'z
+; and 'o ask for both settings; 'p none.
+	SEQ	'u,QU,^%[2$~%
+	SEQ	'x,QX,^%[1$}|<33>|[5G|<33>|[6n|<33>|[0$}%
+	SEQ	'w,QW,^%[1$}|<33>|P$q$}|<33>|\|<33>|[0$}%
+	SEQ	'z,QZ,^/P$q$}/
+	SEQ	'o,QO,^/P$q$~/
+	SEQ	'p,QP,^%[0$~%
+	.WORD	0
+
+	.PSECT	CODE,I,RO
+	.ENABL	LSB
+START:
+	ALUN$S	#TILUN,#"TI
+	QIOW$S	#IO.ATT,#TILUN,#TIEFN,,#IOSB
+	QIOW$S	#IO.WAL,#TILUN,#TIEFN,,#IOSB,,<#CLEAR,#CLEARL,#0>
+10$:	QIOW$S	#IO.RAL!TF.RNE,#TILUN,#TIEFN,,#IOSB,,<#CHBUF,#1>
+	CLR	R0
+	BISB	CHBUF,R0
+	TSTB	CMD
+	BEQ	20$
+	CLRB	CMD
+	CMP	R0,#'q
+	BNE	12$
+	JMP	90$
+12$:	MOV	#TABLE,R4
+14$:	TST	(R4)
+	BEQ	10$
+	CMP	R0,(R4)
+	BEQ	16$
+	ADD	#6,R4
+	BR	14$
+16$:	QIOW$S	#IO.WAL,#TILUN,#TIEFN,,#IOSB,,<2(R4),4(R4),#0>
+	JMP	10$
+20$:	CMP	R0,#''
+	BNE	30$
+	MOVB	#1,CMD
+	JMP	10$
+30$:	CMP	R0,#'`
+	BNE	40$
+	QIOW$S	#IO.WAL,#TILUN,#TIEFN,,#IOSB,,<#CRLF,#2,#0>
+	JMP	10$
+40$:	CMP	R0,#ESCCHR
+	BNE	42$
+	MOV	#'^,R0
+42$:	CMP	R0,#15
+	BNE	44$
+	MOV	#'|,R0
+44$:	CMP	R0,#12
+	BNE	46$
+	MOV	#'~,R0
+46$:	CMP	R0,#10
+	BNE	50$
+	MOV	#'<,R0
+50$:	MOVB	R0,CHBUF
+	QIOW$S	#IO.WAL,#TILUN,#TIEFN,,#IOSB,,<#CHBUF,#1,#0>
+	JMP	10$
+90$:	EXIT$S
+
+	.END	START

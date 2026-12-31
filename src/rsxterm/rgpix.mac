@@ -1,0 +1,198 @@
+; rgpix.mac -- ReGIS picture pixmap and frame hooks
+;
+; The picture also lives in a server pixmap the size of the window (GC-index
+; IDs 19 and 20, alternating on a resize), made at the first draw and filled
+; with the text background. Text and picture composite in one order: a text
+; row to be redrawn is first covered by its strip of the pixmap (REGFRM),
+; then its text is drawn, except trailing default-background blanks
+; (REGSKP, in the root: rtwin.mac); then the cursor and scrollbar.
+;
+; State: RGPW,RGPH the pixmap's size (0 = none), RGPI its ID.
+
+	.TITLE	RGPIX
+	.SBTTL	RSXTERM ReGIS pixmap
+	.IDENT	/V0.02/
+	.LIBRARY	/LB:[1,1]BQTMAC/
+	.INCLUDE	/rgdef.mac/
+
+	.PSECT	VTCOD,I,RO
+
+; Make the pixmap, or make it again at the window's new size, copying the old
+; picture across and freeing the old pixmap.
+; Out: C set if a request cannot be sent.
+	.ENABL	LSB
+REGPM::
+	CMP	RGPW,WINW		; the right size already?
+	BNE	10$
+	CMP	RGPH,WINHGT
+	BNE	10$
+	CLC
+	RTS	PC
+10$:	MOV	#19.,R0			; the new pixmap's GC-index ID
+	TST	RGPW
+	BEQ	12$
+	CMP	RGPI,#19.		; 19 or 20, not the one in use
+	BNE	12$
+	MOV	#20.,R0
+12$:	MOV	R0,-(SP)
+	JSR	PC,GCRES
+	MOV	R0,RGPRM
+	MOV	R1,RGPRM+2.
+	MOV	WINL,RGPRM+4.
+	MOV	WINH,RGPRM+6.
+	MOV	WINW,RGPRM+8.
+	MOV	WINHGT,RGPRM+10.
+	MOV	XWD+XWDRDP,RGPRM+12.	; same depth as the window
+	MOV	#OUTBUF,R0
+	MOV	#RGPRM,R1
+	CLR	R2
+	CALL	XCRPXM			; CreatePixmap
+	JSR	PC,SENDREQ
+	BCS	80$
+	MOV	(SP),R0
+	JSR	PC,REGFIL		; start it blank
+	BCS	80$
+	TST	RGPW			; first one: done
+	BEQ	40$
+	MOV	RGPI,R0			; copy the old picture, then free it
+	JSR	PC,GCRES
+	MOV	R0,RGPRM
+	MOV	R1,RGPRM+2.
+	MOV	(SP),R0
+	JSR	PC,GCRES
+	MOV	R0,RGPRM+4.
+	MOV	R1,RGPRM+6.
+	MOV	#1,R0			; with the text GC
+	JSR	PC,GCRES
+	MOV	R0,RGPRM+8.
+	MOV	R1,RGPRM+10.
+	CLR	RGPRM+12.		; from 0,0 to 0,0
+	CLR	RGPRM+14.
+	CLR	RGPRM+16.
+	CLR	RGPRM+18.
+	MOV	RGPW,RGPRM+20.		; the old size
+	MOV	RGPH,RGPRM+22.
+	MOV	#OUTBUF,R0
+	MOV	#RGPRM,R1
+	CLR	R2
+	CALL	XCPYAR
+	JSR	PC,SENDREQ
+	BCS	80$
+	MOV	RGPI,R0
+	JSR	PC,GCRES
+	MOV	R0,RGPRM
+	MOV	R1,RGPRM+2.
+	JSR	PC,REGFRE
+	BCS	80$
+40$:	MOV	(SP),RGPI		; the new one is current
+	MOV	WINW,RGPW
+	MOV	WINHGT,RGPH
+	CLC
+80$:	MOV	(SP)+,R0		; MOV keeps C
+	RTS	PC
+
+; Fill a pixmap with the text background (GC 1's foreground).
+; In:  R0 = the pixmap's GC-index ID.
+	.ENABL	LSB
+REGFIL::
+	JSR	PC,GCRES
+	MOV	R0,RGPRM
+	MOV	R1,RGPRM+2.
+	MOV	#1,R0	; GC 1: foreground is the text background
+	JSR	PC,GCRES
+	MOV	R0,RGPRM+4.
+	MOV	R1,RGPRM+6.
+	CLR	RGRC			; rectangle 0,0 window size
+	CLR	RGRC+2.
+	MOV	WINW,RGRC+4.
+	MOV	WINHGT,RGRC+6.
+	MOV	#RGRC,RGPRM+8.
+	MOV	#1,RGPRM+10.
+	MOV	#OUTBUF,R0
+	MOV	#RGPRM,R1
+	CLR	R2
+	CALL	XPFREC			; PolyFillRectangle
+	JMP	SENDREQ
+
+; FreePixmap of the ID in RGPRM. X11LIB has no encoder, and XDRAW sits in the
+; root, which is full.
+	.ENABL	LSB
+REGFRE:
+	MOV	#OUTBUF,R0
+	MOV	R0,-(SP)
+	MOV	#XOPFPM,R1
+	CLR	R2
+	MOV	#2,R3			; request length in longs
+	CLR	R4
+	CALL	X11RQ
+	MOV	RGPRM,R1		; the pixmap
+	MOV	RGPRM+2.,R2
+	CLR	R3
+	CALL	X11P32
+	MOV	R0,R1
+	MOV	(SP)+,R0
+	SUB	R0,R1			; R1 = length
+	JMP	SENDREQ
+
+; Once a frame, after the old cursor is removed and before rows are redrawn:
+; cover the rows that will be redrawn with their strips of the picture (the
+; whole window on a full repaint). A scroll becomes a full repaint, because
+; the picture does not scroll with the text. Only called with a pixmap.
+; Out: C set if a request cannot be sent.
+	.ENABL	LSB
+REGFRM::
+	JSR	PC,REGPM		; follows a window resize
+	BCS	95$
+	TST	DRSCNT			; scrolled: repaint everything
+	BEQ	10$
+	MOV	#1,DRALL
+10$:	MOV	RGPI,R0			; source: the pixmap
+	JSR	PC,GCRES
+	MOV	R0,RGPRM
+	MOV	R1,RGPRM+2.
+	MOV	WINL,RGPRM+4.		; destination: the window
+	MOV	WINH,RGPRM+6.
+	MOV	#1,R0			; GC 1
+	JSR	PC,GCRES
+	MOV	R0,RGPRM+8.
+	MOV	R1,RGPRM+10.
+	CLR	RGPRM+12.		; both x are 0
+	CLR	RGPRM+16.
+	MOV	WINW,RGPRM+20.		; full width
+	TST	DRALL
+	BEQ	20$
+	CLR	RGPRM+14.		; full repaint: one copy of it all
+	CLR	RGPRM+18.
+	MOV	WINHGT,RGPRM+22.
+	JMP	REGCPY
+20$:	CLR	-(SP)			; row index
+	MOV	#4.,-(SP)		; its top
+30$:	MOV	2(SP),R0		; done all the rows?
+	CMP	R0,ROWS
+	BHIS	80$
+	BITB	#DRDIRT,DRROWS(R0)	; will this one be redrawn?
+	BEQ	40$
+	MOV	(SP),RGPRM+14.		; yes: copy its strip
+	MOV	(SP),RGPRM+18.
+	MOV	CELLH,RGPRM+22.
+	JSR	PC,REGCPY
+	BCS	85$
+40$:	ADD	CELLH,(SP)		; next row
+	INC	2(SP)
+	BR	30$
+80$:	CLC
+85$:	MOV	(SP)+,R0		; MOV keeps C
+	MOV	(SP)+,R0
+	RTS	PC
+95$:	RTS	PC
+
+; Send the CopyArea described by RGPRM.
+	.ENABL	LSB
+REGCPY:
+	MOV	#OUTBUF,R0
+	MOV	#RGPRM,R1
+	CLR	R2
+	CALL	XCPYAR
+	JMP	SENDREQ
+
+	.END

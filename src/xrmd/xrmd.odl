@@ -1,0 +1,31 @@
+; XRMD.ODL - Live WRMD collector and X11 memory map client.
+; WRMDCORE is first in the root so its SWSTK code is resident in APR5/6.
+; XSEL (selection) is not linked: XRMD does not use it.
+;
+; The task lives in APR5-7 (12288 words of I-space), so two overlay segments
+; share one region. OVSET holds the modules only the start-up code calls (main
+; window setup, resources, font, properties, keyboard map, atoms); OVDRW holds
+; the drawing modules, which every redraw calls. OVSET never runs again once the
+; first redraw begins, so the region is loaded with OVDRW from then on. Neither
+; segment calls the other: XCOLOR and XSRV, which both use, stay in the root.
+	.ROOT	XRROOT-XRLIB-*(OVSET,OVDRW)
+
+XRROOT:	.FCTR	WRMDCORE-XRMD-XRMDSEG
+; RSXVEC comes before the system libraries: one of them defines its own $EXSIZ,
+; which would otherwise be taken for the Executive vector offset.
+XRLIB:	.FCTR	RSXVEC-X11R-XWR-IPLIB-SYSLIB-BQTLIB-EXELIB
+X11R:	.FCTR	SY:[X11]X11LIB.OLB/LB:XDPYCB:XRECV:XCOLCB
+XWR:	.FCTR	SY:[X11]XWLIB.OLB/LB:XWNEV
+OVSET:	.FCTR	X11S-XWSET-XRSET
+X11S:	.FCTR	SY:[X11]X11LIB.OLB/LB:XCMDCB:XRDBCB:XKMPCB:XKEYCB
+XWSET:	.FCTR	SY:[X11]XWLIB.OLB/LB:XWMAIN:XWFONT
+XRSET:	.FCTR	XRMDSET
+OVDRW:	.FCTR	XWDRW-XRTIP
+XRTIP:	.FCTR	XRMDTIP
+XWDRW:	.FCTR	SY:[X11]XWLIB.OLB/LB:XWMOT:XWFRM:XWLABL:XWBAR:XWTTIP
+IPLIB:	.FCTR	LB:[1,1]IPLIB/LB
+SYSLIB:	.FCTR	LB:[1,1]SYSLIB.OLB/LB
+BQTLIB:	.FCTR	LB:[1,1]BQTLIB.OLB/LB
+EXELIB:	.FCTR	LB:[1,1]EXELIB.OLB/LB
+RSXVEC:	.FCTR	LB:[3,54]RSXVEC.STB/SS
+	.END

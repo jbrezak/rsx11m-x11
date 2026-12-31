@@ -1,0 +1,51 @@
+-NAME
+XTERM
+X11 terminal emulators RSXTERM and RSXVT
+-VERSION
+V01.00
+-DESCR
+; RSXTERM, the X11 terminal emulator, and RSXVT, its variant for the VT
+; driver.  HELP RSXTERM describes them.  Run BOOT after the TCP/IP stack is up.
+-DEP
+X11
+-FILES
+LB:[X11]RSXTERM.TSK=SY:[X11]RSXTERM.TSK(RTMTSK)
+LB:[X11]RSXVT.TSK=SY:[X11]RSXVT.TSK(RVTTSK)
+LB:[X11]RTSETW.TSK=SY:[X11]RTSETW.TSK(RTWTSK)
+LB:[X11]PTYCOM.TSK=SY:[X11]PTYCOM.TSK(PTCTSK)
+LB:[X11]PTYCOM.STB=SY:[X11]PTYCOM.STB(PTCSTB)
+LB:[X11]PTYINI.TSK=SY:[X11]PTYINI.TSK(PTITSK)
+LB:[X11]PTYINP.TSK=SY:[X11]PTYINP.TSK(PTPTSK)
+'$HLP'=SY:[X11]RSXTERM.HLP(RTMHLP)
+-PREI
+        .TESTFILE LB:[000000]X11.DIR
+        .IF <FILERR> = 1 .EXIT
+        UFD LB:[X11]
+        .IF <EXSTAT> > 1 .EXIT <ERROR>
+-BOOT
+.; Install the PTYCOM.  Once it is resident it stays: the PT pool's DCB points at its region, so removing and
+.; reinstalling it (an update without a reboot) would leave the pool on freed memory.  PTYINI accepts an online pool.
+        .TESTPARTITION PTYCOM
+        .TEST <EXSTRI> ",NSP,"
+        .IF <STRLEN> = 0 .GOTO PYK
+        INS LB:[X11]PTYCOM/UIC=[1,54]/PRO=[RW,RW,,]
+        .IF <EXSTAT> <> 1 .GOTO BOOTER
+.PYK:
+.; install RSXTERM's Set-Up dialog worker (a prototype task, ...RTT)
+        .IFINS ...RTT .GOTO RTTOK
+        INS LB:[X11]RTSETW
+        .IF <EXSTAT> <> 1 .GOTO BOOTER
+.RTTOK:
+.; initialize the PTY pool
+        RUN LB:[X11]PTYINI
+        .IF <EXSTAT> <> 1 .GOTO BOOTER
+        .EXIT
+.BOOTER:
+        .DISABLE QUIET
+; XTERM installation or startup failed.
+        .EXIT <ERROR>
+-SHUT
+.; a stale installed worker makes RSXTERM fail to start after an update;
+.; PTYCOM stays resident until the next boot
+        .IFACT ...RTT ABO ...RTT
+        .IFINS ...RTT REM ...RTT

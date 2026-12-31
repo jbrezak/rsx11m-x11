@@ -1,0 +1,55 @@
+; xcmdcb.mac -- X11CMD, the callback half of the MCR switch scanner.
+; XCMSKP and XCMNXT (XCMD, in the supervisor library X11RES) scan the command;
+; this module calls the option handlers, which a supervisor-mode routine
+; cannot do, so it is linked into the task.
+	.TITLE	XCMDCB X11 client option scanner
+	.IDENT	/V0.02/
+	.PSECT	XCODE,I,RO
+
+; Parse the writable NUL-terminated MCR command at R0. R1 points to a
+; table of three-word entries (uppercase key, unique mask bit, handler
+; address), ending in a zero key. Pack two letters low byte first.
+; Handlers receive value pointer R0 and nonzero byte count R3, with NUL
+; replacing the separator. They return carry set on error.
+; X11CMD returns the option mask in R2, and on error sets C with the
+; 1-based option index in R1.
+; The task name is optional when the line starts with a slash.
+XCCUR	= 0.			; where the scan goes on
+XCTAB	= 2.			; the table
+XCSEEN	= 4.			; the option bits seen
+XCIDX	= 6.			; the option index
+	.ENABL	LSB
+X11CMD::
+	CLR	-(SP)			; option index
+	CLR	-(SP)			; seen option bits
+	MOV	R1,-(SP)		; table address
+	CALL	XCMSKP
+	MOV	R0,-(SP)		; cursor
+10$:
+	INC	XCIDX(SP)
+	MOV	XCCUR(SP),R0
+	MOV	XCTAB(SP),R1
+	MOV	XCSEEN(SP),R2
+	CALL	XCMNXT
+	BCS	80$
+	MOV	R2,XCSEEN(SP)
+	TST	R3
+	BEQ	20$
+	MOV	R1,XCCUR(SP)
+	CALL	(R4)
+	BCS	80$
+	BR	10$
+20$:
+	DEC	XCIDX(SP)
+	CLC
+90$:
+	MOV	(SP)+,R2		; (MOV leaves the carry: the pops must not touch it)
+	MOV	(SP)+,R2
+	MOV	(SP)+,R2
+	MOV	(SP)+,R1
+	RTS	PC
+80$:
+	SEC
+	BR	90$
+
+	.END

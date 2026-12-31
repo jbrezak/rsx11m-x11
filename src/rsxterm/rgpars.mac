@@ -1,0 +1,232 @@
+; rgpars.mac -- ReGIS byte stream to commands
+;
+; The front end: it classifies each byte and hands it to a routine, mostly
+; through the tables in RGTAB.MAC. It draws nothing itself.
+;
+; State (rtdata.mac): RGCMD the command letter, RGDEP the option group
+; depth, RGBRK where in [ ] we are, RGVAL/RGHAV/RGSGN the number being read.
+
+	.TITLE	RGPARS
+	.SBTTL	RSXTERM ReGIS parser
+	.IDENT	/V0.02/
+	.LIBRARY	/LB:[1,1]BQTMAC/
+	.INCLUDE	/rgdef.mac/
+
+	.PSECT	VTCOD,I,RO
+
+; The single entry from the terminal (REGBYT in rtwin.mac).
+; In:  R0 = a ReGIS byte, or
+;           -1  a ReGIS string begins (DCS p)
+;           -2  once a frame, before the rows are redrawn (REGFRM)
+; Out: C as the hook sets it. R1-R5 kept (MOV does not change C).
+	.ENABL	LSB
+REGPAR::
+	MOV	R1,-(SP)
+	MOV	R2,-(SP)
+	MOV	R3,-(SP)
+	MOV	R4,-(SP)
+	MOV	R5,-(SP)
+	CMP	R0,#-2
+	BNE	10$
+	JSR	PC,REGFRM
+	BR	90$
+10$:	CMP	R0,#-1
+	BNE	30$
+	JSR	PC,REGINI
+	BR	90$
+30$:	JSR	PC,REGBDY
+90$:	MOV	(SP)+,R5
+	MOV	(SP)+,R4
+	MOV	(SP)+,R3
+	MOV	(SP)+,R2
+	MOV	(SP)+,R1
+	RTS	PC
+
+; One byte of ReGIS, from the terminal or from a macrograph being played.
+; It passes through the filters in order (control characters, strings,
+; case, macrographs, brackets) and is then dispatched by its class.
+; In:  R0 = the byte. All registers may be changed.
+	.ENABL	LSB
+REGBDY::
+	CMP	R0,#40			; control characters mean nothing,
+	BHIS	4$
+	JMP	REGCTL			; except in T strings
+4$:
+	CMP	RGCMD,#'L		; while loading characters the loader
+	BNE	5$			; (RGLOAD) reads, until a byte that
+	JSR	PC,REGLOD		; is not part of the command
+	BCS	90$
+5$:
+	JSR	PC,REGQT		; quoted strings: comments and T text
+	BCS	90$
+	CMP	R0,#141			; fold lower case
+	BLO	10$
+	CMP	R0,#172
+	BHI	10$
+	SUB	#40,R0
+10$:	JSR	PC,REGAT		; @ sequences and macrograph bodies
+	BCS	90$
+	TST	RGBRK			; inside [ ] everything is a coordinate
+	BEQ	20$
+	JMP	REGBR
+20$:	CMP	R0,#'0
+	BLO	40$
+	CMP	R0,#'9
+	BHI	30$
+	JMP	REGDGT
+30$:	CMP	R0,#'A
+	BLO	40$
+	CMP	R0,#'Z
+	BHI	40$
+	JMP	REGLTR
+40$:	MOV	R0,R1			; punctuation
+	JMP	REGTPU
+90$:	RTS	PC
+
+; A digit outside brackets. Outside any group it is a pixel vector for the
+; commands that take one; inside a group it is part of an option's number.
+; In:  R0 = the digit character.
+	.ENABL	LSB
+REGDGT:
+	TST	RGDEP
+	BNE	10$
+	MOV	RGCMD,R1
+	JMP	REGTDG
+10$:	JMP	REGNUM
+
+; A letter outside brackets. Outside any group it is a command; inside one
+; it is an option of the command.
+; In:  R0 = the letter, upper case.
+	.ENABL	LSB
+REGLTR:
+	TST	RGDEP
+	BNE	10$
+	TST	RGFILL			; inside F( ) the fill ends temporaries
+	BNE	3$
+	TST	RGTMP			; a new command ends a temporary W(
+	BEQ	5$
+	JSR	PC,REGTWE		; (R0 kept)
+	BR	5$
+3$:	CMP	R0,#'W			; F(W( is temporary too
+	BNE	5$
+	JSR	PC,REGTWS
+5$:	MOV	R0,RGCMD
+	MOV	R0,R1
+	JMP	REGTCM
+10$:	JMP	REGOPL
+
+; '[': a coordinate pair begins.
+	.ENABL	LSB
+REGOBR::
+	MOV	#1,RGBRK
+	JMP	REGCLR
+
+; '(': an option group begins, except after F, where it opens a figure whose
+; contents are ordinary commands (REGOPP takes it).
+	.ENABL	LSB
+REGOPA::
+	JSR	PC,REGOPP
+	BCS	90$
+	CLR	RGACN			; S(A: no corner yet
+	CLR	RGTDN			; T(D: none read yet
+	INC	RGDEP
+	MOV	RGDEP,R1
+	CMP	R1,#RGDMX
+	BHI	10$
+	CLRB	RGOPS(R1)		; no option read at this depth yet
+10$:	JSR	PC,REGCLR
+90$:	RTS	PC
+
+; ')': ends an option group, or (at the top level) a filled figure.
+	.ENABL	LSB
+REGCPA::
+	TST	RGDEP
+	BNE	10$
+	JMP	REGCLP
+10$:	DEC	RGDEP
+	BNE	20$
+	TST	RGTCM			; the ')' of a temporary W(?
+	BEQ	20$
+	JSR	PC,REGTWX		; back into its command
+20$:	JMP	REGCLR
+
+; '-' outside brackets: the sign of an option's number, as in C(A-90).
+	.ENABL	LSB
+REGMIN::
+	MOV	#2,RGSGN
+	RTS	PC
+
+; A byte inside [ ]: [x], [x,y] or [,y], each number with an optional sign
+; that makes it relative. ']' moves (REGGO). Anything else is ignored.
+; In:  R0 = the byte.
+	.ENABL	LSB
+REGBR:
+10$:	CMP	R0,#',			; inside [x,y]
+	BNE	20$
+	JSR	PC,REGFLD		; take the number read
+	MOV	R1,RGFX
+	MOV	R2,RGNX
+	MOV	#2,RGBRK		; now reading y
+	BR	90$
+20$:	CMP	R0,#']			; ']' ends the pair
+	BNE	40$
+	JSR	PC,REGFLD
+	CMP	RGBRK,#1		; was there a ','?
+	BNE	30$
+	MOV	R1,RGFX
+	MOV	R2,RGNX
+	CLR	RGFY			; no: x alone, y is omitted
+	BR	35$
+30$:	MOV	R1,RGFY			; yes: the last number is y
+	MOV	R2,RGNY
+35$:	CLR	RGBRK			; outside brackets again
+	JSR	PC,REGGO		; move, then draw if the command draws
+	BR	90$
+40$:	CMP	R0,#'+			; a sign makes the number relative
+	BNE	50$
+	MOV	#1,RGSGN
+	BR	90$
+50$:	CMP	R0,#'-
+	BNE	60$
+	MOV	#2,RGSGN
+	BR	90$
+60$:	CMP	R0,#'0			; a digit; all else is ignored
+	BLO	90$
+	CMP	R0,#'9
+	BHI	90$
+	SUB	#'0,R0
+	MOV	RGVAL,R1
+	MUL	#10.,R1			; value = value * 10 + digit
+	ADD	R0,R1
+	MOV	R1,RGVAL
+	MOV	#1,RGHAV		; a number is present
+90$:	RTS	PC
+
+; A coordinate has ended.
+; Out: R1 = 0 it was omitted, 1 absolute, 2 relative; R2 = its value. The
+;      number being read is cleared.
+	.ENABL	LSB
+REGFLD:
+	CLR	R1
+	MOV	RGVAL,R2
+	TST	RGSGN
+	BEQ	10$
+	MOV	#2,R1
+	CMP	RGSGN,#2
+	BNE	90$
+	NEG	R2
+	BR	90$
+10$:	TST	RGHAV
+	BEQ	90$
+	MOV	#1,R1
+90$:	JMP	REGCLR
+
+; Forget the number being read.
+	.ENABL	LSB
+REGCLR::
+	CLR	RGVAL
+	CLR	RGHAV
+	CLR	RGSGN
+	RTS	PC
+
+	.END

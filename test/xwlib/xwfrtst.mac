@@ -1,0 +1,163 @@
+; XWFRTST.MAC -- Self-checking test of the XWFRM frame geometry (XWFLAY).
+; Prints "XWFRTST: PASS" or one line per failed check. Drawing (XWFDRW) needs
+; an X server and is checked through the XFB and XRMD pixel tests.
+
+	.TITLE	XWFRM test
+	.IDENT	/V0.01/
+	.LIBRARY	/LB:[1,1]BQTMAC/
+	.LIBRARY	/SY:[X11]X11.MLB/
+	.MCALL	XWF$
+	.MCALL	.MSG, EXIT$S
+	XWF$
+
+; CK actual,expected,number: compare two operands.
+	.MACRO	CK	ACT,EXP,N
+	MOV	ACT,R0
+	MOV	EXP,R1
+	MOV	#N'.,R2
+	JSR	PC,CHK
+	.ENDM
+
+; CKC number,flag: the carry from the last call must equal flag (1 set).
+	.MACRO	CKC	N,FLAG
+	JSR	PC,CSET
+	MOV	#FLAG,R1
+	MOV	#N'.,R2
+	JSR	PC,CHK
+	.ENDM
+
+	.PSECT	TSTDAT,D,RW
+FRM:	.BLKB	XF.SIZ
+FAILS:	.WORD	0
+TNUM:	.WORD	0
+GOT:	.WORD	0
+WANT:	.WORD	0
+
+	.PSECT	TSTCOD,I,RO
+; R0 = actual, R1 = expected, R2 = check number.
+	.ENABL	LSB
+CHK:
+	CMP	R0,R1
+	BEQ	90$
+	MOV	R2,TNUM
+	MOV	R0,GOT
+	MOV	R1,WANT
+	INC	FAILS
+	.MSG	<"XWFRTST: check %P got %P want %P">,<TNUM,GOT,WANT>
+90$:
+	RTS	PC
+
+; Return R0 = 1 if the carry is set, else 0, without changing it.
+	.ENABL	LSB
+CSET:
+	MOV	#0,R0
+	BCC	90$
+	INC	R0
+90$:
+	RTS	PC
+
+; Fill the block: outer box 10,20 100x60, thickness T (R1), margins 0.
+	.ENABL	LSB
+SETUP:
+	MOV	#10.,FRM+XF.X
+	MOV	#20.,FRM+XF.Y
+	MOV	#100.,FRM+XF.W
+	MOV	#60.,FRM+XF.H
+	MOV	R1,FRM+XF.T
+	CLR	FRM+XF.MW
+	CLR	FRM+XF.MH
+	MOV	#XFEIN,FRM+XF.TYP
+	RTS	PC
+
+	.ENABL	LSB
+START:
+; thickness 2: the inner box is the outer box less 2 on every side
+	MOV	#2,R1
+	JSR	PC,SETUP
+	MOV	#FRM,R0
+	JSR	PC,XWFLAY
+	CKC	1,0
+	CK	FRM+XF.IX,#12.,2
+	CK	FRM+XF.IY,#22.,3
+	CK	FRM+XF.IW,#96.,4
+	CK	FRM+XF.IH,#56.,5
+; the shadow type does not change the geometry
+	MOV	#XFOUT,FRM+XF.TYP
+	MOV	#FRM,R0
+	JSR	PC,XWFLAY
+	CK	FRM+XF.IW,#96.,6
+; margins add to the inset: 3 across and 5 down
+	MOV	#3,FRM+XF.MW
+	MOV	#5,FRM+XF.MH
+	MOV	#FRM,R0
+	JSR	PC,XWFLAY
+	CKC	7,0
+	CK	FRM+XF.IX,#15.,8
+	CK	FRM+XF.IY,#27.,9
+	CK	FRM+XF.IW,#90.,10
+	CK	FRM+XF.IH,#46.,11
+; thickness 0 draws no border: the inner box is the outer box
+	CLR	R1
+	JSR	PC,SETUP
+	MOV	#FRM,R0
+	JSR	PC,XWFLAY
+	CKC	12,0
+	CK	FRM+XF.IX,#10.,13
+	CK	FRM+XF.IW,#100.,14
+	CK	FRM+XF.IH,#60.,15
+; registers are preserved
+	MOV	#2,R1
+	JSR	PC,SETUP
+	MOV	#11111,R3
+	MOV	#22222,R4
+	MOV	#33333,R5
+	MOV	#FRM,R0
+	JSR	PC,XWFLAY
+	CMP	R3,#11111
+	BNE	70$
+	CMP	R4,#22222
+	BNE	70$
+	CMP	R5,#33333
+	BEQ	71$
+70$:
+	INC	FAILS
+	.MSG	<"XWFRTST: registers not preserved">
+71$:
+; a box too small for the border gives zero width and sets carry
+	MOV	#2,R1
+	JSR	PC,SETUP
+	MOV	#3,FRM+XF.W
+	MOV	#FRM,R0
+	JSR	PC,XWFLAY
+	CKC	16,1
+	CK	FRM+XF.IW,#0,17
+; a negative size never goes below zero
+	MOV	#4,R1
+	JSR	PC,SETUP
+	MOV	#5,FRM+XF.H
+	MOV	#FRM,R0
+	JSR	PC,XWFLAY
+	CKC	18,1
+	CK	FRM+XF.IH,#0,19
+; nested frames: the inner box of one is the outer box of the next
+	MOV	#2,R1
+	JSR	PC,SETUP
+	MOV	#FRM,R0
+	JSR	PC,XWFLAY
+	MOV	FRM+XF.IX,FRM+XF.X
+	MOV	FRM+XF.IY,FRM+XF.Y
+	MOV	FRM+XF.IW,FRM+XF.W
+	MOV	FRM+XF.IH,FRM+XF.H
+	MOV	#FRM,R0
+	JSR	PC,XWFLAY
+	CK	FRM+XF.IX,#14.,20
+	CK	FRM+XF.IW,#92.,21
+	TST	FAILS
+	BNE	80$
+	.MSG	<"XWFRTST: PASS">
+	EXIT$S
+80$:
+	.MSG	<"XWFRTST: FAIL %P">,<FAILS>
+	EXIT$S
+
+	.END	START

@@ -1,0 +1,95 @@
+XFB
+
+XFB is the X11 file browser. It lists the Files-11 volumes mounted on the
+system on the left, and the files of the selected volume or directory on the
+right. Start it from MCR or DCL on a terminal that has an X display:
+
+  RUN LB:[X11]XFB/TASK=XFB
+
+Topics:
+
+  VOLUMES   the device and directory tree
+  FILES     the file pane
+  OPENING   viewing a file
+  MENUS     the menu bar
+  KEYS      keyboard and mouse
+  RESOURCES X resources that change XFB
+
+The text and dump viewer has its own help: HELP /XFV.
+
+For help on a topic, type HELP /XFB topic, or choose Help > XFB Help in XFB.
+
+1 VOLUMES
+The left pane lists each mounted Files-11 volume with its label. Open a
+volume with the [+] glyph to list its user file directories (UFDs). The row
+for a UFD is shown as [g,m]; a directory that is not a UIC is shown as
+[NAME].
+
+Click a volume to list its master file directory, or a UFD to list its
+files. The path is shown above the panes and clicking it returns to the
+master file directory.
+
+2 EXPAND
+Click the [+] or [-] glyph of a volume, or press Right or Left, to show or
+hide its directories.
+
+1 FILES
+The right pane shows the files of the selected directory as icons with their
+names. Text files, directories, libraries and other files have different
+icons. The list view shows the name, modification date, size in blocks and
+protection of each file.
+
+A click selects a file. A double click, or Return, opens it. A directory is
+entered instead of opened.
+
+1 OPENING
+A file opens in a viewer window. The viewer is a separate task that XFB
+starts, so XFB stays usable. At most three viewers run at once (see
+RESOURCES); when the limit is reached XFB says so.
+
+The viewer depends on the type of the file:
+
+  .HLP files   XHELP, the help file viewer
+  all others   XFV, the text and dump viewer (see HELP /XFV)
+
+A new viewer window opens near the XFB window.
+
+For more information see:
+
+RESOURCES
+
+1 MENUS
+The menu bar has File, View and Volume menus and, at the right edge, Help.
+
+2 FILE
+Open opens the selected file or directory. Parent goes up to the parent
+directory. Refresh lists the directory again. Exit closes XFB.
+
+2 VIEW
+Icon and List choose how the file pane shows its files.
+
+2 VOLUME
+The Volume menu lists the mounted volumes; choosing one selects it.
+
+2 HELP
+XFB Help shows this help in XHELP. About XFB shows the version.
+
+1 KEYS
+In either pane the arrow keys, Home, End, Page Up and Page Down move the
+selection. Return opens the selected item. Tab moves between the volume
+tree and the file pane. Backspace goes to the parent directory. Control-C or
+Control-Z closes XFB.
+
+The mouse wheel scrolls the pane under the pointer. The left button selects
+and a double click opens. The right button on a file opens a context menu
+with Open and Properties.
+
+1 RESOURCES
+XFB reads these X resources from the server (class Xfb):
+
+  xfb*font: name           the window font
+  xfb*maxViewers: n        viewers open at once, 1 to 4 (default 3)
+  xfb*viewer: program      the viewer for every file (default xfv)
+  xfb*hlp.viewer: program  the viewer for .HLP files (default xhelp)
+
+A program is a task image in LB:[X11], one to eight characters.

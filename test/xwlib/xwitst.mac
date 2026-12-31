@@ -1,0 +1,110 @@
+; XWITST.MAC -- Self-checking test of the XWITM option box: layout and the
+; pointer (drawing needs an X server).  Prints "XWITST: PASS" or one line per
+; failed check.
+
+	.TITLE	XWITM test
+	.IDENT	/V0.01/
+	.LIBRARY	/LB:[1,1]BQTMAC/
+	.LIBRARY	/SY:[X11]X11.MLB/
+	.MCALL	XWP$
+	.MCALL	.MSG, EXIT$S
+	XWP$
+
+; CK actual,expected,number: compare two operands.
+	.MACRO	CK	ACT,EXP,N
+	MOV	ACT,R0
+	MOV	EXP,R1
+	MOV	#N'.,R2
+	JSR	PC,CHK
+	.ENDM
+
+; HIT x,y,event: XWIEVT; R0 = action id, R1 = what changed.
+	.MACRO	HIT	X,Y,EV
+	MOV	#PAGE,R0
+	MOV	#X,R1
+	MOV	#Y,R2
+	MOV	#EV,R3
+	JSR	PC,XWIEVT
+	MOV	R0,SAVE0
+	MOV	R1,SAVE1
+	.ENDM
+
+	.PSECT	TSTDAT,D,RW
+FAILS:	.WORD	0
+TNUM:	.WORD	0
+GOT:	.WORD	0
+WANT:	.WORD	0
+SAVE0:	.WORD	0
+SAVE1:	.WORD	0
+; four items, line height 14: an option box sized from its text, a disabled
+; one, a check mark and an option box with the caller's width
+PAGE:	.WORD	4,ITEMS,0,0,0,WID,14.,11.
+ITEMS:	.WORD	XPKOPT,4,2,0,0,TXT,8.,7*256.
+	.WORD	XPKOPT,4,30.,0,0,TXT,8.,8.*256.!XPFDIS
+	.WORD	XPKCHK,4,60.,0,0,TXT,8.,9.*256.
+	.WORD	XPKOPT,4,80.,120.,0,TXT,8.,10.*256.
+TXT:	.ASCII	/VT340 id/
+	.EVEN
+
+	.PSECT	TSTCOD,I,RO
+; R0 = actual, R1 = expected, R2 = check number.
+	.ENABL	LSB
+CHK:
+	CMP	R0,R1
+	BEQ	90$
+	MOV	R2,TNUM
+	MOV	R0,GOT
+	MOV	R1,WANT
+	INC	FAILS
+	.MSG	<"XWITST: check %P got %P want %P">,<TNUM,GOT,WANT>
+90$:
+	RTS	PC
+
+; Text width: six pixels a character. R0 = text, R1 = length -> R2.
+	.ENABL	LSB
+WID:
+	MOV	R1,R2
+	ASL	R2
+	ADD	R1,R2
+	ASL	R2
+	RTS	PC
+
+	.ENABL	LSB
+START:
+	MOV	#PAGE,R0
+	JSR	PC,XWILAY
+; 8 characters are 48 wide: the box is 30 wider and 6 higher than a line
+	CK	ITEMS+XPI.W,#78.,1
+	CK	ITEMS+XPI.H,#20.,2
+	CK	ITEMS+48.+XPI.W,#120.,3
+	CK	PAGE+XPG.W,#124.,4
+	CK	PAGE+XPG.H,#100.,5
+; a press on a box asks for the list, and changes nothing
+	HIT	10.,10.,0
+	CK	SAVE0,#7,6
+	CK	SAVE1,#2,7
+	CK	ITEMS+XPI.FLG,#7*256.,8
+; a release, a disabled box and a miss do nothing
+	HIT	10.,10.,2
+	CK	SAVE1,#0,9
+	HIT	10.,35.,0
+	CK	SAVE0,#0,10
+	CK	SAVE1,#0,11
+	HIT	100.,10.,0
+	CK	SAVE1,#0,12
+; a check mark still toggles
+	HIT	10.,65.,0
+	CK	SAVE0,#9.,13
+	CK	SAVE1,#1,14
+	CK	ITEMS+32.+XPI.FLG,#9.*256.!XPFON,15
+	HIT	120.,85.,0
+	CK	SAVE0,#10.,16
+	TST	FAILS
+	BNE	80$
+	.MSG	<"XWITST: PASS">
+	EXIT$S
+80$:
+	.MSG	<"XWITST: FAIL %P">,<FAILS>
+	EXIT$S
+
+	.END	START

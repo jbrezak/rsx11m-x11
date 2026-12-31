@@ -1,0 +1,117 @@
+; rgtab.mac -- ReGIS dispatch tables
+;
+; Which routine handles what. To add a command or option, add a row here and
+; write its routine; the parser does not change.
+;
+; The tables are code, built with the ON macro, because this task has
+; separate I and D space: a data table would need D space, which is nearly
+; full. Rows are tried in order; an unknown key falls out of the bottom and
+; is ignored, as ReGIS requires.
+
+	.TITLE	RGTAB
+	.SBTTL	RSXTERM ReGIS tables
+	.IDENT	/V0.02/
+	.LIBRARY	/LB:[1,1]BQTMAC/
+	.INCLUDE	/rgdef.mac/
+
+; A table row: go to RTN if R1 is VAL. The handler's RTS PC returns to the
+; table's caller.
+	.MACRO	ON	VAL,RTN,?L
+	CMP	R1,#VAL
+	BNE	L
+	JMP	RTN
+L:
+	.ENDM
+
+	.PSECT	VTCOD,I,RO
+
+; Punctuation outside brackets.
+; In:  R1 = the character. Out: by the handler; returns if no row matches.
+	.ENABL	LSB
+REGTPU::
+	ON	<'[>,REGOBR		; a coordinate pair
+	ON	<'(>,REGOPA		; group or filled figure begins
+	ON	<')>,REGCPA		; and ends
+	ON	<'=>,REGRMS		; R(M(=))
+	ON	<'->,REGMIN		; sign of an option number
+	RTS	PC
+
+; What a command letter does as soon as it is read.
+; In:  R1 = the letter. Out: by the handler; returns if no row matches.
+	.ENABL	LSB
+REGTCM::
+	ON	<'C>,REGCIN		; a curve starts as a full circle
+	RTS	PC
+
+; What a command does with a new position from [ ] or a pixel
+; vector. P only moves, which has been done already.
+; In:  R1 = the command. Out: by the handler; returns if no row matches.
+	.ENABL	LSB
+REGTPO::
+	ON	<'V>,REGVEC		; draw, or add a corner
+	ON	<'C>,REGCPS		; circle or arc
+	RTS	PC
+
+; A digit outside any group.
+; In:  R1 = the command, R0 = the digit.
+; Out: by the handler; returns if no row matches.
+	.ENABL	LSB
+REGTDG::
+	ON	<'P>,REGPV		; pixel vector: move
+	ON	<'V>,REGPV		; pixel vector: draw
+	ON	<'C>,REGPV		; pixel vector: radius or point
+	ON	<'T>,REGTPV		; half a cell: super and subscripts
+	RTS	PC
+
+; An option letter, one group down. The key is the command in the low
+; byte and the option in the high byte. Options that only take a number (W(M
+; W(P W(S C(A T(S T(A T(H T(I S(M) have no row: REGOPL cleared the number.
+; In:  R1 = the key. Out: by the handler; returns if no row matches.
+	.ENABL	LSB
+REGTOP::
+	ON	<"PB>,REGPSH		; P(B)    save the position
+	ON	<"PE>,REGPOP		; P(E)    go back to it
+	ON	<"VB>,REGPSH		; V(B)    save the position
+	ON	<"VE>,REGPOP		; V(E)    draw back to it
+	ON	<"WV>,REGWOV		; W(V)    overlay
+	ON	<"WR>,REGWOV		; W(R)    replace: drawn as overlay
+	ON	<"WE>,REGWER		; W(E)    erase
+	ON	<"WC>,REGWCM		; W(C)    complement
+	ON	<"TD>,REGTDL		; T(Da)
+	ON	<"TB>,REGTSV		; T(B)    temporary text controls
+	ON	<"TE>,REGTRS		; T(E)    end
+	ON	<"CB>,REGSPB		; C(B)    a closed curve begins
+	ON	<"CS>,REGSPO		; C(S)    an open curve begins
+	ON	<"CE>,REGSPE		; C(E)    the curve ends
+	ON	<"CC>,REGSCM		; C(C)    brackets give the centre
+	ON	<"SE>,REGERB		; S(E)    erase
+	ON	<"RP>,REGRPP		; R(P)    report the position
+	ON	<"RE>,REGRPE		; R(E)    report the error
+	ON	<"RL>,REGRPL		; R(L)    report the loading set
+	ON	<"RI>,REGRPI		; R(In)   input mode
+	RTS	PC
+
+; A digit of an option's number has been read (RGVAL holds it so far).
+; The key is as for REGTOP.
+; In:  R1 = the key. Out: by the handler; returns if no row matches.
+	.ENABL	LSB
+REGTNU::
+	ON	<"WI>,REGNCO		; W(I(n))  pen
+	ON	<"SI>,REGNCO		; S(I(n))  background
+	ON	<"RI>,REGNRI		; R(In)    graphics input
+	ON	<"WM>,REGNWM		; W(Mn)    pixel vector multiplier
+	ON	<"WP>,REGNWP		; W(Pn)    line pattern
+	ON	<"WS>,REGNWS		; W(Sn)    shading
+	ON	<"TS>,REGTSZ		; T(Sn)   standard cell
+	ON	<"TA>,REGTAL		; T(An)   alphabet
+	ON	<"TH>,REGTHT		; T(Hn)   height
+	ON	<"TD>,REGTDR		; T(Da)   direction
+	ON	<"TI>,REGTIL		; T(In)   italic slant
+	ON	<"CA>,REGNCA		; C(An)    arc length
+	ON	<"SM>,REGSMR		; S(Mn)    map entry
+	ON	<"SH>,REGSMV		; S(Mn(H  hue
+	ON	<"SL>,REGSMV		;       L  lightness
+	ON	<"SS>,REGSMV		;       S  saturation
+	RTS	PC
+
+	.END

@@ -1,0 +1,172 @@
+; rgspl.mac -- ReGIS interpolated curves
+;
+; C(B)...(E), a closed curve, and C(S)...(E), an open one (VT330/VT340 manual,
+; chapter 6). The curve passes through every point, with its slope there
+; parallel to the line through the two neighbours: the Catmull-Rom spline. The
+; points are the current position followed by those listed. An open curve is
+; drawn from the second point to the last but one.
+;
+; Points are drawn as they arrive, so their number is not limited: a section
+; needs the last four (RGSPW), and closing a curve the first three (RGSPF).
+; Shares a sub-overlay area with the arcs (RGCURV), so neither calls the other.
+
+	.TITLE	RGSPL
+	.SBTTL	RSXTERM ReGIS curves
+	.IDENT	/V0.02/
+	.LIBRARY	/LB:[1,1]BQTMAC/
+	.INCLUDE	/rgdef.mac/
+
+	.PSECT	VTCOD,I,RO
+
+; C(B) and C(S): start a sequence with the current position as its first point.
+	.ENABL	LSB
+REGSPB::
+	MOV	#2,RGSPM		; closed
+	BR	10$
+REGSPO::
+	MOV	#1,RGSPM		; open
+10$:	CLR	RGSPN
+	JMP	REGSPP
+
+; C(E): a closed curve is joined by giving the first three points again, and
+; leaves the position at its start. An open one leaves it at the last point.
+	.ENABL	LSB
+REGSPE::
+	CMP	RGSPM,#2
+	BNE	20$
+	CMP	RGSPN,#3		; too few points to close
+	BLO	20$
+	CLR	-(SP)			; offset into RGSPF
+10$:	MOV	(SP),R1
+	MOV	RGSPF(R1),RGX
+	MOV	RGSPF+2.(R1),RGY
+	JSR	PC,REGSPP
+	ADD	#4,(SP)
+	CMP	(SP),#12.
+	BLO	10$
+	TST	(SP)+
+	MOV	RGSPF,RGX
+	MOV	RGSPF+2.,RGY
+20$:	CLR	RGSPM
+	RTS	PC
+
+; The current position is the next point. With four, draw the section between
+; the middle two. The position is left unchanged. All registers may change.
+	.ENABL	LSB
+REGSPP::
+	MOV	RGSPN,R1
+	CMP	R1,#3
+	BHIS	10$
+	ASH	#2,R1			; one of the first three: keep it
+	MOV	RGX,RGSPF(R1)
+	MOV	RGY,RGSPF+2.(R1)
+10$:	MOV	#RGSPW+4,R0		; slide the window of four along
+	MOV	#RGSPW,R1
+	MOV	#6,R2
+20$:	MOV	(R0)+,(R1)+
+	SOB	R2,20$
+	MOV	RGX,(R1)+
+	MOV	RGY,(R1)
+	CMP	RGSPN,#4
+	BHIS	30$
+	INC	RGSPN
+30$:	CMP	RGSPN,#4
+	BLO	90$
+	MOV	RGX,-(SP)		; drawing moves the position
+	MOV	RGY,-(SP)
+	JSR	PC,REGSPS
+	MOV	(SP)+,RGY
+	MOV	(SP)+,RGX
+90$:	RTS	PC
+
+; Draw the section from the second point of the window to the third, as
+; RGSPST lines.
+	.ENABL	LSB
+REGSPS:
+	MOV	#RGSPW,R4		; x control points from the x values
+	MOV	#RGSPC,R5
+	JSR	PC,REGSPA
+	MOV	#RGSPW+2,R4		; then y
+	MOV	#RGSPC+8.,R5
+	JSR	PC,REGSPA
+	MOV	RGSPW+4.,RGX		; start at the second point
+	MOV	RGSPW+6.,RGY
+	MOV	#1,RGSPK
+10$:	MOV	#RGSPC,R2
+	JSR	PC,REGSPV
+	MOV	R0,-(SP)
+	MOV	#RGSPC+8.,R2
+	JSR	PC,REGSPV
+	MOV	RGX,RGSEG		; from here to there, as V draws
+	MOV	RGY,RGSEG+2.
+	MOV	(SP)+,RGX
+	MOV	R0,RGY
+	JSR	PC,REGVEC
+	INC	RGSPK
+	CMP	RGSPK,#RGSPST
+	BLE	10$
+	RTS	PC
+
+; One axis of the section as a Bezier curve: b0 = p1, b1 = p1 + (p2 - p0)/6,
+; b2 = p2 - (p3 - p1)/6, b3 = p2.
+; In:  R4 -> p0, the other points at 4-byte steps. R5 -> the four words out.
+	.ENABL	LSB
+REGSPA:
+	MOV	4(R4),(R5)		; b0
+	MOV	8.(R4),6(R5)		; b3
+	MOV	8.(R4),R1
+	SUB	(R4),R1
+	SXT	R0
+	DIV	#6,R0
+	ADD	4(R4),R0
+	MOV	R0,2(R5)		; b1
+	MOV	12.(R4),R1
+	SUB	4(R4),R1
+	SXT	R0
+	DIV	#6,R0
+	MOV	8.(R4),R1
+	SUB	R0,R1
+	MOV	R1,4(R5)		; b2
+	RTS	PC
+
+; The Bezier value at step RGSPK of RGSPST, by repeated interpolation, which
+; stays within the control points and so cannot overflow.
+; In:  R2 -> b0..b3. Out: R0. R1,R3-R5 changed.
+	.ENABL	LSB
+REGSPV:
+	MOV	RGSPK,R3
+	MOV	(R2),R0
+	MOV	2(R2),R1
+	JSR	PC,REGSPL
+	MOV	R0,-(SP)		; a = b0..b1
+	MOV	2(R2),R0
+	MOV	4(R2),R1
+	JSR	PC,REGSPL
+	MOV	R0,-(SP)		; b = b1..b2
+	MOV	4(R2),R0
+	MOV	6(R2),R1
+	JSR	PC,REGSPL		; c = b2..b3
+	MOV	R0,R1
+	MOV	(SP),R0
+	JSR	PC,REGSPL		; e = b..c
+	MOV	R0,-(SP)
+	MOV	4(SP),R0
+	MOV	2(SP),R1
+	JSR	PC,REGSPL		; d = a..b
+	MOV	(SP)+,R1
+	JSR	PC,REGSPL		; d..e
+	CMP	(SP)+,(SP)+
+	RTS	PC
+
+; R0 = R0 + (R1 - R0) * R3 / 8, rounded. R1,R4,R5 changed.
+	.ENABL	LSB
+REGSPL:
+	SUB	R0,R1
+	MOV	R1,R4
+	MUL	R3,R4			; R4:R5
+	ADD	#4,R5
+	ADC	R4
+	ASHC	#-3,R4
+	ADD	R5,R0
+	RTS	PC
+	.END

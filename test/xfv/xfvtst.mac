@@ -1,0 +1,409 @@
+; XFVTST.MAC -- Self-checking test of XFVTXT (records, line index, RAD-50)
+; over blocks the test supplies. Prints "XFVTST: PASS" or one line per failed
+; check.
+
+	.TITLE	XFVTXT test
+	.IDENT	/V0.01/
+	.LIBRARY	/LB:[1,1]BQTMAC/
+	.MCALL	.MSG, EXIT$S
+
+; CK actual,expected,number: compare two words.
+	.MACRO	CK	ACT,EXP,N
+	MOV	ACT,R0
+	MOV	EXP,R1
+	MOV	#N'.,R2
+	JSR	PC,CHK
+	.ENDM
+
+; REC: read the next record into a blank line; C must be CF (0 or 1).
+	.MACRO	REC	CF,N
+	JSR	PC,NEXT
+	CK	CFLAG,#CF,N
+	.ENDM
+
+; STR: the line must begin with the text and then be blank.
+	.MACRO	STR	TXT,LEN,N
+	MOV	#TXT,R3
+	MOV	#LEN,R4
+	MOV	#N'.,R2
+	JSR	PC,CHKS
+	.ENDM
+
+; SETUP: image, record type, attributes, size, EOF block and first free byte.
+	.MACRO	SETUP	TYP,ATT,SIZ,EOF,FFB
+	MOV	#TYP,TXRTYP
+	MOV	#ATT,TXRATT
+	MOV	#SIZ,TXRSIZ
+	CLR	TXEOFH
+	MOV	#EOF,TXEOFL
+	MOV	#FFB,TXFFBY
+	CLR	TXHSCR
+	CALL	TXRSET
+	.ENDM
+
+; LOAD: copy bytes into the image at an offset.
+	.MACRO	LOAD	SRC,LEN,AT
+	MOV	#SRC,R0
+	MOV	#IMG+AT,R1
+	MOV	#LEN,R2
+	JSR	PC,COPY
+	.ENDM
+
+; SEEK line L and check the position: block, offset.
+	.MACRO	SEEK	L,BLK,OFF,N,N1,N2
+	CLR	R2
+	MOV	#L'.,R3
+	CALL	TXSEEK
+	JSR	PC,SAVC
+	CK	CFLAG,#0,N
+	CK	TXPOS+2,#BLK'.,N1
+	CK	TXPOS+4,#OFF'.,N2
+	.ENDM
+
+	.PSECT	TSTDAT,D,RW
+FAILS:	.WORD	0
+TNUM:	.WORD	0
+GOT:	.WORD	0
+WANT:	.WORD	0
+CFLAG:	.WORD	0
+ZEROS:	.WORD	0		; not 0: every block is zeros
+LINE:	.BLKB	82.
+R5B:	.BLKB	4
+	.EVEN
+IMG:	.BLKB	3*512.
+ZBLK:	.BLKB	512.
+
+; variable records: "abc", empty, a TAB b, ^A, form feed
+D1:	.WORD	3
+	.ASCII	/abc/
+	.BYTE	0
+	.WORD	0
+	.WORD	3
+	.BYTE	'a,11,'b,0
+	.WORD	1
+	.BYTE	1,0
+	.WORD	1
+	.BYTE	14,0
+D1L	= .-D1
+D2:	.WORD	600.
+D3:	.WORD	3
+	.ASCII	/end/
+	.BYTE	0
+D4:	.WORD	1
+	.BYTE	'x,0
+	.WORD	-1
+D5:	.WORD	1
+	.BYTE	'y,0
+D6:	.WORD	6
+	.ASCII	/1HELLO/
+D7:	.WORD	5
+	.ASCII	/PQtop/
+	.BYTE	0
+D8:	.ASCII	/one/
+	.BYTE	15,12
+	.ASCII	/two/
+	.BYTE	12,12,0,0
+	.ASCII	/three/
+D8L	= .-D8
+	.EVEN
+D9:	.WORD	2
+	.ASCII	/ok/
+	.WORD	100000
+SABC:	.ASCII	/abc/
+SATB:	.ASCII	/a       b/
+SDOT:	.BYTE	183.
+SFF:	.ASCII	/<FF>/
+SQQ:	.ASCII	/qq/
+SEND:	.ASCII	/end/
+SX:	.ASCII	/x/
+SY:	.ASCII	/y/
+SHEL:	.ASCII	/HELLO/
+STOP:	.ASCII	/top/
+SONE:	.ASCII	/one/
+STWO:	.ASCII	/two/
+SNONE:	.ASCII	/ /
+STHR:	.ASCII	/three/
+SOK:	.ASCII	/ok/
+	.EVEN
+WSP:	.ASCII	/  /
+WAB:	.ASCII	/AB/
+WC:	.ASCII	/C/
+	.BYTE	0
+W99:	.ASCII	/99/
+
+	.PSECT	TSTCOD,I,RO
+; R0 = actual, R1 = expected, R2 = check number.
+	.ENABL	LSB
+CHK:
+	CMP	R0,R1
+	BEQ	90$
+	MOV	R2,TNUM
+	MOV	R0,GOT
+	MOV	R1,WANT
+	INC	FAILS
+	.MSG	<"XFVTST: check %P got %P want %P">,<TNUM,GOT,WANT>
+90$:
+	RTS	PC
+
+; R3 = text, R4 = length, R2 = check number.
+	.ENABL	LSB
+CHKS:
+	MOV	#LINE,R5
+10$:
+	CMPB	(R3)+,(R5)+
+	BNE	80$
+	SOB	R4,10$
+	CMPB	(R5),#40
+	BEQ	90$
+80$:
+	MOVB	-(R5),R0
+	BIC	#^C377,R0
+	MOV	#-1,R1
+	JMP	CHK
+90$:
+	RTS	PC
+
+; Keep the carry in CFLAG.
+	.ENABL	LSB
+SAVC:
+	MOV	#0,CFLAG		; MOV leaves the carry alone
+	ADC	CFLAG
+	RTS	PC
+
+	.ENABL	LSB
+NEXT:
+	MOV	#LINE,R0
+	MOV	#81.,R1
+10$:
+	MOVB	#40,(R0)+
+	SOB	R1,10$
+	CALL	TXREC
+	JMP	SAVC
+
+	.ENABL	LSB
+COPY:
+10$:
+	MOVB	(R0)+,(R1)+
+	SOB	R2,10$
+	RTS	PC
+
+	.ENABL	LSB
+CLRIMG:
+	MOV	#IMG,R0
+	MOV	#3*256.,R1
+10$:
+	CLR	(R0)+
+	SOB	R1,10$
+	RTS	PC
+
+; The block routine: R2:R3 -> R0.
+	.ENABL	LSB
+GETB:
+	MOV	#ZBLK,R0
+	TST	ZEROS
+	BNE	90$
+	CMP	R3,#3
+	BHI	80$
+	MOV	R3,R0
+	DEC	R0
+	SWAB	R0
+	ASL	R0
+	ADD	#IMG,R0
+90$:
+	CLC
+	RTS	PC
+80$:
+	SEC
+	RTS	PC
+
+	.ENABL	LSB
+START::
+	MOV	#GETB,TXGET
+	MOV	#LINE,TXLBUF
+	MOV	#80.,TXCOLS
+; variable records, tab, a control byte, form feed, the end
+	JSR	PC,CLRIMG
+	LOAD	D1,D1L,0
+	SETUP	2,2,0,1,D1L
+	REC	0,1
+	STR	SABC,3,2
+	CK	TXWID,#3,3
+	REC	0,4
+	CK	TXWID,#0,5
+	REC	0,6
+	STR	SATB,9.,7
+	CK	TXWID,#9.,8
+	REC	0,9
+	STR	SDOT,1,10
+	CK	TXBADC,#1,11
+	REC	0,12
+	STR	SFF,4,13
+	REC	1,14
+	CK	TXERR,#0,15
+; a record longer than the window, spanning two blocks
+	JSR	PC,CLRIMG
+	LOAD	D2,2,0
+	MOV	#IMG+2,R0
+	MOV	#600.,R1
+1$:
+	MOVB	#'q,(R0)+
+	SOB	R1,1$
+	LOAD	D3,6,602.
+	SETUP	2,2,600.,2,96.
+	REC	0,20
+	CK	TXWID,#600.,21
+	CK	TXPOS+2,#2,22
+	CK	TXPOS+4,#90.,23
+	REC	0,24
+	STR	SEND,3,25
+	REC	1,26
+	CALL	TXRSET
+	MOV	#598.,TXHSCR
+	REC	0,27
+	STR	SQQ,2,28
+; no-span records: -1 ends the block
+	JSR	PC,CLRIMG
+	LOAD	D4,6,0
+	LOAD	D5,4,512.
+	SETUP	2,12,1,2,4
+	REC	0,30
+	STR	SX,1,31
+	REC	0,32
+	STR	SY,1,33
+	REC	1,34
+; FORTRAN control column, print and sequence headers
+	JSR	PC,CLRIMG
+	LOAD	D6,8.,0
+	SETUP	2,1,0,1,8.
+	REC	0,40
+	STR	SHEL,5,41
+	JSR	PC,CLRIMG
+	LOAD	D7,8.,0
+	SETUP	2,4,0,1,8.
+	REC	0,42
+	STR	STOP,3,43
+	SETUP	3,2,0,1,8.
+	REC	0,44
+	STR	STOP,3,45
+; fixed records that may not span
+	SETUP	1,12,300.,2,300.
+	REC	0,50
+	CK	TXPOS+4,#300.,51
+	REC	0,52
+	CK	TXPOS+2,#2,53
+	CK	TXPOS+4,#300.,54
+	REC	1,55
+; stream records, a blank one, NULs and no last terminator
+	JSR	PC,CLRIMG
+	LOAD	D8,D8L,0
+	SETUP	4,2,0,1,D8L
+	REC	0,60
+	STR	SONE,3,61
+	REC	0,62
+	STR	STWO,3,63
+	REC	0,64
+	CK	TXWID,#0,65
+	REC	0,66
+	STR	STHR,5,67
+	REC	1,68
+; an empty file
+	SETUP	2,2,0,1,0
+	REC	1,70
+	CK	TXERR,#0,71
+	CLR	R2
+	CLR	R3
+	CALL	TXSEEK
+	JSR	PC,SAVC
+	CK	CFLAG,#1,72
+	CK	TXTOTL,#0,73
+; a count that is not a record
+	JSR	PC,CLRIMG
+	LOAD	D9,6,0
+	SETUP	2,2,0,1,6
+	REC	0,80
+	STR	SOK,2,81
+	REC	1,82
+	CK	TXERR,#2,83
+	CALL	TXRSET
+	CLR	R2
+	MOV	#5,R3
+	CALL	TXSEEK
+	JSR	PC,SAVC
+	CK	CFLAG,#1,84
+	CK	TXTOTL,#1,85
+	CK	TXBADF,#1,86
+; 20000 two byte records: the index thins twice (stride 32 to 128)
+	INC	ZEROS
+	SETUP	1,2,2,79.,64.
+	SEEK	19999,79,62,90,91,92
+	SEEK	0,1,0,93,94,95
+	SEEK	8191,32,510,96,97,98
+	SEEK	8192,33,0,99,100,101
+	SEEK	8193,33,2,102,103,104
+	SEEK	16385,65,2,105,106,107
+	SEEK	12345,49,114,108,109,110
+	SEEK	12345,49,114,111,112,113
+	SEEK	12344,49,112,114,115,116
+	MOV	#32000.,R0
+	CALL	TXEXT
+	CK	TXDONE,#1,120
+	CK	TXTOTL,#20000.,121
+	CLR	R2
+	MOV	#20000.,R3
+	CALL	TXSEEK
+	JSR	PC,SAVC
+	CK	CFLAG,#1,122
+; the first line of a block
+	CLR	R2
+	MOV	#49.,R3
+	CALL	TXBLK
+	MOV	R3,R5B
+	CK	R5B,#12288.,123
+	CK	TXPOS+2,#49.,124
+	CK	TXPOS+4,#0,125
+	CLR	R2
+	MOV	#1,R3
+	CALL	TXBLK
+	MOV	R3,R5B
+	CK	R5B,#0,126
+	CLR	R2
+	MOV	#1000.,R3
+	CALL	TXBLK
+	MOV	R3,R5B
+	CK	R5B,#19999.,127
+; RAD-50: blank, ABC, the largest word, the first that is not, code 35
+	CLR	R0
+	JSR	PC,R50
+	CK	R5B,WSP,130
+	MOV	#1683.,R0
+	JSR	PC,R50
+	CK	R5B,WAB,131
+	CK	R5B+2,WC,132
+	MOV	#174777,R0
+	JSR	PC,R50
+	CK	CFLAG,#0,133
+	CK	R5B,W99,134
+	MOV	#175000,R0
+	JSR	PC,R50
+	CK	CFLAG,#1,135
+	MOV	#29.,R0
+	JSR	PC,R50
+	CK	R5B+2,#0,136
+	TST	FAILS
+	BNE	80$
+	.MSG	<"XFVTST: PASS">
+	EXIT$S
+80$:
+	.MSG	<"XFVTST: FAIL %P">,<FAILS>
+	EXIT$S
+
+; R50W of R0 into R5B (cleared first), carry in CFLAG.
+	.ENABL	LSB
+R50:
+	CLR	R5B
+	CLR	R5B+2
+	MOV	#R5B,R1
+	CALL	R50W
+	JMP	SAVC
+
+	.END	START

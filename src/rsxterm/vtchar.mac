@@ -1,0 +1,202 @@
+; vtchar.mac -- character sets
+;
+; Designated sets (VPG), the GL and GR invocations, the byte mapping and the
+; drawing of DEC Special Graphics runs.
+
+	.TITLE	VTCHAR
+	.SBTTL	RSXTERM VT char
+	.IDENT	/V0.02/
+	.LIBRARY	/LB:[1,1]BQTMAC/
+	.INCLUDE	/vtdef.mac/
+
+	.PSECT	VTCOD,I,RO
+
+; Reset the character sets: G0 ASCII, G1 to G3 DEC Supplemental, GL is G0,
+; GR is G2.
+	.ENABL	LSB
+VPCSET::				; G0 = ASCII
+	CLR	VPG			; the set for G1-G3
+	CLR	R0			; level 1: all ASCII
+	CMP	VPLVL,#2		; level 2 up?
+	BLO	10$
+	MOV	UPSSN,R0		; yes: DEC Supplemental (or Latin-1)
+10$:	MOV	R0,VPG+2		; G1
+	MOV	R0,VPG+4		; G2
+	MOV	R0,VPG+6		; G3
+	CLR	VPGL			; GL = G0
+	MOV	#2,VPGR			; GR = G2
+	CLR	VPSS			; no single shift pending
+	RTS	PC
+
+; Map the printable byte in R0 through the set in GL (7-bit) or GR (8-bit).
+; Level 1 passes bytes unchanged. A 96-character set (DEC Supplemental, Latin-1)
+; shows as bytes 240 to 377; a national set replaces up to 12 ASCII positions
+; with Latin-1 bytes. DEC Special Graphics 137 to 176 octal become cell bytes
+; 200 to 237, drawn by DRRUN as 16-bit text. The mapping is on at every level;
+; levels 1 limits designation to G0 and G1.
+; ; VPMAP -- In: R0 = a byte to print.  Out: R0 = the cell byte to store, or 0
+; ; to draw nothing.  Uses R1, R2.
+	.ENABL	LSB
+VPMAP::
+	CMP	R0,#41			; controls and space are not
+	BLO	90$			; mapped
+	CMP	R0,#177			; a 7-bit graphic?
+	BLOS	10$
+	CMP	R0,#240			; an 8-bit one (240 and up)?
+	BHIS	5$
+	CLR	R0			; a raw C1 byte at level 1 draws nothing
+	RTS	PC
+5$:	CMP	VPLVL,#2		; GR needs level 2
+	BLO	90$
+	BIC	#200,R0			; to the 7-bit position
+	MOV	VPGR,R1			; the slot in GR
+	BR	20$
+10$:	MOV	VPGL,R1			; the slot in GL ...
+	MOV	VPSS,R2			; ... unless a single shift
+	BEQ	20$			; is pending: use it
+	MOV	R2,R1
+	CLR	VPSS			; once
+20$:	ASL	R1			; the set designated there
+	MOV	VPG(R1),R2
+	CMP	R2,#2			; Supplemental (2) and
+	BEQ	30$
+	CMP	R2,#3			; Latin-1 (3) are bytes with
+	BNE	40$
+30$:	BIS	#200,R0			; the top bit set
+	CMP	R2,#2
+	BNE	90$
+	CMPB	R0,#250			; MCS has the currency sign at 250
+	BNE	90$
+	MOV	#244,R0
+	RTS	PC
+40$:	CMP	R2,#1			; Special Graphics
+	BNE	45$
+	CMP	R0,#137			; outside 137-176 the graphics
+	BLO	90$			; set is ASCII
+	CMP	R0,#176
+	BHI	90$
+	ADD	#41,R0			; 137 -> 200 ... 176 -> 237
+	RTS	PC
+45$:	SUB	#4,R2			; ASCII: no change
+	BLT	90$
+	ASL	R2			; row = (set - 4) * 12
+	ASL	R2
+	MOV	R2,R1
+	ASL	R2
+	ADD	R2,R1			; R2 = the row times 12
+	MOV	#VPNPOS,R2		; the positions replaced
+	ADD	#VPNRC,R1		; this set's replacements
+50$:	CMPB	R0,(R2)+		; is this one of them?
+	BEQ	60$
+	INC	R1
+	CMP	R2,#VPNPOS+12.
+	BLO	50$
+	RTS	PC
+60$:	MOVB	(R1),R2			; 0: this set keeps ASCII
+	BEQ	90$
+	BIC	#177400,R2		; no sign extension
+	MOV	R2,R0
+90$:	RTS	PC
+
+
+; Before a printable byte is stored: VPLNA gets the protect bit and the line
+; attribute of the cursor's row.
+	.ENABL	LSB
+; ; VPLNR -- Out: VPLNA, the attribute bits every stored cell of this byte gets.
+VPLNR::
+	MOV	CURPTR,R1		; the cursor cell ...
+	MOV	VTCOL,R2
+	ASL	R2
+	SUB	R2,R1			; ... minus the column = row start
+	MOV	(R1),R1			; its first cell carries the
+	BIC	#^C<VPLNM>,R1		; row's line attribute
+	BIS	VPPRT,R1		; add DECSCA protection
+	MOV	R1,VPLNA
+	RTS	PC
+
+; The cursor cell width in R2: CELLW, twice that on a double-size row.
+	.ENABL	LSB
+; ; DBLCW -- Out: R2 = the width in pixels.  Uses R3, R4.
+DBLCW::
+	MOV	CELLW,R2
+	MOV	CURPTR,R3		; find the row start
+	MOV	VTCOL,R4
+	ASL	R4
+	SUB	R4,R3
+	BIT	DBLMSK,(R3)		; double width or height?
+	BEQ	10$
+	ASL	R2			; yes: twice as wide
+10$:	RTS	PC
+
+; Draw the Special Graphics run in RUNCHR (RPRM+12 cells at RPRM+8) as
+; ImageText16, 16 cells at a time. SPTAB gives each byte's code point.
+; RPRM is restored afterwards. Carry set on a send failure.
+	.ENABL	LSB
+; ; SENDSP -- In: RPRM set up for the run, RUNCHR the cell bytes.  The stack
+; ; holds start X, total and remaining cell counts and the next byte.
+SENDSP::
+	MOV	RPRM+8.,-(SP)		; start X
+	MOV	RPRM+12.,-(SP)		; total cells
+	MOV	RPRM+12.,-(SP)		; cells left
+	MOV	#RUNCHR,-(SP)		; next cell
+10$:
+	MOV	2(SP),R2
+	BEQ	80$			; cells left
+	CMP	R2,#16.			; none
+	BLOS	20$
+	MOV	#16.,R2			; at most 16 in a request
+20$:
+	MOV	R2,RPRM+12.
+	MOV	(SP),R5			; the next byte
+	MOV	#RUN16,R3		; R3 fills RUN16
+30$:
+	MOVB	(R5)+,R0
+	BIC	#^C37,R0		; 200-237 -> 0-37
+	ASL	R0			; word index
+	ADD	#SPTAB,R0		; into the code point table
+	MOVB	(R0)+,(R3)+		; two bytes, high first
+	MOVB	(R0),(R3)+
+	SOB	R2,30$
+	MOV	R5,(SP)
+	MOV	#RUN16,RPRM+14.
+	MOV	#OUTBUF,R0		; send ImageText16
+	MOV	#RPRM,R1
+	CLR	R2
+	CALL	XIMT16
+	CALL	SENDREQ
+	BCS	90$
+	MOV	RPRM+12.,R2
+	SUB	R2,2(SP)		; that many fewer cells
+	MUL	CELLW,R2		; and move X past them
+	ADD	R3,RPRM+8.
+	BR	10$
+80$:
+	CLC
+90$:
+	MOV	(SP)+,R0		; MOV leaves carry alone
+	MOV	(SP)+,R0
+	MOV	(SP)+,RPRM+12.		; restore the count,
+	MOV	(SP)+,RPRM+8.		; the X position
+	MOV	#RUNCHR,RPRM+14.	; and the text pointer
+	RTS	PC
+
+; The ASCII positions a national set replaces, and per set the replacement
+; bytes.
+	.PSECT	VTDAT,D,RO
+VPNPOS:	.BYTE	43,100,133,134,135,136,137,140,173,174,175,176
+VPNRC:	.BYTE	243,0,0,0,0,0,0,0,0,0,0,0	; 4 British
+	.BYTE	243,340,260,347,247,0,0,0,351,371,350,250	; 5 French
+	.BYTE	0,247,304,326,334,0,0,0,344,366,374,337	; 6 German
+	.BYTE	0,311,304,326,305,334,0,351,344,366,345,374	; 7 Swedish
+	.BYTE	243,247,241,321,277,0,0,0,260,361,347,0	; 8 Spanish
+	.BYTE	243,247,260,347,351,0,0,371,340,362,350,354	; 9 Italian
+	.BYTE	0,304,306,330,305,334,0,344,346,370,345,374	; 10
+	.BYTE	243,276,377,275,174,0,0,0,250,146,274,264	; 11 Dutch
+	.BYTE	0,0,304,326,305,334,0,351,344,366,345,374	; 12 Finnish
+	.BYTE	0,340,342,347,352,356,0,364,351,371,350,373	; 13 Fr. Canad.
+	.BYTE	0,0,303,307,325,0,0,0,343,347,365,0		; 14 Portuguese
+	.BYTE	371,340,351,347,352,356,350,364,344,366,374,373	; 15 Swiss
+ .EVEN
+	.PSECT	VTCOD,I,RO
+
+	.END

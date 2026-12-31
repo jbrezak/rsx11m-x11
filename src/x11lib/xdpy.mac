@@ -1,0 +1,161 @@
+; XDPY.MAC -- X display name parser (part of X11RES).
+; Reentrant, code only.  No I/O, no data, no callbacks.
+;
+; X11DSP: R0=string address, R1=length in bytes.
+;   Parses [protocol/]host:display[.screen] as libxcb does:
+;     protocol  all up to the last '/'; only tcp or inet, any case
+;     host      from there to the last ':'; at least one byte and
+;               no ':' (so host::n is refused)
+;     display   decimal, 0 to 59535 (the port 6000+n is a word)
+;     screen    optional, decimal, 0 to 255
+;   Nothing may follow.  An empty host (a local connection) is
+;   refused: there is no X server on the RSX system.
+;   Returns C clear with R0=host address, R1=host length,
+;   R2=display number, R3=screen number.  C set if the name is not
+;   valid; R0-R3 are then undefined.
+;   Clobbers R4, R5.
+
+	.TITLE	XDPY Display name parser
+	.IDENT	/V0.01/
+	.PSECT	XCODE,I,RO
+
+	.ENABL	LSB
+X11DSP::
+	MOV	R0,R5			; R5 = cursor
+	ADD	R0,R1			; R1 = end of the string
+	MOV	R0,R3			; R3 = start of the host
+	CLR	R4			; R4 = last ':' after the last '/'
+10$:
+	CMP	R5,R1
+	BHIS	40$
+	CMPB	(R5),#'/
+	BNE	20$
+	MOV	R5,R3
+	INC	R3
+	CLR	R4
+	BR	30$
+20$:
+	CMPB	(R5),#':
+	BNE	30$
+	MOV	R5,R4
+30$:
+	INC	R5
+	BR	10$
+40$:
+	MOV	R3,R2
+	SUB	R0,R2			; R2 = protocol length with the '/'
+	BEQ	70$			; no protocol
+	CMP	R2,#4
+	BNE	50$
+	MOVB	(R0)+,R2		; "tcp"; BIS #40 folds the case
+	BIS	#40,R2
+	CMPB	R2,#'t
+	BNE	90$
+	MOVB	(R0)+,R2
+	BIS	#40,R2
+	CMPB	R2,#'c
+	BNE	90$
+	MOVB	(R0)+,R2
+	BIS	#40,R2
+	CMPB	R2,#'p
+	BNE	90$
+	BR	70$
+50$:
+	CMP	R2,#5
+	BNE	90$
+	MOVB	(R0)+,R2		; "inet"
+	BIS	#40,R2
+	CMPB	R2,#'i
+	BNE	90$
+	MOVB	(R0)+,R2
+	BIS	#40,R2
+	CMPB	R2,#'n
+	BNE	90$
+	MOVB	(R0)+,R2
+	BIS	#40,R2
+	CMPB	R2,#'e
+	BNE	90$
+	MOVB	(R0)+,R2
+	BIS	#40,R2
+	CMPB	R2,#'t
+	BNE	90$
+70$:
+	CMP	R4,R3			; no ':', or an empty host
+	BLOS	90$
+	MOV	R3,R5
+80$:
+	CMPB	(R5)+,#':		; a ':' inside the host
+	BEQ	90$
+	CMP	R5,R4
+	BLO	80$
+	BR	100$
+90$:
+	SEC
+	RTS	PC
+; The host is valid: keep it on the stack and read the numbers.
+100$:
+	MOV	R3,-(SP)		; host address
+	MOV	R4,R2
+	SUB	R3,R2
+	MOV	R2,-(SP)		; host length
+	MOV	R4,R5
+	INC	R5			; R5 = first display digit
+	MOV	R5,R4
+	CLR	R2			; R2 = display
+110$:
+	CMP	R5,R1
+	BHIS	120$
+	MOVB	(R5),R0
+	BIC	#^C377,R0
+	SUB	#'0,R0
+	CMP	R0,#9.
+	BHI	120$
+	CMP	R2,#5953.		; R2*10 would pass 59535
+	BHI	180$
+	MOV	R2,R3
+	ASL	R2
+	ASL	R2
+	ADD	R3,R2
+	ASL	R2
+	ADD	R0,R2
+	CMP	R2,#59535.
+	BHI	180$
+	INC	R5
+	BR	110$
+120$:
+	CMP	R5,R4			; at least one digit
+	BEQ	180$
+	CLR	R3			; R3 = screen
+	CMP	R5,R1
+	BHIS	160$
+	CMPB	(R5)+,#'.
+	BNE	180$
+	CMP	R5,R1			; a digit must follow the '.'
+	BHIS	180$
+130$:
+	MOVB	(R5)+,R0
+	BIC	#^C377,R0
+	SUB	#'0,R0
+	CMP	R0,#9.
+	BHI	180$
+	MOV	R3,R4
+	ASL	R3
+	ASL	R3
+	ADD	R4,R3
+	ASL	R3
+	ADD	R0,R3
+	CMP	R3,#255.
+	BHI	180$
+	CMP	R5,R1
+	BLO	130$
+160$:
+	MOV	(SP)+,R1
+	MOV	(SP)+,R0
+	CLC
+	RTS	PC
+180$:
+	CMP	(SP)+,(SP)+		; drop the host, then set C
+	SEC
+	RTS	PC
+
+	.END

@@ -1,0 +1,203 @@
+; rgopt.mac -- ReGIS option groups and their numbers
+;
+; What is inside ( ): option letters, their numbers, and color names.
+;
+; State: RGOPS, the option read at each depth; RGVAL the number being read;
+; what the options set (RGPEN, RGBG, RGMUL, RGPAT).
+
+	.TITLE	RGOPT
+	.SBTTL	RSXTERM ReGIS options
+	.IDENT	/V0.02/
+	.LIBRARY	/LB:[1,1]BQTMAC/
+	.INCLUDE	/rgdef.mac/
+
+	.PSECT	VTCOD,I,RO
+
+; A letter inside an option group. One group down it is an option of the
+; command: it is recorded and looked up in REGTOP. Two groups down it is a
+; color if the option above it is I, else a nested option, recorded so that
+; its numbers are not taken for the outer option's.
+; In:  R0 = the letter. RGDEP > 0.
+	.ENABL	LSB
+REGOPL::
+	JSR	PC,REGCLR		; a new option, a new number: T(D45,S2)
+	CMP	RGDEP,#2
+	BNE	10$
+	CMPB	RGOPS+1,#'I
+	BNE	5$
+	JMP	REGCOL
+5$:	CMP	RGCMD,#'R		; R(M(x)) and R(P(I))
+	BNE	7$
+	JMP	REGRNS
+7$:	CMPB	RGOPS+1,#'M		; S(Mn( ))
+	BNE	10$
+	CMP	RGCMD,#'S
+	BNE	10$
+	JMP	REGSMC
+10$:	CMP	R0,#'W			; another command's temporary W(
+	BNE	15$
+	CMP	RGCMD,#'W
+	BEQ	15$
+	JMP	REGTWB
+15$:	MOV	RGDEP,R1
+	CMP	R1,#RGDMX
+	BHI	90$			; too deep to matter
+	MOVB	R0,RGOPS(R1)
+	CMP	R1,#1
+	BNE	90$
+	MOV	R0,R1			; the key: option high, command low
+	SWAB	R1
+	BIS	RGCMD,R1
+	JMP	REGTOP
+90$:	RTS	PC
+
+; A digit inside an option group: add it to the number being read, then let
+; the option in force act on the value so far (REGTNU). Acting on every
+; digit means a later option letter cannot lose the value.
+; In:  R0 = the digit character.
+	.ENABL	LSB
+REGNUM::
+	SUB	#'0,R0
+	MOV	RGVAL,R1
+	MUL	#10.,R1
+	ADD	R0,R1
+	MOV	R1,RGVAL
+	MOV	#1,RGHAV
+	JSR	PC,REGOPG		; R0 = the option, or 0
+	MOV	R0,R1
+	SWAB	R1
+	BIS	RGCMD,R1
+	JMP	REGTNU
+
+; The option in force: the one read at this depth, else the nearest outside.
+; Out: R0 = its letter, or 0 for none. R2 changed.
+	.ENABL	LSB
+REGOPG:
+	MOV	RGDEP,R2
+	CMP	R2,#RGDMX
+	BLOS	10$
+	MOV	#RGDMX,R2
+10$:	CLR	R0
+	BISB	RGOPS(R2),R0
+	BNE	90$
+	DEC	R2
+	BGT	10$
+90$:	RTS	PC
+
+; W(V), W(E), W(C): how later drawing combines with what is there.
+	.ENABL	LSB
+REGWOV::
+	MOV	#RGWOVL,RGWMD
+	RTS	PC
+
+	.ENABL	LSB
+REGWER::
+	MOV	#RGWERA,RGWMD
+	RTS	PC
+
+	.ENABL	LSB
+REGWCM::
+	MOV	#RGWCMP,RGWMD
+	RTS	PC
+
+; The command letter C: a full circle about the current point until options
+; say otherwise.
+	.ENABL	LSB
+REGCIN::
+	MOV	#360.,RGARL
+	CLR	RGCTR
+	CLR	RGSPM			; drop an unfinished spline
+	RTS	PC
+
+; C(C): the bracketed point is the centre, the current point is on the curve.
+	.ENABL	LSB
+REGSCM::
+	MOV	#1,RGCTR
+	RTS	PC
+
+; C(An): the length of the arc in degrees, -n clockwise. Whole turns drop.
+	.ENABL	LSB
+REGNCA::
+	MOV	RGVAL,R1
+10$:	CMP	R1,#360.		; drop whole turns
+	BLOS	20$
+	SUB	#360.,R1
+	BR	10$
+20$:	CMP	RGSGN,#2		; '-': clockwise
+	BNE	30$
+	NEG	R1
+30$:	MOV	R1,RGARL
+	RTS	PC
+
+; I(n): a color number, at any depth.
+	.ENABL	LSB
+REGNCO::
+	MOV	RGVAL,R1
+	JMP	REGPNC
+
+; W(Mn): pixels moved by one pixel-vector digit. Only one group down, so the
+; M of W(P1(M10)), a pattern multiplier, is not taken for it.
+	.ENABL	LSB
+REGNWM::
+	CMP	RGDEP,#1
+	BNE	90$
+	MOV	RGVAL,RGMUL
+90$:	RTS	PC
+
+; W(Pn): the line pattern (drawn by REGLIN).
+	.ENABL	LSB
+REGNWP::
+	CMP	RGDEP,#1
+	BNE	90$
+	MOV	RGVAL,RGPAT
+90$:	RTS	PC
+
+; W(Sn): shading on or off.
+	.ENABL	LSB
+REGNWS::
+	CMP	RGDEP,#1
+	BNE	90$
+	MOV	RGVAL,R1
+	JMP	REGSHS
+90$:	RTS	PC
+
+; W(I(x)) and S(I(x)): x is a color letter, given the default output map's
+; entry for that color. Any other letter (H, L, S of an HLS triple) is
+; recorded as the option, so its numbers are not taken for a map index.
+; In:  R0 = the letter.
+	.ENABL	LSB
+REGCOL::
+	CLR	R1			; the letter's place is its map index
+10$:	CMPB	R0,HUES(R1)
+	BEQ	20$
+	INC	R1
+	CMP	R1,#8.
+	BLO	10$
+	MOVB	R0,RGOPS+2
+	RTS	PC
+20$:	CMP	R1,#7			; W, the eighth, is entry 15
+	BNE	30$
+	MOV	#15.,R1
+30$:	JMP	REGPNC
+
+; The color letters in map order: data, so in D space.
+	.PSECT	REGROD,RO,D
+HUES:	.ASCII	/DBRGMCYW/
+	.EVEN
+	.PSECT	VTCOD
+
+; A color index from I(...): for W it is the pen, for S the background that
+; S(E) erases to.
+; In:  R1 = the index (the low four bits are used).
+	.ENABL	LSB
+REGPNC::
+	BIC	#^C17,R1
+	CMP	RGCMD,#'W
+	BNE	10$
+	MOV	R1,RGPEN
+10$:	CMP	RGCMD,#'S
+	BNE	90$
+	MOV	R1,RGBG
+90$:	RTS	PC
+
+	.END

@@ -1,0 +1,3361 @@
+; XFV.MAC -- X11 file viewer (doc/xfb-viewer.md): one file named on the
+; command line, as text or as a dump (octal words or hex bytes, with ASCII or
+; RAD-50), with a menu bar and a vertical scrollbar. The file's attributes
+; choose the first view. Records and the line index are XFVTXT's.
+;
+; Command: XFV file [/G=[WxH][{+-}X{+-}Y]]   (or RUN XFV/TASK=name/CMD="name file")
+; /G is the standard X geometry, as RSXTERM takes it, and overrides the default
+; position: {+-}X{+-}Y places the window (a minus counts from the right or bottom
+; of the screen). The window is fixed-size, so WxH is accepted and ignored.
+;
+; The file is read with FCS block I/O into a window of two halves of four
+; blocks. A dump row is 16 bytes and a row of a non-record file shown as text
+; is 80, so those rows are found by arithmetic. Row numbers are 32 bits (high, low). Events only change state;
+; the main loop draws once the waiting packets are used up.
+
+	.TITLE	XFV File viewer
+	.IDENT	/V0.05/
+	.LIBRARY	/LB:[1,1]BQTMAC/
+	.MCALL	.MSG, QIOW$S, ALUN$S, EXIT$S, WTSE$S, CLEF$S
+	.MCALL	TLON$S, DIR$, GMCR$, SPWN$, GLUN$S
+	.MCALL	FSRSZ$, FINIT$, FDBDF$, FDOP$A, FDRC$A, OPNS$R, READ$, WAIT$
+	.MCALL	CLOSE$, FDOF$L, CSI$, CSI$1, CSI$2
+
+	.LIBRARY	/SY:[X11]X11.MLB/
+	.MCALL	X11GE$, X11EV$, X11GC$, X11KY$, X11WM$, XWN$, XWB$, XWF$, XWS$, XWE$
+	.MCALL	X11DER$
+	.MCALL	X11OPN$, X11SND$, X11SYA$, X11POL$, X11OP$
+	X11GE$
+	X11EV$
+	X11GC$
+	X11OP$
+	X11KY$
+	X11WM$
+	XWN$
+	XWB$
+	XWF$
+	XWS$
+	XWE$
+	FDOF$L
+	CSI$
+
+TCPLUN	= 1
+TCPEFN	= 1
+TILUN	== 3
+TIEFN	== 5.
+FILLUN	= 4
+FILEFN	= 6.
+REPLYL	= 4096.
+OUTLEN	= 512.
+ROWS	= 32.		; screen rows
+COLS	= 91.		; the widest dump row of the design
+TCOLS	= 80.		; text view columns
+HSTEP	= 8.		; horizontal scroll step
+CELLW	= 6.		; the cell of "fixed": the menu and status line
+CELLH	= 13.
+ASCNT	= 11.
+MAXCW	= 12.		; largest cell a view's font may have
+MAXRH	= 24.
+STGRIP	= 20.		; the status line's right margin
+SBW	= 14.		; scrollbar thickness
+; a view's font record
+FN.ID	= 0.		; font ID, two words
+FN.W	= 4.		; cell width, height, ascent
+FN.H	= 6.
+FN.A	= 8.
+FN.GC	= 10.		; its GC, two words
+FN.SIZ	= 14.
+HALFB	= 4.		; blocks in a window half
+MIDDOT	= 183.		; shown for a byte that is not printable ASCII
+CHEX	= 8.+2.		; first column of the words or bytes
+OCTW	= 55.		; width of eight octal words
+HEXW	= 47.		; width of sixteen hex bytes
+BINW	= 80.		; bytes in a row of a file without records, as text
+LINEL	= 140.		; the line buffer: a row or the status line
+INVGL	= 164.		; shown for what is not RAD-50
+MBH	= 22.		; menu bar height
+FRMY	= 24.		; content frame top
+FRMH	= <ROWS*CELLH>+8.		; with "fixed"
+IDXN	= 32.		; records indexed per idle pass
+GLIDE	= 4.		; most rows scrolled in one frame
+EVGEXP	= 13.		; GraphicsExpose
+TFTN	= 1		; F.RATT bits: FD.FTN, FD.CR, FD.PRN
+TCR	= 2
+TPRN	= 4
+NOTEY	= FRMY+FRMH+15.
+WINH	= NOTEY+7.
+; views
+VDUMP	= 0
+VRECS	= 1		; text, by records
+VBIN	= 2		; text, the bytes BINW to a row
+; menu commands
+CRELO	= 1
+CCLOS	= 2
+CTEXT	= 3
+CDUMP	= 4
+COCT	= 5
+CHXB	= 6
+CASCI	= 7
+CR50	= 8.
+CHELP	= 9.		; Help > XFV Help
+CABT	= 20.		; Help > About XFV
+; key actions (KEYCODE entries)
+KUP	= 1
+KDOWN	= 2
+KPGUP	= 3
+KPGDN	= 4
+KHOME	= 5
+KEND	= 6
+KQUIT	= 7
+KCTL	= 8.		; closes only with Control
+KLEFT	= 9.
+KRIGHT	= 10.
+KESC	= 11.		; menu keys
+KRET	= 12.
+
+	FSRSZ$	0		; block I/O only: no FCS record buffers
+
+	.PSECT	XDATA,D,RW
+IOSB:	.BLKW	2
+SENDLEN:
+	.WORD	0
+ENDPT:	.BLKB	6
+DPYLEN:	.WORD	0
+DPYBUF:	.BLKB	64.
+REPLY::	.BLKB	REPLYL
+OUTBUF:	.BLKB	OUTLEN
+STAGE:	.WORD	0
+XFAIL:	.WORD	0
+CLOSEF:	.WORD	0
+FULL:	.WORD	0		; repaint everything
+DIRTY:	.WORD	0		; repaint rows, bar and note
+
+; XWMAIN descriptor (offsets from XWN$).
+XWD::	.WORD	0,0			; root window (out)
+	.WORD	SENDREQ,READX		; write and read entries
+	.WORD	REPLY,REPLYL		; reply buffer and capacity
+	.WORD	0,0			; property atom
+	.WORD	0,0			; colormap (out)
+	.WORD	0,0			; black pixel (out)
+	.WORD	0,0			; white pixel (out)
+	.WORD	0,0			; window ID (out)
+	.WORD	0,0			; GC ID (out)
+	.WORD	0,0,0,0,0		; ID base, ID mask, next index
+	.WORD	OUTBUF,OUTLEN		; request buffer and size
+	.WORD	XWNDEL			; flags: WM_DELETE_WINDOW
+	.WORD	RESNAM,RESCLS		; instance and class names
+	.WORD	PATH,0			; WM_NAME (set from the command)
+	.WORD	COMMAND,4		; WM_COMMAND
+	.WORD	0,0			; WM_CLIENT_MACHINE (none)
+	.WORD	100.,60.,0,WINH,0	; x, y, width (set), height, border
+	.WORD	XHPMIN!XHPMAX!XHPBAS	; size-hint flags
+	.WORD	0,WINH,0,WINH		; minimum and maximum size
+	.WORD	0,0,0,WINH		; resize increments and base size
+	.WORD	XMSCAL,0		; event mask
+	.WORD	REPLY,0			; setup reply (length out)
+	.BLKW	<XWDFNM-XWDQRY>/2	; frame internals, keycode range
+	.WORD	FONTNM,FONTNL		; font name
+	.BLKW	<XWDSIZ-XWDFNM-4>/2	; font ID (out)
+	.IF	NE,<.-XWD-XWDSIZ>
+	.ERROR	; XWD size does not match XWDSIZ
+	.ENDC
+GCL	= XWD+XWDGC
+GCH	= GCL+2
+KEYMIN	= XWD+XWDKMN
+KEYMAX	= XWD+XWDKMX
+XWBLK::	.BLKW	XB.SIZ/2
+; The menu bar (XWMENU): File and View. GEOM sets the bar width.
+XEB:	.WORD	MNTAB,3,0,MBH,2,STRWID,0,-1,-1,0,0,0
+	.BLKW	17.		; XE.SIZ is 58 bytes: XE.DY must not hit MNTAB
+MNTAB:	.WORD	TFILE,4,MIFILE,3
+	.WORD	TVIEW,4,MIVIEW,8.
+	.WORD	THELP,4,MIHELP,2
+MIFILE:	.WORD	TRELO,6,0,0,CRELO,0,0,0
+	.WORD	0,0,0,0,0,XEFSEP,0,0
+	.WORD	TCLOS,5,TQ,1,CCLOS,0,0,0
+MIVIEW:	.WORD	TTEXT,4,0,0,CTEXT,0,0,0
+	.WORD	TDUMP,4,0,0,CDUMP,0,0,0
+	.WORD	0,0,0,0,0,XEFSEP,0,0
+	.WORD	TOCTW,11.,0,0,COCT,0,0,0
+	.WORD	THEXB,9.,0,0,CHXB,0,0,0
+	.WORD	0,0,0,0,0,XEFSEP,0,0
+	.WORD	TASCI,5,0,0,CASCI,0,0,0
+	.WORD	TR50,6,0,0,CR50,0,0,0
+MIHELP:	.WORD	TXHLP,8.,0,0,CHELP,0,0,0
+	.WORD	TABT,9.,0,0,CABT,0,0,0
+; The content frame (sunken) and the scrollbar to its right.
+FRM:	.WORD	4,FRMY,0,FRMH,2,XFIN,2,2,0,0,0,0
+SBAR:	.BLKW	XS.SIZ/2
+TPRM:	.BLKW	8.
+KGB:	.BLKB	2			; X11KGT block: first keycode, count, buffer, size
+	.WORD	0
+	.WORD	REPLY,REPLYL
+KEYCODE::
+	.BLKB	248.
+
+; File state
+FILFDB:	FDBDF$
+	FDRC$A	FD.RWM
+	FDOP$A	FILLUN,CSIBLK+C.DSDS
+	.EVEN
+CSIBLK:	.BLKB	C.SIZE
+MCL:	GMCR$
+CMDPTR:	.WORD	0
+CMDLEN:	.WORD	0
+EOFH:	.WORD	0		; F.EFBK and F.FFBY at the open
+EOFL:	.WORD	0
+FFBY:	.WORD	0
+TOTH:	.WORD	0		; rows in the file
+TOTL:	.WORD	0
+MAXH:	.WORD	0		; largest top row
+MAXL:	.WORD	0
+TOPH:	.WORD	0		; top row of the view
+TOPL:	.WORD	0
+SHIFT:	.WORD	0		; rows to scrollbar units
+; The file window: per half, first block (high, low) and blocks held.
+HTAB:	.WORD	0,0,0, 0,0,0
+LAST:	.WORD	0		; half used last (0 or 1)
+RVBN:	.WORD	0,0		; block being read
+RLEN:	.WORD	0
+FIOSB:	.BLKW	2
+RDERR:	.WORD	0		; last read error code
+ROWN:	.WORD	0
+ROWH:	.WORD	0
+ROWL:	.WORD	0
+RCNT:	.WORD	0		; bytes in this row
+RPTR:	.WORD	0
+DIGITS:	.WORD	0
+PATHL:	.WORD	0
+TEXTV:	.WORD	0		; not 0: the text view
+VCOLS:	.WORD	COLS		; columns of the view
+WANTE:	.WORD	0		; End waits for the whole file to be indexed
+BLKSH:	.WORD	0		; blocks holding data
+BLKSL:	.WORD	0
+VIS1:	.WORD	0,0		; first block shown (text)
+VIS2:	.WORD	0,0		; block after the last row shown
+NUMBF:	.BLKB	12.
+; Scrolling
+VALID:	.WORD	0		; the rows on screen are those from SHNH:SHNL
+SHNH:	.WORD	0
+SHNL:	.WORD	0
+TGTH:	.WORD	0		; TOP while a frame is drawn
+TGTL:	.WORD	0
+JUMP:	.WORD	0		; go straight to TOP
+STEP:	.WORD	0		; rows this frame scrolls, signed
+FIRST:	.WORD	0		; first row to draw
+NROW:	.WORD	0		; rows left to draw
+AHEAD:	.WORD	0		; read ahead wanted: 1 forward, -1 back
+CPRM:	.BLKW	12.
+GCVAL:	.BLKW	6
+VMODE:	.WORD	0		; VDUMP, VRECS or VBIN
+RECF:	.WORD	0		; the file reads as text records
+HEXF:	.WORD	0		; dump: hex bytes, not octal words
+R50F:	.WORD	0		; dump: RAD-50, not ASCII
+PCMD:	.WORD	0		; menu command to carry out
+MENUF:	.WORD	0
+CGC:	.WORD	0,0		; GC of the file content in the current view
+CW:	.WORD	CELLW		; the cell of the current view's font
+RH:	.WORD	CELLH
+ASC:	.WORD	ASCNT
+; the fonts of the two views: record, then the resource value found
+TFNT:	.WORD	0,0,CELLW,CELLH,ASCNT,0,0
+DFNT:	.WORD	0,0,CELLW,CELLH,ASCNT,0,0
+TFNAM:	.WORD	FONTNM,FONTNL
+DFNAM:	.WORD	FONTNM,FONTNL
+FNPRM:	.WORD	0,0,0,0,0	; OpenFont and QueryFont: ID, name, length
+MFNT:	.WORD	0,0		; the menu's font, "variable"
+MWID:	.BLKB	128.		; and its character widths
+MGCP:	.WORD	0,0,40000,0,0,1	; ChangeGC: GC, mask GCFont, value, count
+FMET:	.WORD	0,0,0		; width, height, ascent of the font loaded
+DRLEFT:	.WORD	0
+; XRMAPP: the connection, the query, and a slot per resource
+RESGET:	.WORD	0,0,SENDREQ,READX,REPLY,REPLYL,0,0
+RESQRY:	.WORD	0,0,RESNAM,RESCLS,0,0
+RESTAB:	.WORD	1,TFPRS,NTFNT,CTFNT
+	.WORD	2,DFPRS,NDFNT,CDFNT
+	.WORD	0
+FNSLOT:	.BLKB	256.
+; the horizontal scrollbar of a record view with long lines
+HBAR:	.BLKW	XS.SIZ/2
+MAXW:	.WORD	0		; the widest line known
+HDRW:	.WORD	0		; MAXW and TXHSCR as the bar was drawn
+HDRX:	.WORD	0
+HFORCE:	.WORD	0
+NOTEYV:	.WORD	NOTEY		; status line baseline
+CLRW:	.WORD	0		; clear the window before the next frame
+ISOPN:	.WORD	0		; the file is open
+TOTBH:	.WORD	0		; data bytes in the file
+TOTBL:	.WORD	0
+BASE:	.WORD	10.		; DECN's number base
+COLB:	.WORD	0		; column of the dump's characters
+BCNT:	.WORD	0		; bytes left in a VBIN row
+BOFF:	.WORD	0		; offset of the next one in its block
+BBLKH:	.WORD	0		; its block
+BBLKL:	.WORD	0
+; ConfigureWindow (width and height) and WM_NORMAL_HINTS, built in place
+CFGRQ:	.BYTE	12.,0
+	.WORD	5,0,0,14,0,0,0,WINH,0
+HNTRQ:	.BYTE	18.,0
+	.WORD	24.,0,0,40.,0,41.,0,32.,0,18.,0
+HNTDT:	.BLKW	36.
+HNTIN:	.WORD	XHPMIN!XHPMAX!XHPBAS,0,WINH,0,WINH,0,0,0,WINH
+	.WORD	0,0,0,0,0		; x, y, width, height, gravity (XHPPOS, XHPGRV)
+GEOBLK:	.BLKW	6			; X11GEO block (size, offsets, hint flags, signs)
+GEOMAX	= 24.
+GEOBUF:	.BLKB	GEOMAX+1
+	.EVEN
+PATH:	.BLKB	COLS+1
+LINE:	.BLKB	LINEL
+	.EVEN
+FWIN:	.BLKB	HALFB*2*512.
+
+	.PSECT	XTEXT,D,RO
+RESNAM:	.ASCIZ	/xfv/
+RESCLS:	.ASCIZ	/XFv/
+COMMAND:
+	.ASCII	/XFV/
+	.BYTE	0
+FONTNM:	.ASCII	/fixed/
+FONTNL	=.-FONTNM
+MFNTN:	.ASCII	/variable/
+MFNTL	= .-MFNTN
+DPYNAM:	.ASCII	/DECW$DISPLAY/
+DPNML	=.-DPYNAM
+	.EVEN
+SETUP:	.BYTE	'l,0,11.,0,0,0,0,0,0,0,0,0
+TBLK:	.ASCII	/Block /
+TBLKL	=.-TBLK
+TOF:	.ASCII	/ of /
+TOFL	=.-TOF
+TERR:	.ASCII	/  read error /
+TERRL	=.-TERR
+TOCT:	.ASCII	/  (octal)/
+TOCTL	=.-TOCT
+THEXN:	.ASCII	/  (hex)/
+THEXL	=.-THEXN
+HEXD:	.ASCII	/0123456789ABCDEF/
+NTFNT:	.ASCIZ	/textFont/
+CTFNT:	.ASCIZ	/TextFont/
+NDFNT:	.ASCIZ	/dumpFont/
+CDFNT:	.ASCIZ	/DumpFont/
+TFILE:	.ASCII	/File/
+TVIEW:	.ASCII	/View/
+THELP:	.ASCII	/Help/
+TXHLP:	.ASCII	/XFV Help/
+TABT:	.ASCII	/About XFV/
+ABTMSG:	.ASCII	/XFV 0.05/<12>
+	.ASCII	/A file viewer for RSX-11M-Plus/
+ABTMSL	= .-ABTMSG
+HC1:	.ASCII	+RUN LB:[X11]XHELP/TASK=XHV+
+HC1L	= .-HC1
+HC2:	.ASCII	+/CMD="XHV+
+HC2L	= .-HC2
+HC3:	.ASCII	+ XFV"+
+HC3L	= .-HC3
+	.EVEN
+HLPE:	.WORD	0		; exit status block of the help task: word 0 is -1 while it runs
+	.BLKW	7
+HLPS:	SPWN$	MCR...,,,,,,,HLPE,HCMD,0
+HCMD:	.BLKB	80.
+HLPUN:	.BLKW	6		; GLUN$ buffer
+TRELO:	.ASCII	/Reload/
+TCLOS:	.ASCII	/Close/
+TQ:	.ASCII	/Q/
+TTEXT:	.ASCII	/Text/
+TDUMP:	.ASCII	/Dump/
+TOCTW:	.ASCII	/Octal words/
+THEXB:	.ASCII	/Hex bytes/
+TASCI:	.ASCII	/ASCII/
+TR50:	.ASCII	/RAD-50/
+TLINE:	.ASCII	/Line /
+TLINEL	=.-TLINE
+TIDX:	.ASCII	/  (indexing)/
+TIDXL	=.-TIDX
+TWAIT:	.ASCII	/Indexing.../
+TWAITL	=.-TWAIT
+TCOL:	.ASCII	/  column /
+TCOLL	=.-TCOL
+TBAD:	.ASCII	/  bad record: the rest is not shown/
+TBADL	=.-TBAD
+	.EVEN
+	.EVEN
+; keysym, action; ends with a zero keysym
+KSYMS:	.WORD	XKUP,KUP,XKDN,KDOWN,XKPGU,KPGUP,XKPGD,KPGDN
+	.WORD	XKHOME,KHOME,XKEND,KEND,40,KPGDN
+	.WORD	'q,KQUIT,'Q,KQUIT,'c,KCTL,'z,KCTL
+	.WORD	XKLF,KLEFT,XKRT,KRIGHT,XKESC,KESC,XKRET,KRET,0
+
+	.PSECT	XCODE,I,RO
+; Task entry: open the file named on the command line, then the window.
+	.ENABL	LSB
+START::
+	ALUN$S	#TILUN,#"TI
+	ALUN$S	#TCPLUN,#"TC
+	MOV	#10.,STAGE
+	JSR	PC,GETCMD
+	BCC	5$
+	.MSG	<"XFV: usage: XFV file">
+	EXIT$S
+5$:
+	JSR	PC,FOPEN
+	BCC	8$
+	MOVB	FILFDB+F.ERR,R0
+	.MSG	<"XFV: cannot open the file, FCS error %D">,<R0>
+	EXIT$S
+8$:
+	JSR	PC,CHOOSE
+	MOV	#VDUMP,R0
+	TST	RECF
+	BEQ	9$
+	MOV	#VRECS,R0
+9$:
+	JSR	PC,SETVIEW
+	JSR	PC,OPENX
+	BCC	.+6
+	JMP	91$
+	MOV	#70.,STAGE
+	MOV	#XWD,R0
+	CALL	XWNSET
+	BCC	.+6
+	JMP	91$
+	JSR	PC,DLGINI
+	MOV	#XWD,R0
+	MOV	#XWBLK,R1
+	CALL	XWMPIX
+	BCC	.+6
+	JMP	91$
+	MOV	#60.,STAGE
+	JSR	PC,FONTS
+	BCS	91$
+	JSR	PC,SELFNT
+	JSR	PC,MNUFNT
+	BCS	91$
+	JSR	PC,GEOM
+	JSR	PC,PLACE
+	MOV	#80.,STAGE
+	MOV	#XWD,R0
+	CALL	XWNWIN
+	BIC	#XHPPOS!XHPGRV,HNTIN	; the position is for the first map only
+	BCS	91$
+	MOV	#XWD,R0
+	MOV	#XWBLK,R1
+	CALL	XWMGC
+	BCS	91$
+	JSR	PC,WINFNT
+	BCS	91$
+	MOV	#55.,STAGE
+	MOV	#TFNT,R5
+	JSR	PC,MKCGC
+	BCS	91$
+	MOV	#DFNT,R5
+	JSR	PC,MKCGC
+	BCS	91$
+	JSR	PC,SELFNT
+	MOV	#45.,STAGE
+	JSR	PC,GETKEYS
+	BCS	91$
+	MOV	#FRM,R0
+	CALL	XWFLAY
+	MOV	#XEB,R0
+	CALL	XWELAY
+	MOV	#100.,STAGE
+	INC	FULL
+	JSR	PC,PAINT
+	BCS	91$
+	MOV	#110.,STAGE
+	CALL	XRSTRT
+	BCS	91$
+20$:
+	JSR	PC,POLLX
+	BCS	91$
+	TST	XFAIL
+	BNE	91$
+	TST	CLOSEF
+	BNE	80$
+	TST	PCMD
+	BEQ	25$
+	JSR	PC,MNEXEC
+	BCS	91$
+	BR	20$
+25$:
+	MOV	FULL,R0
+	BIS	DIRTY,R0
+	BEQ	30$
+	JSR	PC,PAINT		; ends with a round trip
+	BCS	91$
+	BR	20$
+30$:
+	JSR	PC,IDLE			; index ahead while nothing else waits
+	BCS	20$
+	WTSE$S	#XREFN
+	BR	20$
+80$:
+	MOV	#XWD,R0
+	CALL	XWNEND
+	JSR	PC,DRAINX		; take what the server still sends
+	BR	95$
+91$:
+	X11DER$	XFV,95$
+	.MSG	<"XFV: failed stage %D IOSB %D count %D">,<STAGE,IOSB,IOSB+2.>
+	CMP	STAGE,#110.		; the receive side was armed
+	BLO	95$
+	TST	XFAIL
+	BNE	95$
+	JSR	PC,DRAINX
+95$:
+;	.MSG	<"XFV: %D receive ASTs, %D receive QIOs">,<XRACNT,XRRCNT>
+	QIOW$S	#IO.CLN,#TCPLUN,#TCPEFN,,#IOSB
+	CLOSE$	#FILFDB
+	EXIT$S
+
+; Before the connection is closed take everything the server has sent or will
+; send for what we asked: a GetInputFocus round trip puts every reply and event
+; ahead of its own reply, and POLLX then reads what is left. Unread data would
+; stay in the system's network pool. Ignores failures: the connection may be
+; gone. Clobbers R0-R5.
+	.ENABL	LSB
+DRAINX:
+	JSR	PC,SYNCX
+	BCS	90$
+	JSR	PC,POLLX
+90$:
+	RTS	PC
+
+; Take the file specification from the MCR command line: skip the task name,
+; let CSI split the rest into a dataset descriptor. C set if there is none.
+	.ENABL	LSB
+GETCMD:
+	DIR$	#MCL
+	BCS	90$
+	MOV	$DSW,R1
+	MOV	#MCL+G.MCRB,R0
+10$:				; skip the task name
+	TST	R1
+	BEQ	80$
+	DEC	R1
+	CMPB	(R0)+,#40
+	BNE	10$
+20$:				; and the blanks after it
+	TST	R1
+	BEQ	80$
+	CMPB	(R0),#40
+	BNE	30$
+	INC	R0
+	DEC	R1
+	BR	20$
+30$:
+	JSR	PC,FINDG		; a /G=geometry switch: parse it, cut it off
+	MOV	R0,CMDPTR
+	MOV	R1,CMDLEN
+	MOV	R1,R2
+	CMP	R2,#COLS
+	BLOS	40$
+	MOV	#COLS,R2
+40$:
+	MOV	R2,PATHL
+	MOV	R2,XWD+XWDTLN
+	MOV	#PATH,R3
+50$:
+	MOVB	(R0)+,(R3)+
+	SOB	R2,50$
+	CSI$1	#CSIBLK,CMDPTR,CMDLEN
+	BCS	80$
+	CSI$2	#CSIBLK,OUTPUT
+	BCS	80$
+	TST	CSIBLK+C.DSDS+8.	; a file name is required
+	BEQ	80$
+	CLC
+	BR	90$
+80$:
+	SEC
+90$:
+	RTS	PC
+
+; FINDG: R0 = the command text after the task name, R1 = its length. Looks for
+; "/G=" (either case). If found, copies the geometry after it (to a blank or the
+; end) to GEOBUF as a string and parses it with X11GEO (the standard X form
+; [WxH][{+-}X{+-}Y]) into the GEOBLK; a malformed one is ignored. Returns R1 = the
+; length up to the switch, without the blanks before it. R0 is unchanged.
+	.ENABL	LSB
+FINDG:
+	MOV	R0,R2
+	MOV	R1,R3
+10$:
+	CMP	R3,#3
+	BLO	90$
+	CMPB	(R2),#'/
+	BNE	20$
+	MOVB	1(R2),R4
+	BICB	#40,R4			; upper case
+	CMPB	R4,#'G
+	BNE	20$
+	CMPB	2(R2),#'=
+	BEQ	30$
+20$:
+	INC	R2
+	DEC	R3
+	BR	10$
+30$:
+	MOV	R2,-(SP)
+	MOV	R0,-(SP)
+	ADD	#3,R2
+	SUB	#3,R3
+	MOV	#GEOBUF,R4
+	MOV	#GEOMAX,R5
+32$:
+	TST	R3
+	BEQ	38$
+	CMPB	(R2),#40
+	BEQ	38$
+	TST	R5
+	BEQ	36$
+	MOVB	(R2),(R4)+
+	DEC	R5
+36$:
+	INC	R2
+	DEC	R3
+	BR	32$
+38$:
+	CLRB	(R4)
+	CLR	GEOBLK+XGOHNT
+	CLR	GEOBLK+XGOSGN
+	MOV	#GEOBUF,R0
+	MOV	#GEOBLK,R1
+	CALL	X11GEO
+	BCC	39$
+	CLR	GEOBLK+XGOHNT		; bad syntax: no geometry
+39$:
+	MOV	(SP)+,R0
+	MOV	(SP)+,R2
+40$:
+	CMP	R2,R0			; back over the blanks before the switch
+	BLOS	50$
+	CMPB	-1(R2),#40
+	BNE	50$
+	DEC	R2
+	BR	40$
+50$:
+	MOV	R2,R1
+	SUB	R0,R1
+90$:
+	RTS	PC
+
+; PLACE: the window position from /G, before the window exists. Only the offsets
+; matter (the window is fixed-size); a minus offset counts from the right or
+; bottom edge of the screen. Sets XWDX and XWDY and the position
+; hint with the gravity of that corner (the frame goes there, as in X(7)).
+	.ENABL	LSB
+PLACE:
+	BIT	#XHPPOS,GEOBLK+XGOHNT
+	BEQ	90$
+	MOV	GEOBLK+XGOX,R1
+	BIT	#XGXNEG,GEOBLK+XGOSGN
+	BEQ	10$
+	MOV	XWD+XWDSCW,R0
+	SUB	XWD+XWDW,R0
+	SUB	R1,R0
+	MOV	R0,R1
+10$:
+	MOV	GEOBLK+XGOY,R2
+	BIT	#XGYNEG,GEOBLK+XGOSGN
+	BEQ	20$
+	MOV	XWD+XWDSCH,R0
+	SUB	XWD+XWDH,R0
+	SUB	R2,R0
+	MOV	R0,R2
+20$:
+	TST	R1
+	BGE	30$
+	CLR	R1
+30$:
+	TST	R2
+	BGE	40$
+	CLR	R2
+40$:
+	MOV	R1,XWD+XWDX
+	MOV	R2,XWD+XWDY
+	MOV	R1,HNTIN+18.
+	MOV	R2,HNTIN+20.
+	MOV	#XGRNW,HNTIN+26.	; gravity as RSXTERM: the frame, not the client area,
+	BIT	#XGXNEG,GEOBLK+XGOSGN	; goes to the corner the offsets are measured from
+	BEQ	45$
+	ADD	#XGRNE-XGRNW,HNTIN+26.
+45$:
+	BIT	#XGYNEG,GEOBLK+XGOSGN
+	BEQ	48$
+	ADD	#XGRSW-XGRNW,HNTIN+26.
+48$:
+	BIS	#XHPPOS!XHPGRV,HNTIN
+	MOV	#HNTIN,XWD+XWDHBP
+90$:
+	RTS	PC
+
+; Open the file shared for block reads and note its end. C set on failure.
+	.ENABL	LSB
+FOPEN:
+	FINIT$
+REOPEN:
+	CLR	HTAB+4			; nothing buffered
+	CLR	HTAB+10.
+	OPNS$R	#FILFDB
+	BCS	90$
+	MOV	#1,ISOPN
+	MOV	FILFDB+F.EFBK,EOFH
+	MOV	FILFDB+F.EFBK+2,EOFL
+	MOV	FILFDB+F.FFBY,FFBY
+	MOV	EOFH,R0			; INDEXF.SYS and BITMAP.SYS report no EOF:
+	BIS	EOFL,R0			; show the allocated blocks instead
+	BNE	5$
+	MOV	FILFDB+F.HIBK,EOFH
+	MOV	FILFDB+F.HIBK+2,EOFL
+	CLR	FFBY
+	ADD	#1,EOFL			; the EOF block is the one after the last
+	ADC	EOFH
+	MOV	EOFH,R0
+	BIS	EOFL,R0
+	CMP	R0,#1
+	BNE	4$			; the allocation was given
+	CLR	EOFH			; none: find the end by reading
+	CLR	EOFL
+	JSR	PC,PROBE
+4$:
+	MOV	EOFH,FILFDB+F.EFBK	; FCS refuses blocks past F.EFBK (IE.EOF)
+	MOV	EOFL,FILFDB+F.EFBK+2
+	MOV	FFBY,FILFDB+F.FFBY
+5$:
+	MOV	EOFH,R2			; bytes = (EOF block - 1) * 512 + FFBY
+	MOV	EOFL,R3
+	MOV	R2,R0
+	BIS	R3,R0
+	BEQ	20$
+	SUB	#1,R3
+	SBC	R2
+	MOV	#9.,R0
+10$:
+	ASL	R3
+	ROL	R2
+	SOB	R0,10$
+	ADD	FFBY,R3
+	ADC	R2
+20$:
+	MOV	R2,TOTBH
+	MOV	R3,TOTBL
+	MOV	EOFH,R2			; blocks with data
+	MOV	EOFL,R3
+	TST	FFBY
+	BNE	30$
+	MOV	R2,R0
+	BIS	R3,R0
+	BEQ	30$
+	SUB	#1,R3
+	SBC	R2
+30$:
+	MOV	R2,BLKSH
+	MOV	R3,BLKSL
+	CLC
+90$:
+	RTS	PC
+
+; The file's attributes gave no size (INDEXF.SYS, BITMAP.SYS and other files
+; INI made have none): find the last block that reads. Double the block number
+; until a read fails, then bisect. On return EOFH:EOFL is the EOF block (the
+; one after the last readable) and FFBY is 0; both stay 0 if block 1 will not
+; read. Clobbers R0-R3.
+PRBLO:	.WORD	0,0			; last block known to read (high, low)
+PRBHI:	.WORD	0,0			; first block known not to read
+PRBTRY:	.WORD	0,0			; the block being tried
+PRBSB:	.WORD	0,0
+	.ENABL	LSB
+PROBE:
+	CLR	PRBLO
+	CLR	PRBLO+2
+	CLR	PRBHI
+	CLR	PRBHI+2
+	MOV	#1,R3
+	CLR	R2
+10$:
+	MOV	R2,PRBTRY
+	MOV	R3,PRBTRY+2
+	JSR	PC,PROBEB
+	BCS	20$
+	MOV	PRBTRY,PRBLO
+	MOV	PRBTRY+2,PRBLO+2
+	MOV	PRBTRY,R2
+	MOV	PRBTRY+2,R3
+	ASL	R3
+	ROL	R2
+	BPL	10$
+	BR	80$			; too big to count: take what read
+20$:
+	MOV	PRBTRY,PRBHI
+	MOV	PRBTRY+2,PRBHI+2
+30$:
+	MOV	PRBHI,R2		; done when HI - LO is 1
+	MOV	PRBHI+2,R3
+	SUB	PRBLO+2,R3
+	SBC	R2
+	SUB	PRBLO,R2
+	BNE	35$
+	CMP	R3,#1
+	BLOS	80$
+35$:
+	CLC
+	ROR	R2			; mid = LO + (HI - LO) / 2
+	ROR	R3
+	ADD	PRBLO+2,R3
+	MOV	PRBLO,R0
+	ADC	R0
+	ADD	R2,R0
+	MOV	R0,PRBTRY
+	MOV	R3,PRBTRY+2
+	JSR	PC,PROBEB
+	BCS	40$
+	MOV	PRBTRY,PRBLO
+	MOV	PRBTRY+2,PRBLO+2
+	BR	30$
+40$:
+	MOV	PRBTRY,PRBHI
+	MOV	PRBTRY+2,PRBHI+2
+	BR	30$
+80$:
+	MOV	PRBLO,R0
+	BIS	PRBLO+2,R0
+	BEQ	90$
+	MOV	PRBLO,EOFH
+	MOV	PRBLO+2,EOFL
+	ADD	#1,EOFL
+	ADC	EOFH
+	CLR	FFBY
+90$:
+	RTS	PC
+
+; Try to read block PRBTRY (a 512-byte QIO into FWIN). C set when it will not read.
+	.ENABL	LSB
+PROBEB:
+	QIOW$S	#IO.RVB,#FILLUN,#FILEFN,,#PRBSB,,<#FWIN,#512.,,PRBTRY,PRBTRY+2>
+	BCS	90$
+	CMPB	PRBSB,#1
+	BEQ	80$
+	SEC
+	RTS	PC
+80$:
+	CLC
+90$:
+	RTS	PC
+
+; Rows of a view found by arithmetic (VDUMP or VBIN), and its scroll limit.
+	.ENABL	LSB
+SETFIX:
+	MOV	TOTBH,R2
+	MOV	TOTBL,R3
+	MOV	#16.,R1
+	CMP	VMODE,#VBIN
+	BNE	10$
+	MOV	#BINW,R1
+10$:
+	ADD	R1,R3			; round up
+	ADC	R2
+	SUB	#1,R3
+	SBC	R2
+	JSR	PC,DIVS
+	MOV	R2,TOTH
+	MOV	R3,TOTL
+	SUB	#ROWS,R3		; largest top row, not below 0
+	SBC	R2
+	BPL	20$
+	CLR	R2
+	CLR	R3
+20$:
+	MOV	R2,MAXH
+	MOV	R3,MAXL
+	CLR	SHIFT			; scrollbar words must stay positive
+30$:
+	MOV	TOTH,R2
+	MOV	TOTL,R3
+	JSR	PC,UNITS
+	TST	R2
+	BNE	40$
+	CMP	R3,#32000.
+	BLOS	90$
+40$:
+	INC	SHIFT
+	BR	30$
+90$:
+	RTS	PC
+
+; R2:R3 = R2:R3 / R1 (R1 not above 077777). R0 = the remainder.
+	.ENABL	LSB
+DIVS:
+	MOV	R4,-(SP)
+	MOV	#32.,R4
+	CLR	R0
+10$:
+	ASL	R3
+	ROL	R2
+	ROL	R0
+	CMP	R0,R1
+	BLO	20$
+	SUB	R1,R0
+	INC	R3
+20$:
+	SOB	R4,10$
+	MOV	(SP)+,R4
+	RTS	PC
+
+; Row R2:R3 of a fixed view -> R2:R3 = its block, R0 = its offset there.
+; Clobbers R1.
+	.ENABL	LSB
+ROWBLK:
+	MOV	R4,-(SP)
+	MOV	#4,R4			; offset = row * 16
+10$:
+	ASL	R3
+	ROL	R2
+	SOB	R4,10$
+	CMP	VMODE,#VBIN
+	BNE	30$
+	MOV	R2,-(SP)		; or row * 80 = 16 + 64 times
+	MOV	R3,-(SP)
+	ASL	R3
+	ROL	R2
+	ASL	R3
+	ROL	R2
+	ADD	(SP)+,R3
+	ADC	R2
+	ADD	(SP)+,R2
+30$:
+	MOV	(SP)+,R4
+; Byte offset R2:R3 -> R2:R3 = block, R0 = offset in it.
+OFFBLK:
+	MOV	R3,R0
+	BIC	#^C777,R0
+	MOV	#9.,R1
+40$:
+	CLC
+	ROR	R2
+	ROR	R3
+	SOB	R1,40$
+	ADD	#1,R3
+	ADC	R2
+	RTS	PC
+
+; R2:R3 shifted right by SHIFT. Clobbers R0.
+	.ENABL	LSB
+UNITS:
+	MOV	SHIFT,R0
+	BEQ	90$
+10$:
+	CLC
+	ROR	R2
+	ROR	R3
+	SOB	R0,10$
+90$:
+	RTS	PC
+
+; The address in R0 of block R2:R3 (high, low) of the file, reading the half
+; of the window that was not used last when it is not held. C set on a read
+; error (RDERR). Clobbers R1-R5.
+	.ENABL	LSB
+BYTAT:
+	CLR	R5			; half 0 or 1
+	MOV	#HTAB,R4
+10$:
+	MOV	R3,R1			; offset of the block in the half
+	MOV	R2,R0
+	SUB	2(R4),R1
+	SBC	R0
+	SUB	(R4),R0
+	BNE	20$
+	CMP	R1,4(R4)
+	BLO	60$
+20$:
+	ADD	#6,R4
+	INC	R5
+	CMP	R5,#2
+	BLO	10$
+	MOV	#1,R5			; miss: replace the other half
+	SUB	LAST,R5
+	MOV	R5,R4
+	ASL	R4
+	ADD	R5,R4
+	ASL	R4
+	ADD	#HTAB,R4
+	CLR	4(R4)
+	MOV	R2,-(SP)
+	MOV	R3,-(SP)
+	SUB	#1,R3			; first = block aligned to a half
+	SBC	R2
+	BIC	#HALFB-1,R3
+	ADD	#1,R3
+	ADC	R2
+	MOV	R2,(R4)
+	MOV	R3,2(R4)
+	MOV	R2,RVBN
+	MOV	R3,RVBN+2
+	MOV	EOFL,R1			; blocks from first to the end, at most 4
+	MOV	EOFH,R0
+	SUB	R3,R1
+	SBC	R0
+	SUB	R2,R0
+	ADD	#1,R1
+	ADC	R0
+	TST	R0
+	BNE	30$
+	CMP	R1,#HALFB
+	BLOS	35$
+30$:
+	MOV	#HALFB,R1
+35$:
+	SWAB	R1			; * 512
+	ASL	R1
+	MOV	R1,RLEN
+	MOV	R5,R1
+	SWAB	R1			; * 2048
+	ASL	R1
+	ASL	R1
+	ASL	R1
+	ADD	#FWIN,R1
+	READ$	#FILFDB,R1,RLEN,#RVBN,#FILEFN,#FIOSB
+	BCS	70$
+	WAIT$	#FILFDB,#FILEFN,#FIOSB
+	BCS	70$
+	MOV	FIOSB+2,R0		; blocks read, a part block counted
+	ADD	#511.,R0
+	CLRB	R0
+	SWAB	R0
+	ASR	R0
+	MOV	R0,4(R4)
+	MOV	(SP)+,R3
+	MOV	(SP)+,R2
+	MOV	R3,R1
+	SUB	2(R4),R1
+	CMP	R1,4(R4)
+	BHIS	80$
+60$:
+	MOV	R5,LAST
+	MOV	R5,R0			; FWIN + half * 2048 + offset * 512
+	ASL	R0
+	ASL	R0
+	ADD	R1,R0
+	SWAB	R0
+	ASL	R0
+	ADD	#FWIN,R0
+	CLC
+	RTS	PC
+70$:
+	MOV	(SP)+,R3
+	MOV	(SP)+,R2
+80$:
+	MOVB	FILFDB+F.ERR,R0
+	MOV	R0,RDERR
+	SEC
+	RTS	PC
+
+; Write the number R2:R3 as DIGITS octal digits, zero filled, at R1. Advances
+; R1 past them. Clobbers R0, R2, R3.
+	.ENABL	LSB
+OCTN:
+	MOV	R4,-(SP)
+	MOV	R5,-(SP)
+	ADD	DIGITS,R1
+	MOV	R1,R4
+	MOV	DIGITS,R5
+10$:
+	MOV	R3,R0
+	BIC	#^C7,R0
+	ADD	#'0,R0
+	MOVB	R0,-(R4)
+	MOV	#3,R0
+20$:
+	CLC
+	ROR	R2
+	ROR	R3
+	SOB	R0,20$
+	SOB	R5,10$
+	MOV	(SP)+,R5
+	MOV	(SP)+,R4
+	RTS	PC
+
+; Fill LINE with blanks.
+	.ENABL	LSB
+BLANK:
+	MOV	#LINE,R0
+	MOV	#LINEL,R1
+10$:
+	MOVB	#40,(R0)+
+	SOB	R1,10$
+	RTS	PC
+
+; Build dump row ROWN in LINE: offset, eight octal words or sixteen hex bytes,
+; then the bytes as characters or the words as RAD-50.
+	.ENABL	LSB
+BUILD:
+	JSR	PC,BLANK
+	MOV	TOPH,R2
+	MOV	TOPL,R3
+	ADD	ROWN,R3
+	ADC	R2
+	MOV	R2,ROWH
+	MOV	R3,ROWL
+	CMP	R2,TOTH
+	BLO	10$
+	BHI	8$
+	CMP	R3,TOTL
+	BLO	10$
+8$:
+	RTS	PC
+10$:
+	MOV	#16.,RCNT		; the last row may be short
+	ADD	#1,R3
+	ADC	R2
+	CMP	R2,TOTH
+	BNE	20$
+	CMP	R3,TOTL
+	BNE	20$
+	MOV	FFBY,R0
+	BIC	#^C17,R0
+	BEQ	20$
+	MOV	R0,RCNT
+20$:
+	MOV	ROWH,R2
+	MOV	ROWL,R3
+	JSR	PC,ROWBLK
+	MOV	R0,-(SP)
+	JSR	PC,BYTAT
+	BCC	30$
+	TST	(SP)+
+	RTS	PC
+30$:
+	ADD	(SP)+,R0
+	MOV	R0,RPTR
+	MOV	ROWH,R2			; byte offset = row * 16
+	MOV	ROWL,R3
+	MOV	#4,R0
+40$:
+	ASL	R3
+	ROL	R2
+	SOB	R0,40$
+	MOV	#8.,DIGITS
+	MOV	#LINE,R1
+	TST	HEXF
+	BNE	50$
+	JSR	PC,OCTN
+	JSR	PC,COLW
+	BR	60$
+50$:
+	JSR	PC,HEXN
+	JSR	PC,COLH
+60$:
+	TST	R50F
+	BEQ	70$
+	BR	COL3R
+70$:
+	MOV	#LINE,R1
+	ADD	COLB,R1
+	MOV	RPTR,R0
+	MOV	RCNT,R4
+CHARS:				; R4 bytes from R0 to R1 as characters
+	MOVB	(R0)+,R2
+	BIC	#^C377,R2
+	CMP	R2,#40
+	BLO	75$
+	CMP	R2,#176
+	BLOS	80$
+75$:
+	MOV	#MIDDOT,R2
+80$:
+	MOVB	R2,(R1)+
+	SOB	R4,CHARS
+	RTS	PC
+
+; Column two as eight octal words.
+	.ENABL	LSB
+COLW:
+	MOV	#CHEX+OCTW+2,COLB
+	MOV	#6,DIGITS
+	MOV	#LINE+CHEX,R1
+	CLR	R4			; byte index
+10$:
+	CMP	R4,RCNT
+	BHIS	90$
+	JSR	PC,WORDAT
+	CLR	R2
+	JSR	PC,OCTN
+	INC	R1
+	ADD	#2,R4
+	BR	10$
+90$:
+	RTS	PC
+
+; Column two as sixteen hex bytes.
+	.ENABL	LSB
+COLH:
+	MOV	#CHEX+HEXW+2,COLB
+	MOV	#2,DIGITS
+	MOV	#LINE+CHEX,R1
+	CLR	R4
+10$:
+	CMP	R4,RCNT
+	BHIS	90$
+	MOV	RPTR,R0
+	ADD	R4,R0
+	MOVB	(R0),R3
+	BIC	#^C377,R3
+	CLR	R2
+	JSR	PC,HEXN
+	INC	R1
+	INC	R4
+	BR	10$
+90$:
+	RTS	PC
+
+; R3 = the word at byte R4 of the row; a missing high byte is 0. Clobbers
+; R0, R2.
+	.ENABL	LSB
+WORDAT:
+	MOV	RPTR,R0
+	ADD	R4,R0
+	MOVB	(R0)+,R3
+	BIC	#^C377,R3
+	MOV	R4,R2
+	INC	R2
+	CMP	R2,RCNT
+	BHIS	90$
+	MOVB	(R0),R2
+	SWAB	R2
+	CLRB	R2
+	BIS	R2,R3
+90$:
+	RTS	PC
+
+; Column three: each word as three RAD-50 characters. A word that is not
+; RAD-50, and the unassigned code, show as the currency sign.
+	.ENABL	LSB
+COL3R:
+	MOV	#LINE,R1
+	ADD	COLB,R1
+	CLR	R4
+10$:
+	CMP	R4,RCNT
+	BHIS	90$
+	JSR	PC,WORDAT
+	MOV	R3,R0
+	MOV	R1,R5
+	CALL	R50W
+	BCC	30$
+	MOV	#3,R0
+20$:
+	MOVB	#INVGL,(R1)+
+	SOB	R0,20$
+	BR	50$
+30$:
+	MOV	#3,R0
+40$:
+	TSTB	(R5)+
+	BNE	45$
+	MOVB	#INVGL,-1(R5)
+45$:
+	SOB	R0,40$
+50$:
+	ADD	#2,R4
+	BR	10$
+90$:
+	RTS	PC
+
+; Write the number R2:R3 as DIGITS hex digits at R1, advancing it. Clobbers
+; R0, R2, R3.
+	.ENABL	LSB
+HEXN:
+	ADD	DIGITS,R1
+	MOV	R1,-(SP)
+	MOV	DIGITS,-(SP)
+10$:
+	MOV	R3,R0
+	BIC	#^C17,R0
+	MOVB	HEXD(R0),-(R1)
+	MOV	#4,R0
+20$:
+	CLC
+	ROR	R2
+	ROR	R3
+	SOB	R0,20$
+	DEC	(SP)
+	BNE	10$
+	TST	(SP)+
+	MOV	(SP)+,R1
+	RTS	PC
+
+; Build row ROWN of a file without records shown as text: BINW bytes, which
+; may cross into the next block.
+	.ENABL	LSB
+BROW:
+	JSR	PC,BLANK
+	MOV	TOPH,R2
+	MOV	TOPL,R3
+	ADD	ROWN,R3
+	ADC	R2
+	CMP	R2,TOTH
+	BLO	10$
+	BHI	90$
+	CMP	R3,TOTL
+	BHIS	90$
+10$:
+	JSR	PC,ROWBLK
+	MOV	R0,BOFF
+	MOV	R2,BBLKH
+	MOV	R3,BBLKL
+	MOV	TOPH,R2			; bytes left = total - row * 80
+	MOV	TOPL,R3
+	ADD	ROWN,R3
+	ADC	R2
+	JSR	PC,ROWOFF
+	MOV	TOTBH,R0
+	MOV	TOTBL,R1
+	SUB	R3,R1
+	SBC	R0
+	SUB	R2,R0
+	MOV	#BINW,BCNT
+	TST	R0
+	BNE	20$
+	CMP	R1,#BINW
+	BHIS	20$
+	MOV	R1,BCNT
+20$:
+	MOV	#LINE,R5
+30$:
+	TST	BCNT
+	BEQ	90$
+	MOV	BBLKH,R2
+	MOV	BBLKL,R3
+	MOV	R5,-(SP)
+	JSR	PC,BYTAT
+	MOV	(SP)+,R5		; MOV keeps the carry
+	BCS	90$
+	ADD	BOFF,R0
+	MOV	#512.,R4		; as far as this block goes
+	SUB	BOFF,R4
+	CMP	R4,BCNT
+	BLOS	40$
+	MOV	BCNT,R4
+40$:
+	SUB	R4,BCNT
+	MOV	R5,R1
+	JSR	PC,CHARS
+	MOV	R1,R5
+	CLR	BOFF
+	ADD	#1,BBLKL
+	ADC	BBLKH
+	BR	30$
+90$:
+	RTS	PC
+
+; R2:R3 = row -> byte offset = row * BINW.
+	.ENABL	LSB
+ROWOFF:
+	MOV	#4,R0
+10$:
+	ASL	R3
+	ROL	R2
+	SOB	R0,10$
+	MOV	R2,-(SP)
+	MOV	R3,-(SP)
+	ASL	R3
+	ROL	R2
+	ASL	R3
+	ROL	R2
+	ADD	(SP)+,R3
+	ADC	R2
+	ADD	(SP)+,R2
+	RTS	PC
+
+; ImageText8 of R2 characters at R1, baseline R0: TEXT in the content column.
+; C set if the write fails.
+	.ENABL	LSB
+TEXT:				; file content, in its own GC
+	MOV	CGC,TPRM+4
+	MOV	CGC+2,TPRM+6
+	MOV	FRM+XF.IX,TPRM+8.
+	BR	5$
+STEXT:				; the status line, in the window's, at x R3
+	MOV	R3,TPRM+8.
+	MOV	GCL,TPRM+4
+	MOV	GCH,TPRM+6
+5$:
+	MOV	XWD+XWDWIN,TPRM
+	MOV	XWD+XWDWIN+2,TPRM+2
+	MOV	R0,TPRM+10.
+	MOV	R2,TPRM+12.
+	MOV	R1,TPRM+14.
+	TST	R2
+	BEQ	80$
+	MOV	#OUTBUF,R0
+	MOV	#TPRM,R1
+	CLR	R2
+	CALL	XIMTXT
+	JMP	SENDREQ
+80$:
+	CLC
+	RTS	PC
+
+; The status line: the file, then the line of a record view or the block of
+; the top row and the number of blocks.
+	.ENABL	LSB
+NOTE:
+	TST	TEXTV
+	BEQ	5$
+	JMP	TNOTE
+5$:
+	JSR	PC,STATB
+	MOV	#TBLK,R0
+	MOV	#TBLKL,R2
+	JSR	PC,COPY
+	CMP	VMODE,#VDUMP		; dump: the dump's base, else decimal
+	BNE	10$
+	MOV	#8.,BASE
+	TST	HEXF
+	BEQ	10$
+	MOV	#16.,BASE
+10$:
+	MOV	R1,-(SP)
+	MOV	TOPH,R2
+	MOV	TOPL,R3
+	JSR	PC,ROWBLK
+	MOV	BLKSH,R0		; an empty file has no block 1
+	BIS	BLKSL,R0
+	BNE	20$
+	CLR	R2
+	CLR	R3
+20$:
+	MOV	(SP)+,R1
+	JSR	PC,DECN
+	MOV	#TOF,R0
+	MOV	#TOFL,R2
+	JSR	PC,COPY
+	MOV	BLKSH,R2
+	MOV	BLKSL,R3
+	JSR	PC,DECN
+	CMP	VMODE,#VDUMP
+	BNE	40$
+	MOV	#TOCT,R0
+	MOV	#TOCTL,R2
+	TST	HEXF
+	BEQ	30$
+	MOV	#THEXN,R0
+	MOV	#THEXL,R2
+30$:
+	JSR	PC,COPY
+40$:
+	MOV	#10.,BASE
+	BR	STATD
+
+; Start the status line: LINE is blank and R1 points at it. The caller writes
+; the information there and ends with STATD.
+	.ENABL	LSB
+STATB:
+	JSR	PC,BLANK
+	MOV	#LINE,R1
+	RTS	PC
+
+; Append a read error, if any, to the information at R1, then draw the status
+; line: the file name at the left, the information at the right. A long name
+; is cut to leave two blanks between them.
+	.ENABL	LSB
+STATD:
+	TST	RDERR
+	BEQ	10$
+	MOV	#TERR,R0
+	MOV	#TERRL,R2
+	JSR	PC,COPY
+	MOV	#8.,BASE
+	CLR	R2
+	MOV	RDERR,R3		; the FCS code, as an octal word
+	JSR	PC,DECN
+	MOV	#10.,BASE
+10$:
+	SUB	#LINE,R1		; R1 = length of the information
+	MOV	R1,R5
+	MOV	#LINE,R0
+	JSR	PC,STRWID
+	MOV	XWD+XWDW,R4		; R4 = its x: it ends clear of the
+	SUB	#STGRIP,R4		; window manager's resize corner
+	SUB	R2,R4
+	MOV	PATHL,R3		; R3 = the characters of the name that fit
+	BR	30$
+20$:
+	DEC	R3
+30$:
+	MOV	#PATH,R0
+	MOV	R3,R1
+	BEQ	40$
+	JSR	PC,STRWID
+	ADD	FRM+XF.IX,R2
+	ADD	#12.,R2			; the least space between the two
+	CMP	R2,R4
+	BGT	20$
+40$:
+	MOV	R3,-(SP)		; the line is proportional: clear it first
+	MOV	R5,-(SP)
+	MOV	R4,-(SP)
+	JSR	PC,CLRST
+	MOV	(SP)+,R3
+	MOV	(SP)+,R2		; (MOV keeps the carry)
+	BCS	90$
+	MOV	NOTEYV,R0
+	MOV	#LINE,R1
+	JSR	PC,STEXT
+	BCS	90$
+	MOV	(SP),R2
+	MOV	FRM+XF.IX,R3
+	MOV	NOTEYV,R0
+	MOV	#PATH,R1
+	JSR	PC,STEXT
+90$:
+	INC	SP			; (INC keeps the carry)
+	INC	SP
+	RTS	PC
+
+; ClearArea of the status line's strip.  C set on failure.
+	.ENABL	LSB
+CLRST:
+	MOV	XWD+XWDWIN,TPRM
+	MOV	XWD+XWDWIN+2,TPRM+2
+	CLR	TPRM+4
+	MOV	NOTEYV,TPRM+6
+	SUB	#ASCNT,TPRM+6
+	CLR	TPRM+8.			; 0: to the right edge
+	MOV	#14.,TPRM+10.
+	CLR	TPRM+12.
+	MOV	#OUTBUF,R0
+	MOV	#TPRM,R1
+	CLR	R2
+	CALL	XCLRAR
+	JMP	SENDREQ
+
+; Copy R2 bytes from R0 to R1, advancing both.
+	.ENABL	LSB
+COPY:
+10$:
+	MOVB	(R0)+,(R1)+
+	SOB	R2,10$
+	RTS	PC
+
+; Put the bar's geometry and model in SBAR and lay out the thumb.
+	.ENABL	LSB
+BARSET:
+	MOV	FRM+XF.W,SBAR+XS.X
+	ADD	#4,SBAR+XS.X
+	MOV	#FRMY,SBAR+XS.Y
+	MOV	#14.,SBAR+XS.W
+	MOV	FRM+XF.H,SBAR+XS.H
+	MOV	GCL,SBAR+XS.AGC
+	MOV	GCH,SBAR+XS.AGC+2
+	TST	TEXTV
+	BEQ	5$
+	JMP	TBAR
+5$:
+	MOV	#ROWS,R3
+	CLR	R2
+	JSR	PC,UNITS
+	TST	R3
+	BNE	10$
+	INC	R3
+10$:
+	MOV	R3,SBAR+XS.VIS
+	MOV	TOTH,R2
+	MOV	TOTL,R3
+	JSR	PC,UNITS
+	MOV	R3,SBAR+XS.TOT
+	MOV	TOPH,R2
+	MOV	TOPL,R3
+	CMP	R2,MAXH
+	BNE	20$
+	CMP	R3,MAXL
+	BNE	20$
+	MOV	SBAR+XS.TOT,R3		; at the end: the thumb at the bottom
+	SUB	SBAR+XS.VIS,R3
+	BPL	30$
+	CLR	R3
+	BR	30$
+20$:
+	JSR	PC,UNITS
+30$:
+	MOV	R3,SBAR+XS.TOP
+BARLAY:
+	MOV	#SBAR,R0
+	JMP	XWSLAY
+
+; Draw one frame of what the events asked for, then wait for the server to
+; catch up, which lets further events collect. A move of a few rows copies the
+; rows that stay and draws the new ones, at most GLIDE rows a frame; DIRTY stays
+; set until TOP is reached. C set on failure.
+	.ENABL	LSB
+PAINT:
+	MOV	FULL,R5
+	CLR	FULL
+	MOV	R5,MENUF		; a full repaint draws the menu bar
+	CLR	DIRTY
+	CLR	RDERR
+	TST	TEXTV
+	BEQ	5$
+	JSR	PC,TSTART
+5$:
+	TST	R5
+	BEQ	10$
+	CLR	VALID
+	TST	CLRW
+	BEQ	7$
+	CLR	CLRW
+	JSR	PC,CLEARW
+	BCS	8$
+7$:
+	MOV	#XWD,R0
+	MOV	#XWBLK,R1
+	MOV	#FRM,R2
+	CALL	XWFDRW
+	BCC	9$
+8$:
+	RTS	PC
+9$:
+10$:
+	JSR	PC,PLAN
+	BCS	90$
+	TST	TEXTV
+	BEQ	15$
+	JSR	PC,TPREP
+15$:
+	MOV	FIRST,ROWN
+20$:
+	TST	NROW
+	BEQ	30$
+	BIT	#3,ROWN			; every fourth row, take what has arrived:
+	BNE	25$			; the connection is served before the drawing
+	JSR	PC,POLLX
+	BCS	90$
+25$:
+	JSR	PC,DRROW
+	BCS	90$
+	INC	ROWN
+	DEC	NROW
+	BR	20$
+30$:
+	JSR	PC,BARSET
+	MOV	#XWD,R0
+	MOV	#XWBLK,R1
+	MOV	#SBAR,R2
+	CALL	XWSDRW
+	BCS	90$
+	JSR	PC,HDRAW
+	BCS	90$
+	JSR	PC,NOTE
+	BCS	90$
+	BIT	#100000,XEB+XE.OPN	; an open menu stays on top
+	BEQ	35$
+	TST	MENUF
+	BEQ	37$
+35$:
+	JSR	PC,DRAWMN
+	BCS	90$
+37$:
+	MOV	TOPH,SHNH
+	MOV	TOPL,SHNL
+	MOV	#1,VALID
+	MOV	TGTH,TOPH
+	MOV	TGTL,TOPL
+	CMP	TOPH,SHNH
+	BNE	40$
+	CMP	TOPL,SHNL
+	BEQ	50$
+40$:
+	INC	DIRTY			; more frames to go
+50$:
+	JSR	PC,SYNCX
+90$:
+	RTS	PC
+
+; Decide the frame: FIRST and NROW, and set TOP to the rows it will show (the
+; target is kept in TGTH:TGTL). Sends the CopyArea. C set if that fails.
+	.ENABL	LSB
+PLAN:
+	MOV	TOPH,TGTH
+	MOV	TOPL,TGTL
+	CLR	FIRST
+	MOV	#ROWS,NROW
+	TST	VALID
+	BEQ	80$
+	MOV	TOPH,R2			; R2:R3 = rows to go
+	MOV	TOPL,R3
+	SUB	SHNL,R3
+	SBC	R2
+	SUB	SHNH,R2
+	BNE	10$
+	TST	R3
+	BNE	10$
+	CLR	NROW			; the rows are right: bar and note only
+	BR	80$
+10$:
+	TST	JUMP
+	BNE	80$
+	TST	R2
+	BMI	30$
+	BNE	20$
+	CMP	R3,#GLIDE
+	BLOS	40$
+20$:
+	MOV	#GLIDE,R3
+	BR	40$
+30$:
+	CMP	R2,#-1
+	BNE	35$
+	CMP	R3,#-GLIDE
+	BHIS	40$
+35$:
+	MOV	#-GLIDE,R3
+40$:
+	MOV	R3,STEP
+	CLR	R2			; TOP = shown + step
+	TST	R3
+	BPL	50$
+	COM	R2
+50$:
+	ADD	SHNL,R3
+	ADC	R2
+	ADD	SHNH,R2
+	MOV	R2,TOPH
+	MOV	R3,TOPL
+	MOV	STEP,R0
+	BPL	60$
+	NEG	R0
+	MOV	R0,NROW
+	MOV	#-1,AHEAD
+	BR	70$
+60$:
+	MOV	R0,NROW
+	MOV	#ROWS,FIRST
+	SUB	R0,FIRST
+	MOV	#1,AHEAD
+70$:
+	JSR	PC,SCROLL
+	BR	90$
+80$:
+	CLR	JUMP
+	CLC
+90$:
+	RTS	PC
+
+; R0 = rows -> R0 = pixels (* 13). Clobbers R1.
+	.ENABL	LSB
+PIXELS:
+	MUL	RH,R0			; R0 even: the product is R0:R1
+	MOV	R1,R0
+	RTS	PC
+
+; Move the rows that stay with CopyArea: NROW rows leave, in direction STEP.
+; C set if the write fails.
+	.ENABL	LSB
+SCROLL:
+	MOV	#CPRM,R2
+	MOV	XWD+XWDWIN,(R2)+	; source, destination, GC
+	MOV	XWD+XWDWIN+2,(R2)+
+	MOV	XWD+XWDWIN,(R2)+
+	MOV	XWD+XWDWIN+2,(R2)+
+	MOV	GCL,(R2)+
+	MOV	GCH,(R2)+
+	MOV	NROW,R0
+	JSR	PC,PIXELS
+	MOV	R0,R3			; pixels moved
+	ADD	FRM+XF.IY,R0
+	MOV	FRM+XF.IX,(R2)+		; source x, y
+	TST	STEP
+	BMI	10$
+	MOV	R0,(R2)+
+	MOV	FRM+XF.IX,(R2)+		; destination x, y
+	MOV	FRM+XF.IY,(R2)+
+	BR	20$
+10$:
+	MOV	FRM+XF.IY,(R2)+
+	MOV	FRM+XF.IX,(R2)+
+	MOV	R0,(R2)+
+20$:
+	MOV	VCOLS,R1		; width = columns * cell width
+	MUL	CW,R1
+	MOV	R1,(R2)+
+	MOV	#ROWS,R0
+	JSR	PC,PIXELS
+	SUB	R3,R0
+	MOV	R0,(R2)
+	MOV	#OUTBUF,R0
+	MOV	#CPRM,R1
+	CLR	R2
+	CALL	XCPYAR
+	JMP	SENDREQ
+
+; Build and draw screen row ROWN. C set if the write fails.
+	.ENABL	LSB
+DRROW:
+	TST	TEXTV
+	BEQ	10$
+	JSR	PC,TBUILD
+	BR	20$
+10$:
+	CMP	VMODE,#VBIN
+	BNE	15$
+	JSR	PC,BROW
+	BR	20$
+15$:
+	JSR	PC,BUILD
+20$:
+	MOV	ROWN,R0
+	JSR	PC,PIXELS
+	ADD	FRM+XF.IY,R0
+	ADD	ASC,R0
+	MOV	#LINE,R1
+	MOV	VCOLS,R2
+	JMP	TEXT
+
+; Text view: note the blocks the rows from TOP cover (VIS1, VIS2) and position
+; at row FIRST.
+	.ENABL	LSB
+TPREP:
+	MOV	#ROWS,R0
+	JSR	PC,TSEEK
+	JSR	PC,TEND
+	CLR	R0
+	JSR	PC,TSEEK
+	MOV	TXPOS,VIS1
+	MOV	TXPOS+2,VIS1+2
+	TST	FIRST
+	BEQ	90$
+	TST	NROW
+	BEQ	90$
+	MOV	FIRST,R0
+	JSR	PC,TSEEK
+90$:
+	RTS	PC
+
+; Position XFVTXT at line TOP + R0.
+	.ENABL	LSB
+TSEEK:
+	MOV	TOPH,R2
+	MOV	TOPL,R3
+	ADD	R0,R3
+	ADC	R2
+	CALL	TXSEEK
+	RTS	PC
+
+; Read the half window the view is heading for, before it is needed.
+	.ENABL	LSB
+RAHEAD:
+	TST	TEXTV
+	BEQ	20$
+	TST	AHEAD
+	BMI	10$
+	MOV	VIS2,R2			; text: past the last block shown
+	MOV	VIS2+2,R3
+	BR	50$
+10$:
+	MOV	VIS1,R2
+	MOV	VIS1+2,R3
+	BR	60$
+20$:
+	MOV	TOPH,R2			; arithmetic views: the edge's block
+	MOV	TOPL,R3
+	TST	AHEAD
+	BMI	30$
+	ADD	#ROWS-1,R3
+	ADC	R2
+30$:
+	JSR	PC,ROWBLK
+	TST	AHEAD
+	BMI	60$
+50$:
+	ADD	#HALFB,R3
+	ADC	R2
+	CMP	R2,EOFH
+	BLO	70$
+	BHI	90$
+	CMP	R3,EOFL
+	BLOS	70$
+	BR	90$
+60$:
+	SUB	#HALFB,R3
+	SBC	R2
+	BMI	90$
+	BNE	70$
+	TST	R3
+	BEQ	90$
+70$:
+	JSR	PC,BYTAT		; no I/O if it is already there
+	CLR	RDERR			; an error shows when the rows are read
+90$:
+	RTS	PC
+
+; Move the view by the signed number of rows in R0, within the file.
+	.ENABL	LSB
+MOVEBY:
+	CLR	WANTE
+	CMP	R0,#ROWS		; a page or more is not scrolled
+	BGE	5$
+	CMP	R0,#-ROWS
+	BGT	7$
+5$:
+	INC	JUMP
+7$:
+	MOV	TOPH,R2
+	MOV	TOPL,R3
+	TST	R0
+	BEQ	90$
+	BMI	20$
+	ADD	R0,R3
+	ADC	R2
+	CMP	R2,MAXH
+	BLO	40$
+	BHI	30$
+	CMP	R3,MAXL
+	BLOS	40$
+30$:
+	MOV	MAXH,R2
+	MOV	MAXL,R3
+	BR	40$
+20$:
+	NEG	R0
+	SUB	R0,R3
+	SBC	R2
+	BPL	40$
+	CLR	R2
+	CLR	R3
+40$:
+	JSR	PC,SETTOP
+90$:
+	RTS	PC
+
+; Make R2:R3 the top row; ask for a repaint if it changed.
+	.ENABL	LSB
+SETTOP:
+	CMP	R2,TOPH
+	BNE	10$
+	CMP	R3,TOPL
+	BEQ	90$
+10$:
+	MOV	R2,TOPH
+	MOV	R3,TOPL
+	INC	DIRTY
+90$:
+	RTS	PC
+
+; Carry out the key action in R0.
+	.ENABL	LSB
+ACTION:
+	BIT	#100000,XEB+XE.OPN
+	BNE	5$
+	JMP	MNKEY
+5$:
+	CMP	R0,#KUP
+	BNE	10$
+	MOV	#-1,R0
+	BR	MOVEBY
+10$:
+	CMP	R0,#KDOWN
+	BNE	20$
+	MOV	#1,R0
+	BR	MOVEBY
+20$:
+	CMP	R0,#KPGUP
+	BNE	30$
+	MOV	#-ROWS,R0
+	BR	MOVEBY
+30$:
+	CMP	R0,#KPGDN
+	BNE	40$
+	MOV	#ROWS,R0
+	BR	MOVEBY
+40$:
+	CMP	R0,#KHOME
+	BNE	50$
+	CLR	WANTE
+	INC	JUMP
+	CLR	R2
+	CLR	R3
+	BR	SETTOP
+50$:
+	CMP	R0,#KEND
+	BNE	55$
+	JMP	GOEND
+55$:
+	CMP	R0,#KLEFT
+	BNE	57$
+	MOV	#-HSTEP,R0
+	JMP	HMOVE
+57$:
+	CMP	R0,#KRIGHT
+	BNE	60$
+	MOV	#HSTEP,R0
+	JMP	HMOVE
+60$:
+	CMP	R0,#KQUIT
+	BEQ	70$
+	CMP	R0,#KCTL
+	BNE	90$
+	BITB	#4,REPLY+28.		; the Control state bit
+	BEQ	90$
+70$:
+	INC	CLOSEF
+90$:
+	RTS	PC
+
+; Event hook for SYNCX: R0 = the 32-byte packet in REPLY.
+	.ENABL	LSB
+EVHOOK::
+	MOV	R0,R1
+	TSTB	(R1)
+	BNE	10$
+	MOVB	REPLY+1.,R0
+	BIC	#^C377,R0
+	MOVB	REPLY+10.,R1
+	BIC	#^C377,R1
+	.MSG	<"XFV: X error %D opcode %D">,<R0,R1>
+	RTS	PC
+10$:
+	TST	DLGUP			; a dialog is up: it sees the packet first
+	BEQ	11$
+	JSR	PC,DLGEV
+	BCC	11$
+	RTS	PC			; it took it
+11$:
+	MOV	#XWD,R0
+	CALL	XWNEVT
+	CMP	R0,#XWAEXP
+	BNE	20$
+	TST	XWD+XWDEXP+12.		; the last Expose of a series
+	BNE	90$
+	INC	FULL
+	RTS	PC
+20$:
+	CMP	R0,#XWACLS
+	BNE	30$
+	INC	CLOSEF
+	RTS	PC
+30$:
+	MOVB	REPLY,R0
+	BIC	#^C177,R0
+	CMP	R0,#XEVKPR
+	BEQ	KEYEV
+	CMP	R0,#XEVBPR
+	BEQ	PRESS
+	CMP	R0,#XEVPMO
+	BNE	35$
+	JMP	DRAG
+35$:
+	CMP	R0,#EVGEXP		; CopyArea could not copy it all
+	BNE	40$
+	INC	FULL
+	RTS	PC
+40$:
+	CMP	R0,#XEVBRL
+	BNE	90$
+	CMPB	REPLY+1.,#1
+	BNE	90$
+	MOV	#HBAR,R0
+	CALL	XWSREL
+	TST	R0
+	BEQ	45$
+	INC	HFORCE
+	INC	DIRTY
+45$:
+	MOV	#SBAR,R0
+	CALL	XWSREL
+	TST	R0
+	BEQ	90$
+	INC	DIRTY
+90$:
+	RTS	PC
+
+	.ENABL	LSB
+KEYEV:
+	MOVB	REPLY+1.,R0
+	BIC	#^C377,R0
+	CMP	R0,KEYMIN
+	BLO	90$
+	CMP	R0,KEYMAX
+	BHI	90$
+	SUB	KEYMIN,R0
+	MOVB	KEYCODE(R0),R0
+	BIC	#^C377,R0
+	JMP	ACTION
+90$:
+	RTS	PC
+
+; A button press: the wheel moves one row; button 1 works the scrollbar.
+	.ENABL	LSB
+PRESS:
+	CMPB	REPLY+1.,#1
+	BNE	3$
+	BIT	#100000,XEB+XE.OPN
+	BEQ	2$
+	CMP	REPLY+26.,#MBH
+	BHIS	5$
+2$:
+	JMP	MNBTN
+3$:
+	BIT	#100000,XEB+XE.OPN	; the wheel waits for the menu
+	BNE	5$
+	RTS	PC
+5$:
+	CMPB	REPLY+1.,#6		; the sideways wheel
+	BNE	6$
+	MOV	#-HSTEP,R0
+	JMP	HMOVE
+6$:
+	CMPB	REPLY+1.,#7
+	BNE	7$
+	MOV	#HSTEP,R0
+	JMP	HMOVE
+7$:
+	CMPB	REPLY+1.,#1
+	BNE	8$
+	JSR	PC,HPRESS
+	BCS	8$
+	RTS	PC
+8$:
+	CMPB	REPLY+1.,#4
+	BNE	10$
+	MOV	#-1,R0
+	JMP	MOVEBY
+10$:
+	CMPB	REPLY+1.,#5
+	BNE	20$
+	MOV	#1,R0
+	JMP	MOVEBY
+20$:
+	CMPB	REPLY+1.,#1
+	BNE	90$
+	JSR	PC,BARSET
+	MOV	#SBAR,R0
+	MOV	REPLY+24.,R1
+	MOV	REPLY+26.,R2
+	CALL	XWSHIT
+	BCS	90$
+	INC	DIRTY			; the arrow or thumb looks pressed
+	CMP	R0,#XSPUP
+	BNE	30$
+	MOV	#-1,R0
+	JMP	MOVEBY
+30$:
+	CMP	R0,#XSPDWN
+	BNE	40$
+	MOV	#1,R0
+	JMP	MOVEBY
+40$:
+	CMP	R0,#XSPPGU
+	BNE	50$
+	MOV	#-ROWS,R0
+	JMP	MOVEBY
+50$:
+	CMP	R0,#XSPPGD
+	BNE	90$
+	MOV	#ROWS,R0
+	JMP	MOVEBY
+90$:
+	RTS	PC
+
+; Pointer motion with the thumb held: its position is the top row.
+	.ENABL	LSB
+DRAG:
+	TST	HBAR+XS.DRG
+	BEQ	5$
+	MOV	#HBAR,R0
+	MOV	REPLY+24.,R1
+	CALL	XWSMOV
+	BCS	4$
+	JMP	HSET
+4$:
+	RTS	PC
+5$:
+	TST	SBAR+XS.DRG
+	BEQ	90$
+	MOV	#SBAR,R0
+	MOV	REPLY+26.,R1
+	CALL	XWSMOV
+	BCS	90$
+	CLR	WANTE
+	INC	JUMP
+	CMP	R0,SBAR+XS.MAX
+	BLO	10$
+	JMP	GOEND
+10$:
+	CLR	R2
+	MOV	R0,R3
+	MOV	SHIFT,R0
+	BEQ	30$
+20$:
+	ASL	R3
+	ROL	R2
+	SOB	R0,20$
+30$:
+	TST	TEXTV
+	BEQ	40$
+	ADD	#1,R3			; a block of the file, then its line
+	ADC	R2
+	CALL	TXBLK
+40$:
+	JMP	SETTOP
+90$:
+	RTS	PC
+
+; Query the server key map and note the keys the viewer uses.
+	.ENABL	LSB
+GETKEYS:
+	MOV	KEYMIN,R0
+	MOVB	R0,KGB
+	MOV	KEYMAX,R0
+	SUB	KEYMIN,R0
+	INC	R0
+	MOVB	R0,KGB+1
+	MOV	#KGB,R0			; X11KGT: request, reply, walk (events that come first are skipped)
+	MOV	#XWD+XWDWR,R1
+	MOV	#KEYCB,R3
+	CALL	X11KGT
+	RTS	PC
+
+; X11KMP callback. R0:R1 = first keysym, R2 = keycode index.
+	.ENABL	LSB
+KEYCB:
+	CMP	R2,#248.
+	BHIS	90$
+	TST	R1
+	BNE	90$
+	MOV	#KSYMS,R1
+10$:
+	TST	(R1)
+	BEQ	90$
+	CMP	R0,(R1)+
+	BEQ	20$
+	TST	(R1)+
+	BR	10$
+20$:
+	MOVB	(R1),KEYCODE(R2)
+90$:
+	RTS	PC
+
+; Block routine for XFVTXT: R2:R3 = block, R0 = its address, C set on error.
+	.ENABL	LSB
+TGET:
+	MOV	R2,-(SP)
+	MOV	R3,-(SP)
+	JSR	PC,BYTAT
+	MOV	(SP)+,R3		; MOV leaves the carry alone
+	MOV	(SP)+,R2
+	RTS	PC
+
+; Choose the view from the file's attributes and set up XFVTXT. Sequential
+; with a carriage return, FORTRAN or print attribute is text; variable or
+; stream records with none are text if the first block looks like it: no NUL,
+; at least 85% printable, with LF, CR and backspace counted as printable.
+	.ENABL	LSB
+CHOOSE:
+	MOV	#TGET,TXGET
+	MOVB	FILFDB+F.RTYP,R0
+	BIC	#^C377,R0
+	MOV	R0,R1
+	BIC	#^C17,R0
+	MOV	R0,TXRTYP
+	MOVB	FILFDB+F.RATT,R2
+	BIC	#^C377,R2
+	MOV	R2,TXRATT
+	MOV	FILFDB+F.RSIZ,TXRSIZ
+	MOV	EOFH,TXEOFH
+	MOV	EOFL,TXEOFL
+	MOV	FFBY,TXFFBY
+	MOV	#LINE,TXLBUF
+	MOV	#TCOLS,TXCOLS
+	CLR	TXHSCR
+	CALL	TXRSET
+	CLR	RECF
+	BIT	#360,R1			; relative or indexed: dump
+	BNE	90$
+	BIT	#TFTN!TCR!TPRN,R2
+	BNE	60$
+	CMP	TXRTYP,#2		; R.VAR or R.STM, no attribute: look
+	BEQ	10$
+	CMP	TXRTYP,#4
+	BNE	90$
+10$:
+	CLR	TXBADC
+	CLR	TXCHRC
+	CLR	TXNULC
+20$:
+	CMP	TXPOS,#0
+	BNE	30$
+	CMP	TXPOS+2,#1
+	BNE	30$			; past the first block
+	JSR	PC,BLANK
+	CALL	TXREC
+	BCC	20$
+30$:
+	TST	TXERR
+	BNE	90$
+	TST	TXNULC			; a NUL byte: binary
+	BNE	90$
+	TST	TXCHRC
+	BEQ	60$			; nothing to judge (empty): text
+	MOV	TXBADC,R0		; at least 85 in 100 printable (as the
+	CMP	R0,#2048.		; file classifier): 7 * bad <= chars
+	BHIS	90$
+	MOV	R0,R1
+	ASL	R0
+	ASL	R0
+	ASL	R0
+	SUB	R1,R0
+	CMP	R0,TXCHRC
+	BHI	90$
+60$:
+	INC	RECF
+90$:
+	CALL	TXRSET
+	RTS	PC
+
+; Take the cell and GC of the current view's font.
+	.ENABL	LSB
+SELFNT:
+	MOV	#TFNT,R0
+	CMP	VMODE,#VDUMP
+	BNE	10$
+	MOV	#DFNT,R0
+10$:
+	MOV	FN.W(R0),CW
+	MOV	FN.H(R0),RH
+	MOV	FN.A(R0),ASC
+	MOV	FN.GC(R0),CGC
+	MOV	FN.GC+2(R0),CGC+2
+	RTS	PC
+
+; Window, frame and size hints for the view: VCOLS by ROWS cells, the menu
+; bar, a strip for the horizontal bar in a record view, and the status line.
+; Clobbers R0-R3.
+	.ENABL	LSB
+GEOM:
+	MOV	VCOLS,R1
+	MUL	CW,R1
+	MOV	R1,R2			; content width
+	ADD	#8.,R2
+	MOV	R2,FRM+XF.W
+	MOV	R2,R3
+	ADD	#4+SBW+4,R3		; margins and the scrollbar
+	MOV	R3,XWD+XWDW
+	MOV	R3,XWD+XWDMNW
+	MOV	R3,XWD+XWDMXW
+	MOV	R3,XWD+XWDBW
+	MOV	R3,XEB+XE.W
+	MOV	R3,CFGRQ+12.
+	MOV	R3,HNTIN+2
+	MOV	R3,HNTIN+6
+	MOV	R3,HNTIN+14.
+	MOV	#ROWS,R1
+	MUL	RH,R1
+	ADD	#8.,R1
+	MOV	R1,FRM+XF.H
+	ADD	#FRMY,R1
+	CMP	VMODE,#VRECS
+	BNE	30$
+	ADD	#SBW,R1
+30$:
+	ADD	#15.,R1
+	MOV	R1,NOTEYV
+	ADD	#7,R1
+	MOV	R1,XWD+XWDH
+	MOV	R1,XWD+XWDMNH
+	MOV	R1,XWD+XWDMXH
+	MOV	R1,XWD+XWDBH
+	MOV	R1,CFGRQ+16.
+	MOV	R1,HNTIN+4
+	MOV	R1,HNTIN+8.
+	MOV	R1,HNTIN+16.
+	RTS	PC
+
+; Switch to view R0 (VDUMP, VRECS or VBIN), at the start of the file.
+	.ENABL	LSB
+SETVIEW:
+	MOV	R0,VMODE
+	CLR	TOPH
+	CLR	TOPL
+	CLR	VALID
+	CLR	AHEAD
+	CLR	WANTE
+	CLR	JUMP
+	CLR	TXHSCR
+	CLR	TEXTV
+	CALL	TXRSET
+	MOV	#TCOLS,MAXW
+	CLR	HDRW
+	CLR	HDRX
+	MOV	#COLS,VCOLS
+	CMP	VMODE,#VDUMP
+	BEQ	20$
+	MOV	#TCOLS,VCOLS
+	CMP	VMODE,#VRECS
+	BNE	20$
+	INC	TEXTV
+	MOV	TXRSIZ,R0		; the file's longest record
+	CMP	R0,#32000.
+	BHI	5$
+	CMP	R0,MAXW
+	BLOS	5$
+	MOV	R0,MAXW
+5$:
+	CLR	SHIFT
+10$:
+	MOV	BLKSH,R2
+	MOV	BLKSL,R3
+	JSR	PC,UNITS
+	TST	R2
+	BNE	15$
+	CMP	R3,#32000.
+	BLOS	17$
+15$:
+	INC	SHIFT
+	BR	10$
+17$:
+	MOV	#-1,MAXH		; no limit until the file is indexed
+	MOV	#-1,MAXL
+	BR	30$
+20$:
+	JSR	PC,SETFIX
+30$:
+	JSR	PC,SELFNT
+	JSR	PC,MNMARK
+	INC	FULL
+	INC	CLRW
+	RTS	PC
+
+; Mark the View menu's current choices; the dump's are off in the text views.
+	.ENABL	LSB
+MNMARK:
+	MOV	#XEFCHK,R0
+	CLR	R1
+	CMP	VMODE,#VDUMP
+	BNE	10$
+	MOV	R0,R1
+	CLR	R0
+10$:
+	MOV	R0,MIVIEW+10.		; Text
+	MOV	R1,MIVIEW+26.		; Dump
+	CLR	R2
+	TST	R1
+	BNE	20$
+	MOV	#XEFDIS,R2
+20$:
+	MOV	#3*XEI.SIZ+XEI.FLG,R3	; Octal words
+	MOV	HEXF,R4
+	JSR	PC,40$
+	MOV	#6*XEI.SIZ+XEI.FLG,R3	; ASCII
+	MOV	R50F,R4
+; mark the first of the pair at R3 if R4 is 0, else the second
+40$:
+	MOV	#XEFCHK,R0
+	CLR	R1
+	TST	R4
+	BEQ	50$
+	MOV	R0,R1
+	CLR	R0
+50$:
+	TST	R2			; a greyed pair shows no setting
+	BEQ	60$
+	MOV	R2,R0
+	MOV	R2,R1
+60$:
+	MOV	R0,MIVIEW(R3)
+	MOV	R1,MIVIEW+XEI.SIZ(R3)
+	RTS	PC
+
+; XWMENU's text width: R0 = text, R1 = length -> R2 = pixels. Clobbers R0-R1.
+	.ENABL	LSB
+STRWID::
+	MOV	#MWID,R2
+	CALL	XWLWID
+	MOV	R0,R2
+	RTS	PC
+
+; Open the menu's font and measure it.  The server has "variable".  C set if
+; the connection fails.
+	.ENABL	LSB
+MNUFNT:
+	MOV	#XWD+XWDIDB,R0
+	CALL	XIDALC
+	BCS	90$
+	MOV	R0,MFNT
+	MOV	R1,MFNT+2
+	MOV	R0,FNPRM
+	MOV	R1,FNPRM+2
+	MOV	#MFNTN,FNPRM+4
+	MOV	#MFNTL,FNPRM+8.
+	MOV	#OUTBUF,R0
+	MOV	#FNPRM,R1
+	CLR	R2
+	CALL	XOPENF
+	JSR	PC,SENDREQ
+	BCS	90$
+	MOV	#XWD,R0
+	MOV	#MFNT,R1
+	MOV	#MWID,R2
+	CALL	XWFNTW
+90$:
+	RTS	PC
+
+; Give the window's GC the menu's font: the bar, the pulldowns and the status
+; line are drawn with it.  C set on failure.
+	.ENABL	LSB
+WINFNT:
+	MOV	GCL,MGCP
+	MOV	GCH,MGCP+2
+	MOV	#MFNT,MGCP+8.
+	MOV	#OUTBUF,R0
+	MOV	#MGCP,R1
+	CLR	R2
+	CALL	XCHGC
+	JMP	SENDREQ
+
+; Make the GC of font record R5: black on the server's white. C set on failure.
+	.ENABL	LSB
+MKCGC:
+	MOV	R5,-(SP)
+	MOV	#XWD+XWDIDB,R0
+	CALL	XIDALC
+	MOV	(SP)+,R5		; MOV keeps the carry
+	BCS	90$
+	MOV	R0,FN.GC(R5)
+	MOV	R1,FN.GC+2(R5)
+	MOV	R0,TPRM
+	MOV	R1,TPRM+2
+	MOV	XWD+XWDWIN,TPRM+4
+	MOV	XWD+XWDWIN+2,TPRM+6
+	MOV	#XGCMASK,TPRM+8.
+	CLR	TPRM+10.
+	MOV	#GCVAL,TPRM+12.
+	MOV	#3,TPRM+14.
+	MOV	XWD+XWDBLK,GCVAL
+	MOV	XWD+XWDBLK+2,GCVAL+2
+	MOV	XWD+XWDSWH,GCVAL+4
+	MOV	XWD+XWDSWH+2,GCVAL+6
+	MOV	FN.ID(R5),GCVAL+8.
+	MOV	FN.ID+2(R5),GCVAL+10.
+	MOV	#OUTBUF,R0
+	MOV	#TPRM,R1
+	CLR	R2
+	CALL	XCRGC
+	JMP	SENDREQ
+90$:
+	RTS	PC
+
+; Read the font resources (xfv*textFont, xfv*dumpFont) and open the two fonts.
+; A name that does not open, or a font that is not fixed pitch or is too big,
+; gives "fixed". C set if the connection fails.
+	.ENABL	LSB
+FONTS:
+	MOV	XWD+XWDROT,RESGET
+	MOV	XWD+XWDROT+2,RESGET+2
+	MOV	#RESGET,R0
+	MOV	#RESQRY,R1
+	MOV	#RESTAB,R2
+	CLR	R3
+	MOV	#FNSLOT,R4
+	CALL	XRMAPP			; no property: the defaults stand
+	MOV	#TFNT,R5
+	MOV	#TFNAM,R4
+	JSR	PC,ONEFNT
+	BCS	90$
+	MOV	#DFNT,R5
+	MOV	#DFNAM,R4
+	JSR	PC,ONEFNT
+90$:
+	RTS	PC
+
+; Resource callbacks: R0 = the font name, R3 = its length.
+	.ENABL	LSB
+TFPRS:
+	MOV	R0,TFNAM
+	MOV	R3,TFNAM+2
+	JMP	X11FNM
+DFPRS:
+	MOV	R0,DFNAM
+	MOV	R3,DFNAM+2
+	JMP	X11FNM
+
+; Fill font record R5 from the name at R4, else from "fixed". If neither is
+; usable the record keeps the window's font and cell. C set on failure.
+	.ENABL	LSB
+ONEFNT:
+	MOV	XWD+XWDFNT,FN.ID(R5)	; "fixed", as the window opened it
+	MOV	XWD+XWDFNT+2,FN.ID+2(R5)
+	MOV	R5,-(SP)
+	MOV	#XWD+XWDIDB,R0
+	MOV	R4,-(SP)
+	CALL	XIDALC
+	MOV	(SP)+,R4
+	BCS	80$
+	MOV	R0,FNPRM
+	MOV	R1,FNPRM+2
+	MOV	(R4),FNPRM+4
+	MOV	2(R4),FNPRM+8.
+	JSR	PC,LOADF
+	BCS	80$
+	TST	FMET
+	BNE	10$
+	MOV	#FONTNM,FNPRM+4		; try "fixed" under a new ID
+	MOV	#FONTNL,FNPRM+8.
+	MOV	#XWD+XWDIDB,R0
+	CALL	XIDALC
+	BCS	80$
+	MOV	R0,FNPRM
+	MOV	R1,FNPRM+2
+	JSR	PC,LOADF
+	BCS	80$
+	TST	FMET
+	BEQ	20$
+10$:
+	MOV	(SP),R5
+	MOV	FNPRM,FN.ID(R5)
+	MOV	FNPRM+2,FN.ID+2(R5)
+	MOV	FMET,FN.W(R5)
+	MOV	FMET+2,FN.H(R5)
+	MOV	FMET+4,FN.A(R5)
+20$:
+	MOV	(SP)+,R5
+	CLC
+	RTS	PC
+80$:
+	MOV	(SP)+,R5
+	SEC
+	RTS	PC
+
+; OpenFont and QueryFont for FNPRM. FMET = width, height, ascent, or width 0
+; if the font did not open or cannot be used. C set if the connection fails.
+	.ENABL	LSB
+LOADF:
+	CLR	FMET
+	MOV	#OUTBUF,R0
+	MOV	#FNPRM,R1
+	CLR	R2
+	CALL	XOPENF
+	JSR	PC,SENDREQ
+	BCS	90$
+	MOV	#OUTBUF,R0
+	MOV	#FNPRM,R1
+	CLR	R2
+	CALL	XQFNT
+	JSR	PC,SENDREQ
+	BCS	90$
+10$:
+	MOV	#REPLY,R0
+	MOV	#32.,R1
+	JSR	PC,READX
+	BCS	90$
+	CMPB	REPLY,#1
+	BEQ	20$
+	TSTB	REPLY
+	BNE	10$			; an event
+	CMPB	REPLY+10.,#XOPQFN	; the error that ends the pair
+	BNE	10$
+	CLC
+	RTS	PC
+20$:
+	MOV	#REPLY+32.,R0		; to byte 60: ascent and descent
+	MOV	#28.,R1
+	JSR	PC,READX
+	BCS	90$
+	MOV	REPLY+4,R0		; the rest, in 4 byte units
+	SUB	#7,R0
+	MOV	R0,DRLEFT
+30$:
+	MOV	DRLEFT,R1
+	BEQ	40$
+	CMP	R1,#REPLYL-64./4
+	BLOS	35$
+	MOV	#REPLYL-64./4,R1
+35$:
+	SUB	R1,DRLEFT
+	ASL	R1
+	ASL	R1
+	MOV	#REPLY+64.,R0
+	JSR	PC,READX
+	BCS	90$
+	BR	30$
+40$:
+	MOV	REPLY+12.,R0		; min and max character widths
+	CMP	R0,REPLY+28.
+	BNE	50$
+	CMP	R0,#1
+	BLT	50$
+	CMP	R0,#MAXCW
+	BGT	50$
+	MOV	REPLY+52.,R2		; ascent
+	MOV	REPLY+54.,R1
+	ADD	R2,R1
+	CMP	R1,#1
+	BLT	50$
+	CMP	R1,#MAXRH
+	BGT	50$
+	MOV	R0,FMET
+	MOV	R1,FMET+2
+	MOV	R2,FMET+4
+50$:
+	CLC
+90$:
+	RTS	PC
+
+; The horizontal bar's geometry and model.
+	.ENABL	LSB
+HBSET:
+	MOV	#4,HBAR+XS.X
+	MOV	FRM+XF.H,HBAR+XS.Y
+	ADD	#FRMY,HBAR+XS.Y
+	MOV	FRM+XF.W,HBAR+XS.W
+	MOV	#SBW,HBAR+XS.H
+	MOV	GCL,HBAR+XS.AGC
+	MOV	GCH,HBAR+XS.AGC+2
+	MOV	#TCOLS,HBAR+XS.VIS
+	MOV	MAXW,HBAR+XS.TOT
+	MOV	TXHSCR,HBAR+XS.TOP
+	MOV	#HBAR,R0
+	JMP	XWSLAY
+
+; C clear if the view has a horizontal bar: a record view with a long line.
+	.ENABL	LSB
+HASHB:
+	CMP	VMODE,#VRECS
+	BNE	80$
+	CMP	MAXW,#TCOLS
+	BLOS	80$
+	CLC
+	RTS	PC
+80$:
+	SEC
+	RTS	PC
+
+; Draw the horizontal bar if there is one and it changed. C set on failure.
+	.ENABL	LSB
+HDRAW:
+	JSR	PC,HASHB
+	BCS	80$
+	TST	MENUF
+	BNE	10$
+	TST	HFORCE
+	BNE	10$
+	CMP	MAXW,HDRW
+	BNE	10$
+	CMP	TXHSCR,HDRX
+	BEQ	80$
+10$:
+	CLR	HFORCE
+	MOV	MAXW,HDRW
+	MOV	TXHSCR,HDRX
+	JSR	PC,HBSET
+	MOV	#XWD,R0
+	MOV	#XWBLK,R1
+	MOV	#HBAR,R2
+	CALL	XWSDRW
+	RTS	PC
+80$:
+	CLC
+	RTS	PC
+
+; Button 1 at the horizontal bar. C set if the point is not on it.
+	.ENABL	LSB
+HPRESS:
+	JSR	PC,HASHB
+	BCS	90$
+	JSR	PC,HBSET
+	MOV	#HBAR,R0
+	MOV	REPLY+24.,R1
+	MOV	REPLY+26.,R2
+	CALL	XWSHIT
+	BCS	90$
+	INC	HFORCE
+	INC	DIRTY
+	MOV	R0,R1
+	MOV	#-HSTEP,R0
+	CMP	R1,#XSPUP
+	BEQ	10$
+	MOV	#HSTEP,R0
+	CMP	R1,#XSPDWN
+	BEQ	10$
+	MOV	#-TCOLS,R0
+	CMP	R1,#XSPPGU
+	BEQ	10$
+	MOV	#TCOLS,R0
+	CMP	R1,#XSPPGD
+	BNE	20$
+10$:
+	JSR	PC,HMOVE
+20$:
+	CLC
+90$:
+	RTS	PC
+
+; Draw the menu bar and any open menu. C set on failure.
+	.ENABL	LSB
+DRAWMN:
+	MOV	#XWD,R0
+	MOV	#XWBLK,R1
+	MOV	#XEB,R2
+	CALL	XWEDRW
+	RTS	PC
+
+; Clear the whole window to its background. C set on failure.
+	.ENABL	LSB
+CLEARW:
+	MOV	XWD+XWDWIN,TPRM
+	MOV	XWD+XWDWIN+2,TPRM+2
+	CLR	TPRM+4
+	CLR	TPRM+6
+	CLR	TPRM+8.
+	CLR	TPRM+10.
+	CLR	TPRM+12.
+	MOV	#OUTBUF,R0
+	MOV	#TPRM,R1
+	CLR	R2
+	CALL	XCLRAR
+	JMP	SENDREQ
+
+; A button 1 press on the bar or with a menu open.
+	.ENABL	LSB
+MNBTN:
+	MOV	#XEB,R0
+	MOV	REPLY+24.,R1
+	MOV	REPLY+26.,R2
+	CALL	XWEHIT
+	CMP	R0,#XEPBAR
+	BNE	10$
+	CMP	R1,XEB+XE.OPN
+	BEQ	20$
+	INC	CLRW			; another menu may be open
+	MOV	#XEB,R0
+	CALL	XWEOPN
+	BR	80$
+10$:
+	CMP	R0,#XEPITM
+	BNE	15$
+	MOV	#XEB,R0
+	CALL	XWERUN
+	MOV	R1,PCMD
+	BR	70$
+15$:
+	CMP	R0,#XEPDIS
+	BEQ	90$
+	BIT	#100000,XEB+XE.OPN
+	BNE	90$			; bare bar with nothing open
+20$:
+	MOV	#XEB,R0
+	CALL	XWECLS
+70$:
+	INC	CLRW
+80$:
+	INC	FULL
+90$:
+	RTS	PC
+
+; A key (action R0) while a menu is open.
+	.ENABL	LSB
+MNKEY:
+	MOV	#XEKESC,R1
+	CMP	R0,#KESC
+	BEQ	50$
+	MOV	#XEKDWN,R1
+	CMP	R0,#KDOWN
+	BEQ	50$
+	MOV	#XEKUP,R1
+	CMP	R0,#KUP
+	BEQ	50$
+	MOV	#XEKRGT,R1
+	CMP	R0,#KRIGHT
+	BEQ	50$
+	MOV	#XEKLFT,R1
+	CMP	R0,#KLEFT
+	BEQ	50$
+	MOV	#XEKRET,R1
+	CMP	R0,#KRET
+	BNE	90$
+50$:
+	MOV	#XEB,R0
+	CALL	XWEKEY
+	CMP	R0,#XERRUN
+	BNE	60$
+	MOV	R1,PCMD
+60$:
+	INC	CLRW
+	INC	FULL
+90$:
+	RTS	PC
+
+; Help > XFV Help: start XHELP at the XFV topic (XHELP XFV, LB:[1,2]XFV.HLP) as
+; the task XHVtt1, tt being the unit of this terminal. One help window per
+; terminal: while it runs, the item does nothing.
+	.ENABL	LSB
+HELPGO:
+	CMP	HLPE,#-1
+	BEQ	90$
+	GLUN$S	#TILUN,#HLPUN
+	BCS	90$
+	MOVB	HLPUN+2,R2
+	BIC	#^C377,R2
+	MOV	R2,R3
+	ASH	#-3,R3
+	BIC	#^C7,R3
+	ADD	#'0,R3
+	BIC	#^C7,R2
+	ADD	#'0,R2
+	MOV	#HCMD,R0
+	MOV	#HC1,R1
+	MOV	#HC1L,R4
+10$:
+	MOVB	(R1)+,(R0)+
+	SOB	R4,10$
+	MOVB	R3,(R0)+
+	MOVB	R2,(R0)+
+	MOVB	#'1,(R0)+
+	MOV	#HC2,R1
+	MOV	#HC2L,R4
+20$:
+	MOVB	(R1)+,(R0)+
+	SOB	R4,20$
+	MOVB	R3,(R0)+
+	MOVB	R2,(R0)+
+	MOVB	#'1,(R0)+
+	MOV	#HC3,R1
+	MOV	#HC3L,R4
+30$:
+	MOVB	(R1)+,(R0)+
+	SOB	R4,30$
+	SUB	#HCMD,R0
+	MOV	#HLPS,R1
+	MOV	R0,S.PWCL(R1)
+	MOV	#-1,HLPE
+	DIR$	R1
+	BCC	90$
+	CLR	HLPE
+90$:
+	RTS	PC
+
+; Help > About: an information dialog (xhdlg.mac).  A dialog that cannot be
+; opened is not an error of the program's.
+	.ENABL	LSB
+ABOUT:
+	MOV	#2,R0			; XGINF
+	MOV	#1,R1			; XGBOK
+	MOV	#ABTMSG,R2
+	MOV	#ABTMSL,R3
+	MOV	#TABT,R4
+	MOV	#9.,R5
+	JSR	PC,DLGOPN
+	RTS	PC
+
+; Carry out the menu command in PCMD. C set on failure.
+	.ENABL	LSB
+MNEXEC:
+	MOV	PCMD,R1
+	CLR	PCMD
+	INC	FULL
+	INC	CLRW
+	CMP	R1,#CHELP
+	BNE	1$
+	JSR	PC,HELPGO
+	BR	80$
+1$:
+	CMP	R1,#CABT
+	BNE	2$
+	JSR	PC,ABOUT
+	BR	80$
+2$:
+	CMP	R1,#CCLOS
+	BNE	10$
+	INC	CLOSEF
+	BR	80$
+10$:
+	CMP	R1,#COCT
+	BLO	20$
+	CLR	R0			; the dump formats
+	CMP	R1,#CASCI
+	BHIS	15$
+	CMP	R1,#CHXB
+	BNE	12$
+	INC	R0
+12$:
+	MOV	R0,HEXF
+	BR	17$
+15$:
+	CMP	R1,#CR50
+	BNE	16$
+	INC	R0
+16$:
+	MOV	R0,R50F
+17$:
+	CLR	VALID
+	JSR	PC,MNMARK
+	BR	80$
+20$:
+	CMP	R1,#CRELO
+	BEQ	40$
+	MOV	#VDUMP,R0
+	CMP	R1,#CDUMP
+	BEQ	30$
+	MOV	#VBIN,R0		; text
+	TST	RECF
+	BEQ	30$
+	MOV	#VRECS,R0
+30$:
+	CMP	R0,VMODE
+	BEQ	80$
+	BR	60$
+40$:				; reload
+	CLOSE$	#FILFDB
+	CLR	ISOPN
+	JSR	PC,REOPEN
+	BCC	45$
+	MOVB	FILFDB+F.ERR,R0
+	.MSG	<"XFV: cannot reopen the file, FCS error %D">,<R0>
+	SEC
+	RTS	PC
+45$:
+	JSR	PC,CHOOSE
+	MOV	VMODE,R0
+	CMP	R0,#VRECS
+	BNE	60$
+	TST	RECF
+	BNE	60$
+	MOV	#VBIN,R0
+60$:
+	JSR	PC,SETVIEW
+	BR	RESIZE
+80$:
+	CLC
+	RTS	PC
+
+; Give the window the size of the view: new size hints, then ConfigureWindow.
+	.ENABL	LSB
+RESIZE:
+	MOV	XWD+XWDW,R5
+	MOV	XWD+XWDH,-(SP)
+	JSR	PC,GEOM
+	MOV	(SP)+,R4
+	MOV	#FRM,R0
+	CALL	XWFLAY
+	MOV	#XEB,R0
+	CALL	XWELAY
+	CMP	R5,XWD+XWDW
+	BNE	10$
+	CMP	R4,XWD+XWDH
+	BEQ	80$
+10$:
+	MOV	XWD+XWDWIN,CFGRQ+4
+	MOV	XWD+XWDWIN+2,CFGRQ+6
+	MOV	XWD+XWDWIN,HNTRQ+4
+	MOV	XWD+XWDWIN+2,HNTRQ+6
+	MOV	#HNTDT,R0
+	MOV	#HNTIN,R1
+	CALL	X11HNT
+	MOV	#HNTRQ,R0
+	MOV	#96.,R1
+	JSR	PC,SENDREQ
+	BCS	90$
+	MOV	#CFGRQ,R0
+	MOV	#20.,R1
+	JMP	SENDREQ
+80$:
+	CLC
+90$:
+	RTS	PC
+
+; Before a frame of a text view: index to the bottom of the view and keep the
+; top line within the file.
+	.ENABL	LSB
+TSTART:
+	MOV	TOPH,R2			; index to the bottom of the view
+	MOV	TOPL,R3
+	ADD	#ROWS-1,R3
+	ADC	R2
+	CALL	TXSEEK
+	TST	TXDONE
+	BEQ	30$
+	MOV	TXTOTH,R2
+	MOV	TXTOTL,R3
+	SUB	#ROWS,R3
+	SBC	R2
+	BPL	10$
+	CLR	R2
+	CLR	R3
+10$:
+	MOV	R2,MAXH
+	MOV	R3,MAXL
+	CMP	TOPH,R2
+	BLO	30$
+	BHI	20$
+	CMP	TOPL,R3
+	BLOS	30$
+20$:
+	MOV	R2,TOPH
+	MOV	R3,TOPL
+30$:
+	RTS	PC
+
+; Screen row ROWN of the text view, from TXPOS.
+	.ENABL	LSB
+TBUILD:
+	JSR	PC,BLANK
+	MOV	TOPH,R2
+	MOV	TOPL,R3
+	ADD	ROWN,R3
+	ADC	R2
+	TST	TXDONE
+	BEQ	10$
+	CMP	R2,TXTOTH
+	BLO	10$
+	BHI	90$
+	CMP	R3,TXTOTL
+	BHIS	90$
+10$:
+	CALL	TXNOTE
+	CALL	TXREC
+	CMP	TXWID,MAXW
+	BLOS	90$
+	MOV	TXWID,MAXW
+90$:
+	RTS	PC
+
+; After the rows: remember how far the view reaches.
+	.ENABL	LSB
+TEND:
+	MOV	TXPOS,VIS2
+	MOV	TXPOS+2,VIS2+2
+	TST	TXPOS+4
+	BEQ	90$
+	ADD	#1,VIS2+2
+	ADC	VIS2
+90$:
+	RTS	PC
+
+; The text view's thumb shows blocks: the first shown and how many.
+	.ENABL	LSB
+TBAR:
+	MOV	BLKSH,R2
+	MOV	BLKSL,R3
+	JSR	PC,UNITS
+	MOV	R3,SBAR+XS.TOT
+	MOV	VIS2,R2			; visible = after the last - first
+	MOV	VIS2+2,R3
+	SUB	VIS1+2,R3
+	SBC	R2
+	SUB	VIS1,R2
+	JSR	PC,UNITS
+	TST	R3
+	BNE	10$
+	INC	R3
+10$:
+	CMP	R3,SBAR+XS.TOT
+	BLOS	20$
+	MOV	SBAR+XS.TOT,R3
+20$:
+	MOV	R3,SBAR+XS.VIS
+	TST	TXDONE
+	BEQ	30$
+	CMP	TOPH,MAXH
+	BNE	30$
+	CMP	TOPL,MAXL
+	BNE	30$
+	MOV	SBAR+XS.TOT,R3		; at the end: the thumb at the bottom
+	SUB	SBAR+XS.VIS,R3
+	BR	50$
+30$:
+	MOV	VIS1,R2
+	MOV	VIS1+2,R3
+	SUB	#1,R3
+	SBC	R2
+	BPL	40$
+	CLR	R2
+	CLR	R3
+40$:
+	JSR	PC,UNITS
+50$:
+	MOV	R3,SBAR+XS.TOP
+	JMP	BARLAY
+
+; The status line of the record view.
+	.ENABL	LSB
+TNOTE:
+	JSR	PC,STATB
+	TST	WANTE
+	BEQ	10$
+	MOV	#TWAIT,R0
+	MOV	#TWAITL,R2
+	JSR	PC,COPY
+	BR	60$
+10$:
+	MOV	#TLINE,R0
+	MOV	#TLINEL,R2
+	JSR	PC,COPY
+	MOV	TOPH,R2
+	MOV	TOPL,R3
+	MOV	TXDONE,R0		; an empty file has no line 1
+	BEQ	20$
+	MOV	TXTOTH,R0
+	BIS	TXTOTL,R0
+	BEQ	30$
+20$:
+	ADD	#1,R3
+	ADC	R2
+30$:
+	JSR	PC,DECN
+	TST	TXDONE
+	BEQ	40$
+	MOV	#TOF,R0
+	MOV	#TOFL,R2
+	JSR	PC,COPY
+	MOV	TXTOTH,R2
+	MOV	TXTOTL,R3
+	JSR	PC,DECN
+	BR	50$
+40$:
+	MOV	#TIDX,R0
+	MOV	#TIDXL,R2
+	JSR	PC,COPY
+50$:
+	TST	TXHSCR
+	BEQ	60$
+	MOV	#TCOL,R0
+	MOV	#TCOLL,R2
+	JSR	PC,COPY
+	CLR	R2
+	MOV	TXHSCR,R3
+	INC	R3
+	JSR	PC,DECN
+60$:
+	TST	TXBADF
+	BEQ	70$
+	MOV	#TBAD,R0
+	MOV	#TBADL,R2
+	JSR	PC,COPY
+70$:
+	JMP	STATD
+
+; Write the number R2:R3 in base BASE at R1, advancing it. Clobbers R0, R2-R5.
+	.ENABL	LSB
+DECN:
+	MOV	#NUMBF+12.,R5
+10$:
+	CLR	R4			; divide R2:R3 by the base
+	MOV	#32.,R0
+20$:
+	ASL	R3
+	ROL	R2
+	ROL	R4
+	CMP	R4,BASE
+	BLO	30$
+	SUB	BASE,R4
+	INC	R3
+30$:
+	SOB	R0,20$
+	MOVB	HEXD(R4),-(R5)
+	MOV	R2,R0
+	BIS	R3,R0
+	BNE	10$
+40$:
+	MOVB	(R5)+,(R1)+
+	CMP	R5,#NUMBF+12.
+	BLO	40$
+	RTS	PC
+
+; Go to the end. A text file not yet indexed is indexed first, in pieces.
+	.ENABL	LSB
+GOEND:
+	INC	JUMP
+	TST	TEXTV
+	BEQ	10$
+	TST	TXDONE
+	BNE	5$
+	INC	WANTE
+	INC	DIRTY
+	RTS	PC
+5$:
+	MOV	TXTOTH,R2
+	MOV	TXTOTL,R3
+	SUB	#ROWS,R3
+	SBC	R2
+	BPL	20$
+	CLR	R2
+	CLR	R3
+	BR	20$
+10$:
+	MOV	MAXH,R2
+	MOV	MAXL,R3
+20$:
+	JMP	SETTOP
+
+; Move the record view R0 columns sideways.
+	.ENABL	LSB
+HMOVE:
+	ADD	TXHSCR,R0
+; Show the record view from column R0, within the widest line.
+HSET:
+	TST	TEXTV
+	BEQ	90$
+	MOV	MAXW,R1
+	SUB	#TCOLS,R1
+	CMP	R0,R1
+	BLE	10$
+	MOV	R1,R0
+10$:
+	TST	R0
+	BPL	20$
+	CLR	R0
+20$:
+	CMP	R0,TXHSCR
+	BEQ	90$
+	MOV	R0,TXHSCR
+	CLR	VALID			; every row changes
+	INC	DIRTY
+90$:
+	RTS	PC
+
+; Nothing to draw: read ahead after a scroll, or index a few more records of a
+; text file. C set if there is more to do or to draw, else the caller may wait.
+	.ENABL	LSB
+IDLE:
+	TST	AHEAD
+	BEQ	20$
+	TST	TEXTV
+	BEQ	10$
+	TST	TXDONE			; indexing would evict it again
+	BEQ	15$
+10$:
+	JSR	PC,RAHEAD
+	CLR	AHEAD
+	BR	70$
+15$:
+	CLR	AHEAD
+20$:
+	TST	TEXTV
+	BEQ	80$
+	TST	TXDONE
+	BNE	80$
+	MOV	#IDXN,R0
+	CALL	TXEXT
+	TST	TXDONE
+	BEQ	70$
+	INC	DIRTY			; the line count is known
+	TST	WANTE
+	BEQ	70$
+	CLR	WANTE
+	JSR	PC,GOEND
+70$:
+	SEC
+	RTS	PC
+80$:
+	CLC
+	RTS	PC
+
+; Transport routines from the X11.MLB macros.
+	X11OPN$	OPENX,12.,XWD+XWDSLN
+	X11SYA$	SYNCX,<"XFV: X connection read failed">
+	X11POL$	POLLX,<"XFV: X connection read failed">
+READX:
+	CALLR	XRREAD
+	X11SND$	SENDREQ,SENDLEN,<"XFV: write IOSB %O got %D want %D">
+
+	.END	START

@@ -1,0 +1,54 @@
+; XFBFCS.MAC -- FCS state kept in the XFB root segment.
+;
+; Keep the FDB and every descriptor string in the root overlay.  FCS and
+; its asynchronous file calls can therefore retain these addresses while
+; the browser loads or returns from VMM and view code.
+
+	.TITLE	XFB FCS root data
+	.IDENT	/V0.01/
+	.LIBRARY	/LB:[1,1]BQTMAC/
+	.MCALL	FDBDF$, FDOP$A
+
+	.PSECT	XFCSDA,D,RW
+FILFDB::	FDBDF$
+	FDOP$A	5,FILDSP
+FILDSP::	.WORD	4,DEVNAM,5,ROOTDIR,5,FILEPAT
+DEVNAM::	.ASCII	/DU0:/
+	.BLKB	4.
+ROOTDIR::	.ASCII	/[0,0]/
+FILEPAT::	.ASCII	/*.*;*/
+	.EVEN
+
+; IO.RAT results and request lists stay in the root overlay.
+RATSTG::	.WORD	0
+RATSTS::	.WORD	0
+RATCNT::	.WORD	0
+UFATBUF::	.BLKB	32.
+PROTBUF::	.BLKB	4.		; protection result from FCS attribute -2
+HDRBUF::	.BLKB	512.		; whole Files-11 header fallback for special files
+MODBUF::	.BLKB	2.		; revision-date status/count
+MODDAT::	.BLKB	7.
+MODTIM::	.BLKB	6.
+CREDAT::	.BLKB	7.
+CRETIM::	.BLKB	6.
+EXPDAT::	.BLKB	7.
+	.EVEN
+ATTRLST::
+	.BYTE	-2.,4.		; Read protection
+	.WORD	PROTBUF
+	.BYTE	-4.,32.		; Read 32-byte user attributes
+	.WORD	UFATBUF
+	.WORD	0
+	.EVEN
+DATLST::
+	.BYTE	-15,43		; FCS octal attribute -15; 43 octal bytes
+	.WORD	MODBUF
+	.WORD	0
+	.EVEN
+HDRLST::
+	.BYTE	-10,0		; Entire file header, variable length
+	.WORD	HDRBUF
+	.WORD	0
+	.EVEN
+
+	.END

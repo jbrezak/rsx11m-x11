@@ -1,0 +1,93 @@
+; XWBEVT.MAC -- Push button behaviour: hit test, arm, disarm and activate.
+; Reentrant, code only. The caller owns the button block (XWQ$ in X11.MLB) and
+; feeds it button 1 events; XWBTN draws what the flags say.
+;
+; XWBHIT  R0 = button block, R1 = x, R2 = y (window coordinates). C clear if
+;         the point is inside the button, else C set. All registers preserved.
+; XWBEVT  R0 = button block, R1 = x, R2 = y, R3 = event: XQEDN (ButtonPress),
+;         XQEMV (MotionNotify), XQEUP (ButtonRelease). Returns R0 = XQFRDW if
+;         XQ.FLG changed (redraw the button) and XQFACT if it was activated.
+;         R1-R5 preserved.
+;
+; As XmPushButton: a press inside arms the button (XQPRS and XQARM) and starts
+; tracking (XQTRK). While the pointer is dragged off it is disarmed, and armed
+; again when it returns. A release activates only if it is inside. A disabled
+; button (XQDIS) ignores everything. The client keeps the block, and so its
+; flags, from press to release.
+
+	.TITLE	XWBEVT Push button behaviour
+	.IDENT	/V0.01/
+	.LIBRARY	/SY:[X11]X11.MLB/
+	.MCALL	XWQ$
+	XWQ$
+	.PSECT	XWCODE,I,RO
+
+	.ENABL	LSB
+XWBHIT::
+	MOV	R3,-(SP)
+	MOV	R1,R3
+	SUB	XQ.X(R0),R3
+	BLT	80$
+	CMP	R3,XQ.W(R0)
+	BHIS	80$
+	MOV	R2,R3
+	SUB	XQ.Y(R0),R3
+	BLT	80$
+	CMP	R3,XQ.H(R0)
+	BHIS	80$
+	MOV	(SP)+,R3
+	CLC
+	RTS	PC
+80$:
+	MOV	(SP)+,R3
+	SEC
+	RTS	PC
+
+	.ENABL	LSB
+XWBEVT::
+	MOV	R4,-(SP)
+	MOV	R5,-(SP)
+	MOV	R0,R5
+	CLR	R0			; result
+	MOV	XQ.FLG(R5),R4		; the flags before
+	CMP	R3,#XQEDN
+	BNE	10$
+	BIT	#XQDIS,R4
+	BNE	90$
+	MOV	R5,R0
+	JSR	PC,XWBHIT
+	MOV	#0,R0			; MOV leaves the carry alone
+	BCS	90$
+	BIS	#XQTRK!XQPRS!XQARM,XQ.FLG(R5)
+	BR	70$
+10$:
+	BIT	#XQTRK,R4
+	BEQ	90$			; no press of ours
+	MOV	R5,R0
+	JSR	PC,XWBHIT
+	MOV	#0,R0
+	BCS	20$
+	CMP	R3,#XQEUP
+	BEQ	30$
+	BIS	#XQPRS!XQARM,XQ.FLG(R5)
+	BR	70$
+20$:
+	BIC	#XQPRS!XQARM,XQ.FLG(R5)
+	CMP	R3,#XQEUP
+	BNE	70$
+	BIC	#XQTRK,XQ.FLG(R5)
+	BR	70$
+30$:
+	BIC	#XQTRK!XQPRS!XQARM,XQ.FLG(R5)
+	MOV	#XQFACT,R0
+70$:
+	CMP	R4,XQ.FLG(R5)
+	BEQ	90$
+	BIS	#XQFRDW,R0
+90$:
+	MOV	(SP)+,R5
+	MOV	(SP)+,R4
+	CLC
+	RTS	PC
+
+	.END

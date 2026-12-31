@@ -1,0 +1,130 @@
+X11CTL [command]
+
+Connects to the configured X server. Reports display information, lists
+connected clients and server fonts, and shows the global resource database.
+
+Commands:
+  SHOW DISPLAY [/SCREEN=number] [/FULL]
+  SHOW CLIENTS (SHOW CLIENT is accepted)
+  SHOW RESOURCES [/SCREEN | /SCREENS] [application]
+  SHOW FONTS [pattern]
+  SET DISPLAY host:display[.screen]
+  SET RESOURCES [/MERGE] file-spec
+  RUN X11CTL/CMD="X11CTL SHOW DISPLAY"
+
+For help on a command, type HELP /X11 command. For a subtopic, add its
+name, for example HELP /X11 SHOW DISPLAY.
+
+Other client topics:
+  HELP /XCLOCK RUN
+  HELP /XCALC ADD
+  HELP /RSXTERM SWITCHES
+
+1 SHOW
+SHOW reports information about the connected X server, its clients,
+global resources, or fonts. Use DISPLAY, CLIENTS, RESOURCES, or FONTS.
+
+2 DISPLAY
+SHOW DISPLAY reports display name, X11 protocol version, server vendor and
+release, resource ID range, maximum request size, default screen number,
+number of screens, pixmap formats, keycode range, and server extensions. It
+also reports the selected screen's size and default visual.
+
+  For more information on the switches, type HELP /X11 SHOW DISPLAY switch:
+
+SCREEN    FULL
+
+3 SCREEN
+/SCREEN=number selects a zero-based screen number. If omitted, screen 0 is
+reported.
+
+3 FULL
+/FULL lists every visual supported by the selected screen, including each
+visual's ID, depth, class, RGB masks, and colormap details. Without /FULL,
+only the default visual is reported.
+
+2 CLIENT
+#CLIENTS
+2 CLIENTS
+SHOW CLIENTS lists active clients in host and client-name columns. X11CTL
+reads WM_CLIENT_MACHINE and WM_COMMAND, and falls back to WM_NAME if
+WM_COMMAND is absent. It takes no arguments. SHOW CLIENT is a singular alias
+for SHOW CLIENTS.
+
+2 RESOURCES
+SHOW RESOURCES reads RESOURCE_MANAGER from the root window of screen 0.
+This is the default and displays only the global resource entries, like
+XRDB -GLOBAL -QUERY.
+
+Add an application instance or class to list entries whose first
+component matches that selector. For example:
+
+  SHOW RESOURCES XTerm
+  SHOW RESOURCES rsxterm
+
+The filter ignores case. Resource names and values are shown as stored.
+X11CTL can read a property of up to 16384 bytes.
+
+  For more information on the switches, type HELP /X11 SHOW RESOURCES switch:
+
+SCREEN    SCREENS
+
+3 SCREEN
+/SCREEN queries only the SCREEN_RESOURCES property for the default screen.
+It does not include RESOURCE_MANAGER.
+
+3 SCREENS
+/SCREENS queries only the SCREEN_RESOURCES properties for all screens.
+Output is grouped by screen number. It does not include RESOURCE_MANAGER.
+
+2 FONTS
+SHOW FONTS [pattern] lists the X server's font names, one per line, like
+xlsfonts. The pattern may use * (any characters) and ? (one character);
+without one, every font is listed. For example:
+
+  SHOW FONTS *courier*
+  SHOW FONTS -misc-fixed-*
+
+Names appear in the order the server returns them; they are not sorted.
+A full list can be over 10,000 lines and take a minute or more, so give a
+pattern when you can.
+
+1 SET
+SET defines the session display configuration.
+
+2 DISPLAY
+SET DISPLAY host:display[.screen] (the standard X display name) defines the
+session-local DECW$DISPLAY logical used by X11 clients, for example
+SET DISPLAY 192.0.2.59:0 or SET DISPLAY 192.0.2.59:90.0. The name is stored
+as typed; clients connect to TCP port 6000 plus the display number. The
+display number is required. A screen is accepted, but current clients always
+use screen 0. A tcp/ or inet/ prefix is accepted.
+
+2 RESOURCES
+SET RESOURCES [/MERGE] file-spec stores the entries of a resource file in the
+RESOURCE_MANAGER property of the root window, as xrdb -nocpp does. Without
+/MERGE the file replaces the property (xrdb -load); with it the entries are
+added to those there (xrdb -merge), and a name in the file replaces the same
+name in the property.
+
+The file is text in the usual form, name:value, one to a line. A line that
+starts with ! or # is skipped (there is no C preprocessor), as are a blank
+line and a line with no colon. A backslash at the end of a line continues it.
+A name given twice keeps the last value. Unlike xrdb -merge the result is not
+sorted; this does not change which entry a client finds. The entries may take
+up to 8192 bytes and the property 16356.
+
+  SET RESOURCES [/MERGE] file-spec
+
+  RUN X11CTL/CMD="X11CTL SET RESOURCES /MERGE DK:XRES.TXT"
+
+1 RUN
+Use RUN X11CTL to start the X11> prompt. MCR /CMD can provide the initial
+command, for example RUN X11CTL/CMD="X11CTL SHOW CLIENTS".
+
+2 SWITCHES
+The following switch belongs to the MCR RUN command, not to X11CTL itself.
+
+3 CMD
+/CMD=text passes an initial command line to X11CTL. For example,
+RUN X11CTL/CMD="X11CTL SHOW DISPLAY" starts the display report immediately.

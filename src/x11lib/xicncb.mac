@@ -1,0 +1,320 @@
+; xicncb.mac -- X11ICN and XICNPX, the callback half of the icon pixmap code.
+; The row expanders (XICNRW, XICMRW) are in XICON, in the supervisor library
+; X11RES; the routines here send requests through the caller's write callback
+; and allocate colors through X11PIX, which a supervisor-mode routine cannot
+; do, so this module is linked into the task.
+;
+; X11ICN: R0 = parameter/state block (XI.xxx offsets from X11IC$).
+;   See XICON for the full description of the block and the results.
+; XICNPX: R0 = palette (15 x R,G,B bytes), R1 = colormap CARD32 pointer,
+;   R2 = X11PIX callback pair, R3 = output table (15 x pixel low,high),
+;   R4 = color count. Allocates each color with X11PIX ("#RRGGBB").
+;   Returns C set if an allocation fails. Clobbers R0-R1 only.
+
+	.TITLE	XICNCB icon pixmap driver
+	.IDENT	/V0.02/
+	.LIBRARY	/SY:[X11]X11.MLB/
+	.MCALL	X11IC$
+	X11IC$
+	.PSECT	XCODE,I,RO
+
+; XICCPM: send CreatePixmap. R1 = address of the pixmap ID (low,high),
+; R2 = depth. The block address is at 2(SP). C set on failure.
+	.ENABL	LSB
+XICCPM:
+	MOV	2(SP),R5
+	MOV	R2,-(SP)
+	MOV	XI.H(R5),-(SP)
+	MOV	XI.W(R5),-(SP)
+	MOV	XI.DRW+2(R5),-(SP)
+	MOV	XI.DRW(R5),-(SP)
+	MOV	2(R1),-(SP)
+	MOV	(R1),-(SP)
+	MOV	SP,R1
+	MOV	XI.BUF(R5),R0
+	MOV	XI.BO(R5),R2
+	CALL	XCRPXM
+	ADD	#14.,SP
+	MOV	2(SP),R5
+	MOV	XI.CB(R5),R2
+	JMP	@0(R2)
+
+; XICPIM: send one PutImage of R4 rows from XI.BUF. R1 = address of the target
+; pixmap ID, R2 = format, R3 = depth, R4 = rows, R5 = the block. Row bytes are
+; XI.RB (a multiple of four). It is called from XICIMG, itself called from
+; X11ICN, so after its own pushes the block address is at PIMBLK(SP).
+; C set on failure.
+PIMBLK	= 50.
+PIMLEN	= 44.
+	.ENABL	LSB
+XICPIM:
+	MOV	R1,R0
+	MOV	R4,R1
+	MUL	XI.RB(R5),R1
+	MOV	R1,-(SP)
+	MOV	R3,-(SP)
+	MOV	R2,-(SP)
+	MOV	XI.Y(R5),-(SP)
+	CLR	-(SP)
+	MOV	R4,-(SP)
+	MOV	XI.W(R5),-(SP)
+	TST	XI.MOD(R5)
+	BNE	5$
+	MOV	XI.GC+2(R5),-(SP)
+	MOV	XI.GC(R5),-(SP)
+	BR	6$
+5$:
+	MOV	XI.GMD+2(R5),-(SP)
+	MOV	XI.GMD(R5),-(SP)
+6$:
+	MOV	2(R0),-(SP)
+	MOV	(R0),-(SP)
+	MOV	SP,R1
+	SUB	#24.,SP
+	MOV	SP,R0
+	MOV	XI.BO(R5),R2
+	CALL	XPUTIM
+	MOV	PIMBLK(SP),R5
+	MOV	XI.CB(R5),R2
+	CALL	@0(R2)
+	BCS	80$
+	MOV	PIMBLK(SP),R5
+	MOV	XI.BUF(R5),R0
+	MOV	PIMLEN(SP),R1
+	MOV	XI.CB(R5),R2
+	CALL	@0(R2)
+	BCS	80$
+	ADD	#46.,SP
+	CLC
+	RTS	PC
+80$:
+	ADD	#46.,SP
+	SEC
+	RTS	PC
+
+; XICMGC: create the depth-1 GC used for mask uploads, once (XI.GMF). It is made
+; from the mask pixmap, which is depth 1. The block address is at 2(SP).
+; C set on failure.
+	.ENABL	LSB
+XICMGC:
+	MOV	2(SP),R5
+	TST	XI.GMF(R5)
+	BNE	90$
+	MOV	#1,XI.GMF(R5)
+	CLR	-(SP)
+	CLR	-(SP)
+	CLR	-(SP)
+	CLR	-(SP)
+	MOV	XI.PMM+2(R5),-(SP)
+	MOV	XI.PMM(R5),-(SP)
+	MOV	XI.GMD+2(R5),-(SP)
+	MOV	XI.GMD(R5),-(SP)
+	MOV	XI.BUF(R5),R0
+	MOV	SP,R1
+	MOV	XI.BO(R5),R2
+	CALL	XCRGC
+	ADD	#16.,SP
+	MOV	2(SP),R5
+	MOV	XI.CB(R5),R2
+	JMP	@0(R2)
+90$:
+	CLC
+	RTS	PC
+
+; XICIMG: expand and send one image. R1 = 0 color, nonzero mask. The block
+; address is at 2(SP). XICPIM clobbers R4, so the chunk size is kept in XI.CUR.
+; C set on failure.
+	.ENABL	LSB
+XICIMG:
+	MOV	2(SP),R5
+	MOV	R1,XI.MOD(R5)
+	MOV	XI.RES(R5),R0
+	ADD	#4,R0
+	MOV	R0,XI.PTR(R5)
+	CLR	XI.RUN(R5)
+	MOV	XI.H(R5),XI.ROW(R5)
+	CLR	XI.Y(R5)
+	TST	R1
+	BNE	10$
+	MOV	XI.W(R5),R1
+	MUL	XI.BPP(R5),R1
+	BR	20$
+10$:
+	MOV	XI.W(R5),R1
+	ADD	#31.,R1
+	ASH	#-5,R1
+	ASL	R1
+	ASL	R1
+20$:
+	MOV	R1,XI.RB(R5)
+	CLR	R0
+	MOV	XI.BSZ(R5),R1
+	DIV	XI.RB(R5),R0
+	BEQ	80$
+	MOV	R0,XI.CHK(R5)
+30$:
+	MOV	2(SP),R5
+	MOV	XI.ROW(R5),R4
+	BEQ	70$
+	CMP	R4,XI.CHK(R5)
+	BLOS	35$
+	MOV	XI.CHK(R5),R4
+35$:
+	MOV	R5,R0
+	MOV	XI.BUF(R5),R1
+	MOV	R4,R2
+	TST	XI.MOD(R5)
+	BNE	40$
+	CALL	XICNRW
+	BR	45$
+40$:
+	CALL	XICMRW
+45$:
+	MOV	2(SP),R5
+	MOV	R5,R1
+	TST	XI.MOD(R5)
+	BNE	50$
+	ADD	#XI.PMC,R1
+	MOV	#2,R2
+	MOV	XI.DEP(R5),R3
+	BR	55$
+50$:
+	ADD	#XI.PMM,R1
+	MOV	#2,R2
+	MOV	#1,R3
+55$:
+	MOV	R4,XI.CUR(R5)
+	CALL	XICPIM
+	BCS	90$
+	MOV	2(SP),R5
+	MOV	XI.CUR(R5),R4
+	ADD	R4,XI.Y(R5)
+	SUB	R4,XI.ROW(R5)
+	BR	30$
+70$:
+	CLC
+	RTS	PC
+80$:
+	SEC
+90$:
+	RTS	PC
+
+; X11ICN: see the header.
+	.ENABL	LSB
+X11ICN::
+	MOV	R5,-(SP)
+	MOV	R4,-(SP)
+	MOV	R3,-(SP)
+	MOV	R2,-(SP)
+	MOV	R0,-(SP)
+	MOV	R0,R5
+	MOV	XI.RES(R5),R1
+	MOVB	(R1)+,R2
+	BIC	#^C377,R2
+	MOV	R2,XI.W(R5)
+	MOVB	(R1)+,R2
+	BIC	#^C377,R2
+	MOV	R2,XI.H(R5)
+	MOV	R5,R1
+	ADD	#XI.PMC,R1
+	MOV	XI.DEP(R5),R2
+	CALL	XICCPM
+	BCS	80$
+	MOV	(SP),R5
+	MOV	R5,R1
+	ADD	#XI.PMM,R1
+	MOV	#1,R2
+	CALL	XICCPM
+	BCS	80$
+	CLR	R1
+	CALL	XICIMG
+	BCS	80$
+	CALL	XICMGC
+	BCS	80$
+	MOV	#1,R1
+	CALL	XICIMG
+	BCS	80$
+	CLC
+	BR	90$
+80$:
+	SEC
+90$:
+	MOV	(SP)+,R0
+	MOV	(SP)+,R2
+	MOV	(SP)+,R3
+	MOV	(SP)+,R4
+	MOV	(SP)+,R5
+	RTS	PC
+
+; XICHEX: write the two hex digits of the byte in R0 at (R3)+. Clobbers R1.
+	.ENABL	LSB
+XICHEX:
+	MOV	R0,R1
+	BIC	#^C377,R1
+	ASH	#-4,R1
+	CALL	XICNIB
+	MOV	R0,R1
+	BIC	#^C17,R1
+	BR	XICNIB
+
+XICNIB:
+	ADD	#'0,R1
+	CMP	R1,#'9
+	BLOS	10$
+	ADD	#'A-'9-1,R1
+10$:
+	MOVB	R1,(R3)+
+	RTS	PC
+
+; XICNPX: see the header.
+	.ENABL	LSB
+XICNPX::
+	MOV	R5,-(SP)
+	MOV	R4,-(SP)
+	MOV	R3,-(SP)
+	MOV	R2,-(SP)
+	MOV	R1,-(SP)
+	MOV	R0,-(SP)
+	SUB	#8.,SP
+10$:
+	TST	16.(SP)
+	BEQ	70$
+	MOV	8.(SP),R2
+	MOV	SP,R3
+	MOVB	#'#,(R3)+
+	MOVB	(R2)+,R0
+	CALL	XICHEX
+	MOVB	(R2)+,R0
+	CALL	XICHEX
+	MOVB	(R2)+,R0
+	CALL	XICHEX
+	MOV	R2,8.(SP)
+	MOV	10.(SP),R0
+	MOV	12.(SP),R1
+	MOV	SP,R2
+	MOV	#7.,R3
+	CALL	X11PIX
+	BCS	80$
+	MOV	14.(SP),R2
+	MOV	R0,(R2)+
+	MOV	R1,(R2)+
+	MOV	R2,14.(SP)
+	DEC	16.(SP)
+	BR	10$
+70$:
+	ADD	#8.,SP
+	CLC
+	BR	90$
+80$:
+	ADD	#8.,SP
+	SEC
+90$:
+	MOV	(SP)+,R0
+	MOV	(SP)+,R1
+	MOV	(SP)+,R2
+	MOV	(SP)+,R3
+	MOV	(SP)+,R4
+	MOV	(SP)+,R5
+	RTS	PC
+
+	.END

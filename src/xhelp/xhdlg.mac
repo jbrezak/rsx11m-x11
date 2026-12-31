@@ -1,0 +1,280 @@
+; XHDLG.MAC -- XHELP's and XFV's message dialog (XWMSG, the Motif Style Guide layout):
+; a modal popup over the main window with one button. It is XFB's dialog
+; (DLGOPN, DLGEV, DLGDRW in xfb.mac) with XHELP's key table. XHELP's event hook
+; calls DLGEV for every packet while DLGUP is nonzero.
+;
+;   DLGINI  At start-up: the symbols' colors.
+;   DLGOPN  R0 = kind (XGERR, XGWRN, XGINF), R1 = buttons (XGBOK...),
+;           R2 = message (lines end at LF), R3 = its length, R4 = title,
+;           R5 = its length. One dialog at a time (a second request while one
+;           is open is dropped). C set if it cannot be opened.
+;   DLGEV   An event packet in REPLY while a dialog is open. C set if it was
+;           the dialog's or input meant for the main window, which a modal
+;           dialog swallows; C clear for what the frame should see (its Expose,
+;           a size change, its close request).
+;   DLGUP   Nonzero while a dialog is open.
+
+	.TITLE	XHDLG XHELP message dialog
+	.IDENT	/V0.01/
+	.LIBRARY	/SY:[X11]X11.MLB/
+	.MCALL	X11GE$, X11EV$, X11WM$, XWN$, XWB$, XWG$, XWY$, XWQ$, XWE$
+	X11GE$
+	X11EV$
+	X11WM$
+	XWN$
+	XWB$
+	XWG$
+	XWY$
+	XWQ$
+	XWE$
+
+; The client exports XWD, XWBLK, REPLY, KEYCODE, STRWID and EVHOOK.
+; The action codes of the keys (xhelp.mac, xfv.mac): they must match.
+DKESC	= 11.
+DKRET	= 12.
+
+	.PSECT	XDDATA,D,RW
+DLGUP::	.WORD	0
+POPD:	.BLKB	XWDSIZ			; the popup's descriptor
+XDLG:	.BLKB	XG.SIZ			; the dialog block
+SYC:	.BLKB	XY.SIZ			; the symbol context
+SYMC:	.BLKW	18.			; the symbols built so far (12 bytes a kind)
+DLOK:	.ASCII	/OK/
+DLCAN:	.ASCII	/Cancel/
+DLHLP:	.ASCII	/Help/
+	.EVEN
+
+	.PSECT	XCODE,I,RO
+
+; Allocate the symbols' colors (XWGSPX): call it once, after XWNSET and
+; before the window is mapped.  A failure leaves the symbols black.
+	.ENABL	LSB
+DLGINI::
+	MOV	#XWD,R0
+	MOV	#SYC,R1
+	CALL	XWGSPX
+	RTS	PC
+
+; Open a message dialog over the main window.
+	.ENABL	LSB
+DLGOPN::
+	TST	DLGUP
+	BEQ	5$
+	CLC
+	RTS	PC
+5$:
+	MOV	R5,-(SP)
+	MOV	R4,-(SP)
+	MOV	R3,-(SP)
+	MOV	R2,-(SP)
+	MOV	R1,-(SP)
+	MOV	R0,-(SP)
+	MOV	#XDLG,R0
+	MOV	#XG.SIZ/2,R1
+10$:
+	CLR	(R0)+
+	SOB	R1,10$
+	MOV	(SP)+,XDLG+XG.KND
+	MOV	(SP)+,XDLG+XG.FLG
+	MOV	(SP)+,XDLG+XG.MSG
+	MOV	(SP)+,XDLG+XG.MLN
+	MOV	(SP)+,POPD+XWDTTL
+	MOV	(SP)+,POPD+XWDTLN
+	MOV	#STRWID,XDLG+XG.WFN
+	MOV	#16.,XDLG+XG.LH
+	MOV	#12.,XDLG+XG.ASC
+	MOV	#6.,XDLG+XG.CHW
+	MOV	#DLCAN,R0
+	MOV	#6.,R1
+	JSR	PC,STRWID
+	MOV	R2,XDLG+XG.BTW
+	MOV	#DLOK,XDLG+XG.TXO
+	MOV	#2,XDLG+XG.LNO
+	MOV	#DLCAN,XDLG+XG.TXC
+	MOV	#6.,XDLG+XG.LNC
+	MOV	#DLHLP,XDLG+XG.TXH
+	MOV	#4,XDLG+XG.LNH
+	MOV	#XDLG,R0
+	CALL	XWGLAY
+	BCC	20$
+	RTS	PC
+20$:
+	MOV	XDLG+XG.KND,R1		; the symbol of the kind: built once, then reused
+	ASL	R1
+	MOV	R1,R0
+	ASL	R1
+	ADD	R0,R1
+	ASL	R1
+	ADD	#SYMC,R1		; R1 = the kind's 12 bytes
+	TST	(R1)
+	BNE	30$
+	MOV	R1,-(SP)
+	MOV	#XWD,R0
+	MOV	#XDLG,R1
+	MOV	#SYC,R2
+	CALL	XWGSYM
+	MOV	(SP)+,R1
+	BCS	90$
+	MOV	#XDLG+XG.PXM,R0
+	MOV	#6.,R2
+25$:
+	MOV	(R0)+,(R1)+
+	SOB	R2,25$
+	BR	40$
+30$:
+	MOV	#XDLG+XG.PXM,R0
+	MOV	#6.,R2
+35$:
+	MOV	(R1)+,(R0)+
+	SOB	R2,35$
+40$:
+	MOV	#POPD,R5
+	MOV	XWD+XWDW,R0		; centred over the main window's place
+	SUB	XDLG+XG.W,R0
+	ASR	R0
+	ADD	XWD+XWDX,R0
+	MOV	R0,XWDX(R5)
+	MOV	XWD+XWDH,R0
+	SUB	XDLG+XG.H,R0
+	ASR	R0
+	ADD	XWD+XWDY,R0
+	MOV	R0,XWDY(R5)
+	MOV	XDLG+XG.W,XWDW(R5)
+	MOV	XDLG+XG.H,XWDH(R5)
+	CLR	XWDBRD(R5)
+	MOV	XWD+XWDINS,XWDINS(R5)
+	MOV	XWD+XWDCLS,XWDCLS(R5)
+	MOV	XWD+XWDCMD,XWDCMD(R5)
+	MOV	XWD+XWDCLN,XWDCLN(R5)
+	MOV	#XHPPOS!XHPMIN!XHPMAX!XHPBAS,XWDHFL(R5)
+	MOV	XDLG+XG.W,XWDMNW(R5)
+	MOV	XDLG+XG.H,XWDMNH(R5)
+	MOV	XDLG+XG.W,XWDMXW(R5)
+	MOV	XDLG+XG.H,XWDMXH(R5)
+	MOV	XDLG+XG.W,XWDBW(R5)
+	MOV	XDLG+XG.H,XWDBH(R5)
+	MOV	#XMSCAL,XWDEMK(R5)
+	CLR	XWDEMK+2(R5)
+	MOV	#XWD,R0			; centred over the main window where it is on the
+	MOV	#XDLG,R1		; screen; if that fails, over where it was asked for
+	MOV	#POPD,R2
+	MOV	#EVHOOK,R3
+	CALL	XWGPOS
+	MOV	#XWD,R0
+	MOV	#POPD,R1
+	CALL	XWPOPN
+	BCS	90$
+	MOV	#1,DLGUP
+	CLC
+90$:
+	RTS	PC
+
+; Draw the dialog (on Expose).
+	.ENABL	LSB
+DLGDRW:
+	MOV	#POPD,R0
+	MOV	#XWBLK,R1
+	MOV	#XDLG,R2
+	CALL	XWGDRW
+	RTS	PC
+
+; An event while a dialog is open.
+	.ENABL	LSB
+DLGEV::
+	MOV	#POPD,R0
+	MOV	#REPLY,R1
+	CALL	XWNEVT
+	CMP	R0,#XWAEXP
+	BEQ	20$
+	CMP	R0,#XWACLS
+	BEQ	30$
+	MOVB	REPLY,R0
+	BIC	#^C177,R0
+	CMP	R0,#XEVBPR
+	BEQ	40$
+	CMP	R0,#XEVBRL
+	BEQ	41$
+	CMP	R0,#XEVPMO
+	BEQ	42$
+	CMP	R0,#XEVKPR
+	BEQ	50$
+	CLC
+	RTS	PC
+20$:
+	TST	POPD+XWDEXP+12.
+	BNE	95$
+	JSR	PC,DLGDRW
+	BR	95$
+30$:
+	MOV	#XGKESC,R1		; the window manager's close is Escape
+	BR	55$
+40$:
+	MOV	#XQEDN,R3
+	BR	45$
+41$:
+	MOV	#XQEUP,R3
+	BR	45$
+42$:
+	MOV	#XQEMV,R3
+45$:
+	CMP	REPLY+12.,POPD+XWDWIN	; the dialog's own window?
+	BNE	95$			; no: swallow it
+	CMPB	REPLY+1.,#1		; button 1 (not for motion)
+	BEQ	46$
+	CMP	R3,#XQEMV
+	BNE	95$
+46$:
+	MOV	R3,-(SP)
+	MOV	#REPLY+XEVX,R0
+	CLR	R1
+	CALL	X11G16
+	MOV	R0,-(SP)
+	MOV	#REPLY+XEVY,R0
+	CLR	R1
+	CALL	X11G16
+	MOV	R0,R2
+	MOV	(SP)+,R1
+	MOV	(SP)+,R3
+	MOV	#XDLG,R0
+	CALL	XWGEVT
+	MOV	R0,-(SP)
+	TST	R1
+	BEQ	47$
+	JSR	PC,DLGDRW
+47$:
+	MOV	(SP)+,R0
+	BR	60$
+50$:
+	CMP	REPLY+12.,POPD+XWDWIN
+	BNE	95$
+	MOVB	REPLY+1.,R0
+	BIC	#^C377,R0
+	CMP	R0,XWD+XWDKMN		; XHELP's key table: keycode -> action
+	BLO	95$
+	CMP	R0,XWD+XWDKMX
+	BHI	95$
+	SUB	XWD+XWDKMN,R0
+	MOVB	KEYCODE(R0),R0
+	BIC	#^C377,R0
+	CMP	R0,#DKRET
+	BNE	51$
+	CLR	R1			; XGKRET
+	BR	55$
+51$:
+	CMP	R0,#DKESC
+	BNE	95$
+	MOV	#XGKESC,R1
+55$:
+	MOV	#XDLG,R0
+	CALL	XWGKEY
+60$:
+	TST	R0
+	BEQ	95$
+	MOV	#POPD,R0		; a button was activated: the dialog ends
+	CALL	XWNEND
+	CLR	DLGUP
+95$:
+	SEC
+	RTS	PC
+
+	.END

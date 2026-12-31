@@ -1,0 +1,170 @@
+; XSRV.MAC -- Setup-reply decoder and resource-ID allocator.
+; Reentrant, code only. No I/O and no static data.
+;
+; X11SRV: R0=setup reply, R1=received byte count, R2=output block,
+;         R3=byte order (0 little, nonzero big).
+;   Decodes a setup-success reply (first byte 1) for screen zero.
+;   Output block, decimal byte offsets:
+;     00 root window long      04 default colormap long
+;     08 white pixel long      12 black pixel long
+;     16 resource-ID base long 20 resource-ID mask long
+;     24 root width            26 root height
+;     28 root depth            30 minimum keycode
+;     32 maximum keycode
+;   Returns C clear on success. C set if the reply is not a success
+;   reply or the vendor, formats, and screen-zero fields do not fit in the
+;   bytes received. The reply may be truncated after those fields, so a
+;   client with a small buffer can decode a large reply.
+;   Clobbers R0-R5. The output block is partly written on failure.
+;
+; XIDALC: R0=ID block: 00 base long, 04 mask long, 08 next index word.
+;   Returns R0=ID low, R1=ID high and advances the index. The index is
+;   shifted to the lowest set mask bit and checked against the mask, so
+;   a mask that does not start at bit zero is handled. C set (R0, R1
+;   undefined) if the mask is zero or the index does not fit the mask.
+;   Clobbers R0-R5.
+
+	.TITLE	XSRV Setup decode and ID allocation
+	.IDENT	/V0.01/
+	.PSECT	XCODE,I,RO
+
+; Stack slots after the five pushes in X11SRV (decimal byte offsets).
+SRSCR	= 0.
+SRREP	= 2.
+SRLEN	= 4.
+SRORD	= 6.
+SROUT	= 8.
+
+; GET32 off,slot,dst: decode the CARD32 at (slot base)+off into out+dst.
+	.MACRO	GET32	OFF,SLOT,DST
+	MOV	SLOT(SP),R0
+	ADD	#OFF,R0
+	MOV	SRORD(SP),R1
+	CALL	X11G32
+	MOV	SROUT(SP),R3
+	MOV	R0,DST(R3)
+	MOV	R1,DST+2(R3)
+	.ENDM
+
+; GET16 off,slot,dst: decode the CARD16 at (slot base)+off into out+dst.
+	.MACRO	GET16	OFF,SLOT,DST
+	MOV	SLOT(SP),R0
+	ADD	#OFF,R0
+	MOV	SRORD(SP),R1
+	CALL	X11G16
+	MOV	SROUT(SP),R3
+	MOV	R0,DST(R3)
+	.ENDM
+
+	.ENABL	LSB
+X11SRV::
+	MOV	R2,-(SP)
+	MOV	R3,-(SP)
+	MOV	R1,-(SP)
+	MOV	R0,-(SP)
+	CLR	-(SP)
+	CMP	SRLEN(SP),#40.
+	BLO	80$
+	MOV	SRREP(SP),R0
+	CMPB	(R0),#1
+	BNE	80$
+	TSTB	28.(R0)
+	BEQ	80$
+	MOV	SRREP(SP),R0
+	ADD	#24.,R0
+	MOV	SRORD(SP),R1
+	CALL	X11G16
+	ADD	#3.,R0
+	BIC	#3,R0
+	ADD	#40.,R0
+	MOV	SRREP(SP),R2
+	MOVB	29.(R2),R3
+	BIC	#^C377,R3
+	ASL	R3
+	ASL	R3
+	ASL	R3
+	ADD	R3,R0
+	MOV	R0,R1
+	ADD	#40.,R1
+	CMP	R1,SRLEN(SP)
+	BHI	80$
+	ADD	R2,R0
+	MOV	R0,SRSCR(SP)
+	BR	10$
+80$:
+	ADD	#10.,SP
+	SEC
+	RTS	PC
+10$:
+	GET32	0.,SRSCR,0.
+	GET32	4.,SRSCR,4.
+	GET32	8.,SRSCR,8.
+	GET32	12.,SRSCR,12.
+	GET32	12.,SRREP,16.
+	GET32	16.,SRREP,20.
+	GET16	20.,SRSCR,24.
+	GET16	22.,SRSCR,26.
+	MOV	SRSCR(SP),R0
+	MOVB	38.(R0),R0
+	BIC	#^C377,R0
+	MOV	SROUT(SP),R3
+	MOV	R0,28.(R3)
+	MOV	SRREP(SP),R0
+	MOVB	34.(R0),R1
+	BIC	#^C377,R1
+	MOV	R1,30.(R3)
+	MOVB	35.(R0),R1
+	BIC	#^C377,R1
+	MOV	R1,32.(R3)
+	ADD	#10.,SP
+	CLC
+	RTS	PC
+
+	.ENABL	LSB
+XIDALC::
+	MOV	R0,R5
+	MOV	4(R5),R2
+	MOV	6(R5),R3
+	MOV	R2,R4
+	BIS	R3,R4
+	BEQ	80$
+	CLR	R4
+10$:
+	BIT	#1,R2
+	BNE	20$
+	CLC
+	ROR	R3
+	ROR	R2
+	INC	R4
+	BR	10$
+20$:
+	MOV	8.(R5),R0
+	CLR	R1
+30$:
+	TST	R4
+	BEQ	40$
+	ASL	R0
+	ROL	R1
+	BCS	80$
+	DEC	R4
+	BR	30$
+40$:
+	MOV	4(R5),R2
+	MOV	6(R5),R3
+	COM	R2
+	COM	R3
+	BIT	R2,R0
+	BNE	80$
+	BIT	R3,R1
+	BNE	80$
+	BIS	(R5),R0
+	BIS	2(R5),R1
+	INC	8.(R5)
+	CLC
+	BR	90$
+80$:
+	SEC
+90$:
+	RTS	PC
+
+	.END

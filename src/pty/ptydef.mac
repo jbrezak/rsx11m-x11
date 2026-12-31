@@ -1,0 +1,19 @@
+; Shared layout for the PTYCOM slot directory.
+PTBASE	== 140000
+PTMAX	== 4.
+PTVERS	== 1
+PTFREE	== 0
+PTBUSY	== 1
+PTCLSG	== 2
+PS.UCB	== 0
+PS.TCB	== 2
+PS.GEN	== 4
+PS.STA	== 6
+PS.UNI	== 10
+PS.EVT	== 12
+PS.LEN	== 14
+PTEFN	== 6		; owner event flag set by port callbacks
+PE.OUT	== 1
+PE.HUP	== 2
+PE.STP	== 4
+PE.ABO	== 10

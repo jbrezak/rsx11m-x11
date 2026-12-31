@@ -1,0 +1,167 @@
+; XFBMDL.MAC -- VMM-backed current-directory file model.
+;
+; Public interface:
+;   XLINIT   Initialize the VMLIB handle allocator and empty model.
+;   XLCLEAR  Free every record in the current model.
+;   XLADD    Add the 116-byte record at R0; C clear on success.
+;   XLCOPY   Copy record R0 to the 116-byte buffer at R1; C clear on success.
+;
+; Record layout: kind/flags (2), FID (6), formatted row (72),
+; user file attributes (32), and raw protection (4).  The 124-byte
+; VMLIB payload leaves room for view metadata.
+
+	.TITLE	XFB VMM model
+	.IDENT	/V0.01/
+	.LIBRARY	/LB:[1,1]BQTMAC/
+	.MCALL	.MSG, EXIT$S
+	.INCLUDE	/VMEMDEF.MAC/
+
+XL.RSZ	== 116.
+XL.RWD	== XL.RSZ/2
+XL.LIM	== 256.
+
+	.PSECT	XDATA,D,RW
+XLCNT::	.WORD	0
+XLHND:	.BLKW	XL.LIM
+$FRHD::
+	.BLKW	2
+$FRSIZ::
+	.WORD	0
+XLSTAK:
+	.WORD	0
+XLERR:
+	.WORD	0
+XLI:
+	.WORD	0
+XLVA:
+	.WORD	0
+XLPTR:
+	.WORD	0
+	.EVEN
+
+	.PSECT	XCODE,I,RO
+
+; Initialize VMLIB using the task's D-space and clear the handle table.
+	.ENABL	LSB
+XLINIT::
+	MOV	SP,XLSTAK
+	MOV	#$FRHD,R0
+	CALL	$INIDM
+	MOV	R2,$FRSIZ
+	CALL	VINIT
+	BCS	90$
+	CLR	XLCNT
+	MOV	#XLHND,R0
+	MOV	#XL.LIM,R1
+10$:
+	CLR	(R0)+
+	SOB	R1,10$
+	CLC
+90$:	RETURN
+
+; Free current-directory handles before starting a new enumeration.
+	.ENABL	LSB
+XLCLEAR::
+	CLR	XLI
+10$:
+	CMP	XLI,XLCNT
+	BHIS	40$
+	MOV	XLI,R0
+	ASL	R0
+	ADD	#XLHND,R0
+	MOV	R0,XLPTR
+	MOV	(R0),R1
+	BEQ	30$
+	CALL	VFREE
+	BCS	90$
+	MOV	XLPTR,R0
+	CLR	(R0)
+30$:
+	INC	XLI
+	BR	10$
+40$:
+	CLR	XLCNT
+	CLC
+90$:	RETURN
+
+; Allocate and copy one resident staging record into its VMM slot.
+	.ENABL	LSB
+XLADD::
+	MOV	R0,XLPTR
+	CMP	XLCNT,#XL.LIM
+	BHIS	80$
+	MOV	#VM.U128,R1
+	CALL	VALLOC
+	BCS	90$
+	MOV	R1,XLVA
+	MOV	#1,R0
+	CALL	VLOCK
+	BCS	70$
+	MOV	R0,R2
+	MOV	XLPTR,R3
+	MOV	#XL.RWD,R4
+10$:
+	MOV	(R3)+,(R2)+
+	SOB	R4,10$
+	MOV	XLVA,R1
+	CALL	VUNLOCK
+	BCS	65$
+	MOV	XLCNT,R0
+	ASL	R0
+	ADD	#XLHND,R0
+	MOV	XLVA,(R0)
+	INC	XLCNT
+	CLR	R0
+	CLC
+90$:	RETURN
+65$:
+	MOV	XLVA,R1
+	CALL	VFREE
+	BR	90$
+70$:
+	MOV	XLVA,R1
+	CALL	VFREE
+	BR	90$
+80$:
+	MOV	#VE.SIZ,R0
+	SEC
+	BR	90$
+
+; Copy one unlocked model record to caller storage.
+; Input: R0=index, R1=116-byte caller buffer.
+	.ENABL	LSB
+XLCOPY::
+	MOV	R1,XLPTR
+	CMP	R0,XLCNT
+	BHIS	80$
+	MOV	R0,XLI
+	ASL	R0
+	ADD	#XLHND,R0
+	MOV	(R0),XLVA
+	CLR	R0
+	MOV	XLVA,R1
+	CALL	VLOCK
+	BCS	90$
+	MOV	R0,R2
+	MOV	XLPTR,R3
+	MOV	#XL.RWD,R4
+10$:
+	MOV	(R2)+,(R3)+
+	SOB	R4,10$
+	MOV	XLVA,R1
+	CALL	VUNLOCK
+	BR	90$
+80$:
+	MOV	#VE.BAD,R0
+	SEC
+90$:	RETURN
+
+; Fatal VMLIB errors discard the active call chain; exit in task state.
+	.ENABL	LSB
+$ERMSG::
+	MOV	R1,XLERR
+	MOV	XLSTAK,SP
+	.MSG	<"XFB: VMLIB fatal reason=%P">,<XLERR>
+	EXIT$S
+
+	.END

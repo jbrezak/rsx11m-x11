@@ -1,0 +1,230 @@
+; vtxseq.mac -- tab stops and the less used CSI sequences
+;
+;   ESC H (HTS)		set a tab stop at the cursor column
+;   CSI g (TBC)		clear it; CSI 3 g clears them all
+;   CSI I (CHT), Z (CBT)	forward and back by tab stops
+;   CSI G (CHA), ` (HPA), a (HPR)	to a column, on by columns
+;   CSI d (VPA), e (VPR)		to a row, down by rows
+;   CSI E (CNL), F (CPL)	down or up, to column 1
+;   CSI X (ECH)		erase characters from the cursor
+;   CSI S (SU), T (SD)	scroll the scrolling region up, down
+;   CSI s, u		save and restore the cursor
+;
+; HTS, TBC, ECH, SU and SD are in the VT340 manual; the others follow xterm.
+; SU and SD follow xterm too (a VT340 pans its page memory), except that lines
+; SU takes off the screen are not saved in the history.
+;
+; The stops are one bit a column in TABSTP, loaded with a stop every 8.  TAB
+; itself (VPHT) and the bit lookup (VPTBIT) are in the core, VTMOVE.
+; A child overlay of the VT core: it may call the core and the root, and
+; nothing here may print (that can replace the VT overlay).  A routine that
+; comes back here must not reach another child overlay, not even through the
+; root (PUTCHAR does, for color): it would return into the other child's code.
+; Such a call is made by JMP, or from the core (REP is in VTEDIT).
+
+	.TITLE	VTXSEQ
+	.SBTTL	RSXTERM VT tabs and further CSI sequences
+	.IDENT	/V0.01/
+	.LIBRARY	/LB:[1,1]BQTMAC/
+	.INCLUDE	/vtdef.mac/
+
+	.PSECT	VTCOD,I,RO
+
+; A CSI final byte the core's table does not have.
+; In:  R0 = the byte, R1 = the row, R2 = the column, R3 = the count (at least
+;      1); VPNUM and VPIDX the parameters as sent.
+	.ENABL	LSB
+VTXCSI::
+	ON	'G,XCHA			; CHA
+	ON	'`,XCHA			; HPA
+	ON	'a,XHPR			; HPR
+	ON	'd,XVPA			; VPA
+	ON	'e,XVPR			; VPR
+	ON	'E,XCNL			; CNL
+	ON	'F,XCPL			; CPL
+	ON	'I,XCHT			; CHT
+	ON	'Z,XCBT			; CBT
+	ON	'g,XTBC			; TBC
+	ON	'X,XECH			; ECH
+	ON	'S,XSU			; SU
+	ON	'T,XSD			; SD
+	ON	's,VPSC			; save the cursor (as DECSC)
+	ON	'u,VPRC			; restore it
+	RTS	PC
+
+; CSI Ps SP q (DECSCUSR): 0 and 1 a blinking block, 2 a steady one, 3 a
+; blinking underline, 4 a steady one (5 and 6, the bars, are underlines);
+; CSI Ps SP t (DECSWBV) and u (DECSMBV): the warning and margin bell volumes,
+; 0 and 1 off, 2 to 4 low, 5 to 8 high.
+; In: R0 = the final byte, VPINT the intermediate, VPNUM the parameter.
+	.ENABL	LSB
+VTXICS::
+	CMP	VPINT,#40
+	BNE	90$
+	MOV	VPNUM,R3
+	CMP	R0,#'q
+	BNE	20$
+	CLR	CURUL
+	CMP	R3,#3
+	BLO	10$
+	INC	CURUL
+10$:	CLR	CURBLK			; it blinks if odd, or none was given
+	TST	R3
+	BEQ	15$
+	BIT	#1,R3
+	BEQ	90$
+15$:	INC	CURBLK
+90$:	RTS	PC
+20$:	CMP	R0,#'t
+	BEQ	30$
+	CMP	R0,#'u
+	BNE	90$
+	JSR	PC,40$			; 0 high, 1 low, 2 off
+	CMP	R0,#2			; the margin bell: 0 off, 1 high, 2 low
+	BNE	25$
+	CLR	R0
+	BR	26$
+25$:	INC	R0
+26$:	MOV	R0,MARBEL
+	MOV	#-1,R0			; where it rings: columns from the right
+	TST	MARBEL
+	BEQ	27$
+	MOV	MARGN,R0
+27$:	MOV	R0,MBREM
+	MOV	#8.,MBELLF
+	CMP	MARBEL,#2
+	BNE	90$
+	INC	MBELLF
+	RTS	PC
+30$:	JSR	PC,40$
+	MOV	R0,WARBEL
+	RTS	PC
+40$:	MOV	#2,R0
+	CMP	R3,#2
+	BLO	50$
+	CLR	R0
+	CMP	R3,#5
+	BHIS	50$
+	INC	R0
+50$:	RTS	PC
+
+; The moves: VPMOVE keeps the result on the screen.
+	.ENABL	LSB
+XCHA:
+	MOV	R3,R2			; columns count from 1
+	DEC	R2
+	JMP	VPMOVE
+XHPR:
+	ADD	R3,R2
+	JMP	VPMOVE
+XVPA:
+	MOV	R3,R1
+	DEC	R1
+	TST	VPORIG			; origin mode: from the top margin
+	BEQ	10$
+	JSR	PC,VPMARG
+	ADD	R4,R1
+10$:	JMP	VPMOVE
+XCNL:
+	CLR	R2
+XVPR:
+	ADD	R3,R1
+	JMP	VPMOVE
+XCPL:
+	CLR	R2
+	SUB	R3,R1
+	JMP	VPMOVE
+
+; CHT: R3 tab stops on.
+	.ENABL	LSB
+XCHT:
+	CMP	R3,#SCRSTR		; no line has more
+	BLOS	10$
+	MOV	#SCRSTR,R3
+10$:	MOV	R3,-(SP)
+	JSR	PC,VPHT
+	MOV	(SP)+,R3
+	SOB	R3,10$
+	RTS	PC
+
+; CBT: R3 tab stops back, column 0 being the last.
+	.ENABL	LSB
+XCBT:
+10$:	TST	R2
+	BEQ	20$
+	DEC	R2
+	JSR	PC,VPTBIT
+	BITB	R5,(R0)
+	BEQ	10$
+	SOB	R3,10$
+20$:	JMP	VPMOVE
+
+; HTS: a stop at the cursor column.
+	.ENABL	LSB
+VPHTS::
+	MOV	VTCOL,R2
+	JSR	PC,VPTBIT
+	BISB	R5,(R0)
+	RTS	PC
+
+; TBC: Ps 0 clears the stop at the cursor, 3 all of them.
+	.ENABL	LSB
+XTBC:
+	TST	VPNUM
+	BNE	10$
+	MOV	VTCOL,R2
+	JSR	PC,VPTBIT
+	BICB	R5,(R0)
+	RTS	PC
+10$:	CMP	VPNUM,#3
+	BNE	90$
+	MOV	#TABSTP,R0
+	MOV	#SCRSTR/8.,R1
+20$:	CLRB	(R0)+
+	SOB	R1,20$
+90$:	RTS	PC
+
+; A stop every 8 columns again (RIS).  Uses R0, R1.
+	.ENABL	LSB
+VPTBRS::
+	MOV	#TABSTP,R0
+	MOV	#SCRSTR/8.,R1
+10$:	MOVB	#1,(R0)+
+	SOB	R1,10$
+	RTS	PC
+
+; ECH: erase R3 cells from the cursor, not past the end of the row; the
+; cursor stays.
+	.ENABL	LSB
+XECH:
+	MOV	COLS,R2
+	SUB	VTCOL,R2
+	CMP	R3,R2
+	BHIS	10$
+	MOV	R3,R2
+10$:	ASL	R2			; CELSIZ bytes a cell
+	MOV	CURPTR,R1
+	ADD	R1,R2
+	MOV	VTROW,R0
+	BISB	#DRDIRT,DRROWS(R0)
+	CLR	VPSEL
+	JMP	VPERNG
+
+; SU, SD: R3 lines.  CSI T with more parameters is something else (xterm's
+; mouse highlighting).
+	.ENABL	LSB
+XSU:
+	MOV	R3,R2
+	CLR	R3			; delete at the top: up
+	BR	10$
+XSD:
+	TST	VPIDX
+	BNE	90$
+	MOV	R3,R2
+	MOV	#1,R3			; insert at the top: down
+10$:	CLR	VPWRAP
+	JSR	PC,VPMARG		; R4, R5 = the region
+	JMP	VPLSFT
+90$:	RTS	PC
+
+	.END

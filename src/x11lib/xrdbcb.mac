@@ -1,0 +1,202 @@
+; xrdbcb.mac -- XRMGET, XRMAPP and XRMCLR, the callback half of the resource
+; database code.  The request builder and the reply parser (XRMGQ, XRMGP) and
+; the lookup (XRMFND and the rest) are in XRDB, in the supervisor library
+; X11RES.  The routines here call the caller's write and read routines and the
+; option handlers, which a supervisor-mode routine cannot do, so this module is
+; linked into the task.
+	.TITLE	XRDBCB X resource database driver
+	.IDENT	/V0.02/
+	.LIBRARY	/SY:[X11]X11.MLB/
+	.MCALL	X11OP$, X11AT$
+	X11OP$
+	X11AT$
+	.PSECT	XCODE,I,RO
+
+; Fetch the root's RESOURCE_MANAGER STRING with caller-supplied I/O.
+; R0 points to root CARD32, write entry, read entry, buffer, and capacity
+; in bytes (a positive multiple of four), followed by an optional CARD32
+; property atom override. Zero selects RESOURCE_MANAGER. Callbacks take
+; R0=buffer, R1=count and return C on failure. The connection is little endian.
+; Success returns R0=buffer and R1=unpadded length, including zero for a
+; missing property. Failure sets C and returns -2 for capacity or -1
+; for I/O or framing. Following I/O/framing errors, close the stream.
+	.ENABL	LSB
+XRMGET::
+	TST	10.(R0)
+	BLE	80$
+	BIT	#3,10.(R0)
+	BNE	80$
+	MOV	R0,-(SP)
+	SUB	#32.,SP
+	MOV	SP,R1
+	CALL	XRMGQ
+	MOV	32.(SP),R0
+	MOV	4(R0),R2
+	MOV	SP,R0
+	MOV	#24.,R1
+	CALL	(R2)
+	BCS	70$
+	MOV	32.(SP),R2
+	MOV	6(R2),R2
+	MOV	SP,R0
+	MOV	#32.,R1
+	CALL	(R2)
+	BCS	70$
+	MOV	32.(SP),R0
+	MOV	SP,R1
+	CALL	XRMGP
+	BCS	75$
+	TST	R2
+	BEQ	20$
+	MOV	R1,-(SP)
+	MOV	R0,-(SP)
+	MOV	R2,R1
+	MOV	36.(SP),R2
+	MOV	6(R2),R2
+	CALL	(R2)
+	BCS	72$
+	MOV	(SP)+,R0
+	MOV	(SP)+,R1
+20$:
+	ADD	#34.,SP
+	CLC
+	RTS	PC
+72$:
+	ADD	#4,SP
+70$:
+	ADD	#34.,SP
+80$:
+	MOV	#-1,R0
+	SEC
+	RTS	PC
+75$:
+	ADD	#34.,SP
+	SEC
+	RTS	PC
+
+; Fetch and apply application defaults through shared option callbacks.
+; R0 points to the XRMGET block, R1 to a writable XRMFND block whose
+; instance/class are initialized, R2 to records of mask, callback, name
+; and class (all words, zero mask terminates), R3 to the CLI mask, and
+; R4 to 128 caller-owned bytes per table entry. An option callback gets
+; the same ASCIIZ pointer R0 and byte count R3 as the X11CMD callback.
+; Supplied CLI options and invalid callbacks leave their defaults alone.
+; Return XRMGET's error status or C clear on success.
+XRQRY	= 0
+XRTAB	= 2
+XRCLI	= 4
+XRSLOT	= 6
+	.ENABL	LSB
+XRMAPP::
+	MOV	R4,-(SP)
+	MOV	R3,-(SP)
+	MOV	R2,-(SP)
+	MOV	R1,-(SP)
+	CALL	XRMGET
+	BCS	80$
+	MOV	XRQRY(SP),R2
+	MOV	R0,(R2)+
+	MOV	R1,(R2)
+10$:
+	MOV	XRTAB(SP),R2
+	TST	(R2)
+	BEQ	70$
+	BIT	(R2),XRCLI(SP)
+	BNE	60$
+	MOV	XRQRY(SP),R0
+	MOV	4(R2),8.(R0)
+	MOV	6(R2),10.(R0)
+	CALL	XRMFND
+	BCS	60$
+	TST	R1
+	BEQ	60$
+	CMP	R1,#127.
+	BHI	60$
+	MOV	R1,R3
+	MOV	XRSLOT(SP),R2
+20$:
+	MOVB	(R0)+,(R2)+
+	SOB	R1,20$
+	CLRB	(R2)
+	MOV	XRSLOT(SP),R0
+	MOV	XRTAB(SP),R2
+	CALL	@2(R2)
+60$:
+	ADD	#8.,XRTAB(SP)
+	ADD	#128.,XRSLOT(SP)
+	BR	10$
+70$:
+	ADD	#8.,SP
+	CLC
+	BR	90$
+80$:
+	ADD	#8.,SP
+	SEC
+90$:
+	RTS	PC
+
+; Apply foreground/background defaults to two existing pixel fields.
+; R0 points to five pointers: XRMGET block, XRMFND query (initialized
+; instance/class), colormap CARD32, foreground pixel, background pixel.
+; An absent or invalid color leaves the original pixel in place. The names
+; "foreground" and "background" and their classes are in the library (XRMCQ).
+XQBUFS	= 24.			; XRMCQ buffer size; keep in step with XDATA
+XQBLK	= XQBUFS+2		; the block pointer, above the buffer and index
+	.ENABL	LSB
+XRMCLR::
+	MOV	R0,-(SP)
+	MOV	(R0),R0
+	CALL	XRMGET
+	BCC	10$
+	CMP	R0,#-2
+	BEQ	70$
+	BR	80$
+10$:
+	MOV	(SP),R2
+	MOV	2(R2),R2
+	MOV	R0,(R2)+
+	MOV	R1,(R2)
+	SUB	#XQBUFS,SP		; the name buffer, filled by XRMCQ
+	CLR	-(SP)			; 0 foreground, 1 background
+20$:
+	MOV	XQBLK(SP),R2
+	MOV	2(R2),R0		; the XRMFND query
+	MOV	(SP),R1
+	MOV	SP,R2
+	ADD	#2,R2			; the buffer
+	CALL	XRMCQ			; names from the library data
+	BCS	40$
+	MOV	XQBLK(SP),R2
+	MOV	2(R2),R0
+	CALL	XRMFND
+	BCS	40$
+	MOV	R0,R2
+	MOV	R1,R3
+	MOV	XQBLK(SP),R0
+	MOV	(R0),R1
+	ADD	#4,R1
+	MOV	4(R0),R0
+	CALL	X11PIX
+	BCS	40$
+	MOV	XQBLK(SP),R2
+	MOV	(SP),R3
+	ASL	R3
+	ADD	R3,R2
+	MOV	6(R2),R2		; the pixel pair of this color
+	MOV	R0,(R2)+
+	MOV	R1,(R2)
+40$:
+	INC	(SP)
+	CMP	(SP),#2
+	BLO	20$
+	ADD	#XQBLK,SP
+70$:
+	CLC
+	BR	90$
+80$:
+	SEC
+90$:
+	MOV	(SP)+,R2
+	RTS	PC
+
+	.END

@@ -1,0 +1,439 @@
+; XWMAIN.MAC -- Top-level window frame (XWMAIN).
+; Reentrant, code only. All state lives in the caller's descriptor; the
+; descriptor offsets are the XWD* symbols from the XWN$ macro in X11.MLB.
+; The frame performs no TCP, FCS, or timer I/O. Every request it encodes
+; goes out through the caller's write entry (descriptor XWDWR), and the
+; resource query reads through the caller's read entry (XWDRD).
+;
+; XWNINI (and its halves XWNSET and XWNWIN): R0=descriptor. The caller has set the callbacks, reply buffer,
+;   setup reply pointer and length (XWDSET, XWDSLN), request buffer
+;   (XWDOBF), names, geometry, size hints, and event mask. XWNINI then:
+;     70  decodes the setup reply (root, colormap, pixels, ID range);
+;     75  applies the instance/class foreground and background resource
+;         colors to the black and white pixel fields (skipped by XWNNRC); XWNRBG
+;         is set in XWDFLG if a background resource replaced the white pixel;
+;     50  (if XWDFNM is set) opens the named font, ID in XWDFNT;
+;     80  creates the window and GC and publishes WM_NORMAL_HINTS,
+;         WM_NAME, WM_COMMAND, and WM_CLIENT_MACHINE;
+;     80  (flag XWNDEL) interns WM_PROTOCOLS and WM_DELETE_WINDOW through
+;         the write and read entries and sets WM_PROTOCOLS;
+;     90  maps the window (unless XWNNMP).
+;   IDs come from the connection ID range starting at index 2, in the
+;   order font (if any), window, GC. A GC made with a font has foreground,
+;   background, and font; otherwise only the black foreground.
+;   Returns C clear on success. On failure C is set and R0 holds the
+;   failing stage number above. Clobbers R0-R5. Uses 42 bytes of stack.
+
+	.TITLE	XWMAIN Top-level main window
+	.IDENT	/V0.01/
+	.LIBRARY	/SY:[X11]X11.MLB/
+	.MCALL	X11GC$, X11AT$, X11EV$, XWN$
+	X11GC$
+	X11AT$
+	X11EV$
+	XWN$
+	.PSECT	XWCODE,I,RO
+
+; Stack layout inside XWNINI: 40 bytes of scratch, then the descriptor.
+FDESC	= 40.
+
+; XSEND: send the request in R0/R1 through the descriptor's write entry.
+	.MACRO	XSEND
+	MOV	FDESC(SP),R2
+	JSR	PC,@XWDWR(R2)
+	.ENDM
+
+; XJCS: branch to LBL (any distance) if carry is set.
+	.MACRO	XJCS	LBL
+	BCC	.+6
+	JMP	LBL
+	.ENDM
+
+; XWNINI: R0=descriptor. Runs XWNSET, then XWNWIN. Returns C clear on
+; success; on failure C set and R0=the failing stage. Clobbers R0-R5.
+	.ENABL	LSB
+XWNINI::
+	MOV	R0,-(SP)
+	JSR	PC,XWNSET
+	BCS	90$
+	MOV	(SP),R0
+	JSR	PC,XWNWIN
+90$:
+	MOV	(SP)+,R1
+	RTS	PC
+
+; XWNSET: R0=descriptor. Stages 70 (setup decode) and 75 (resource
+; colors). Afterward the root, colormap, black and white pixels, ID range,
+; and keycode range are in the descriptor and the caller can allocate
+; colors or IDs before XWNWIN. Returns as XWNINI does. Clobbers R0-R5.
+	.ENABL	LSB
+XWNSET::
+	MOV	R0,-(SP)
+	SUB	#40.,SP
+	MOV	R0,R5
+	MOV	XWDSET(R5),R0
+	MOV	XWDSLN(R5),R1
+	MOV	SP,R2
+	CLR	R3
+	CALL	X11SRV
+	XJCS	91$
+	MOV	FDESC(SP),R5
+	MOV	(SP),XWDROT(R5)
+	MOV	2(SP),XWDROT+2(R5)
+	MOV	4(SP),XWDCMP(R5)
+	MOV	6(SP),XWDCMP+2(R5)
+	MOV	8.(SP),XWDWHT(R5)
+	MOV	10.(SP),XWDWHT+2(R5)
+	MOV	12.(SP),XWDBLK(R5)
+	MOV	14.(SP),XWDBLK+2(R5)
+	MOV	16.(SP),XWDIDB(R5)
+	MOV	18.(SP),XWDIDB+2(R5)
+	MOV	20.(SP),XWDIDM(R5)
+	MOV	22.(SP),XWDIDM+2(R5)
+	MOV	#2,XWDIDN(R5)
+	MOV	30.(SP),XWDKMN(R5)
+	MOV	32.(SP),XWDKMX(R5)
+	MOV	24.(SP),XWDSCW(R5)
+	MOV	26.(SP),XWDSCH(R5)
+	MOV	28.(SP),XWDRDP(R5)
+	MOV	8.(SP),XWDSWH(R5)
+	MOV	10.(SP),XWDSWH+2(R5)
+
+; Resource colors. The query block holds the instance and class names.
+	BIT	#XWNNRC,XWDFLG(R5)
+	BEQ	10$
+	JMP	96$
+10$:
+	MOV	R5,R4
+	ADD	#XWDQRY,R4
+	CLR	(R4)
+	CLR	2(R4)
+	MOV	XWDINS(R5),4(R4)
+	MOV	XWDCLS(R5),6(R4)
+	CLR	8.(R4)
+	CLR	10.(R4)
+	MOV	R5,R3
+	ADD	#XWDCFG,R3
+	MOV	R5,R0
+	ADD	#XWDROT,R0
+	MOV	R0,(R3)
+	MOV	R4,2(R3)
+	MOV	R5,R0
+	ADD	#XWDCMP,R0
+	MOV	R0,4(R3)
+	MOV	R5,R0
+	ADD	#XWDBLK,R0
+	MOV	R0,6(R3)
+	MOV	R5,R0
+	ADD	#XWDWHT,R0
+	MOV	R0,8.(R3)
+	MOV	R3,R0
+	MOV	#-1,XWDWHT(R5)		; mark the background: a resource replaces it
+	MOV	#-1,XWDWHT+2(R5)
+	CALL	XRMCLR
+	XJCS	92$
+	MOV	FDESC(SP),R5
+	CMP	XWDWHT(R5),#-1
+	BNE	20$
+	CMP	XWDWHT+2(R5),#-1
+	BNE	20$
+	MOV	XWDSWH(R5),XWDWHT(R5)	; no resource: the server's white again
+	MOV	XWDSWH+2(R5),XWDWHT+2(R5)
+	BR	96$
+20$:
+	BIS	#XWNRBG,XWDFLG(R5)	; a background resource was applied
+	BR	96$
+91$:
+	MOV	#70.,R0
+	BR	95$
+92$:
+	MOV	#75.,R0
+95$:
+	ADD	#42.,SP
+	SEC
+	RTS	PC
+96$:
+	ADD	#42.,SP
+	CLC
+	RTS	PC
+
+; XWNWIN: R0=descriptor, after XWNSET. Stages 50 (font), 80 (IDs, window,
+; GC, properties, protocol), and 90 (map). Returns as XWNINI does.
+	.ENABL	LSB
+XWNWIN::
+	MOV	R0,-(SP)
+	SUB	#40.,SP
+; Open the font, if the caller named one.
+	MOV	FDESC(SP),R5
+	TST	XWDFNM(R5)
+	BEQ	10$
+	MOV	R5,R0
+	ADD	#XWDIDB,R0
+	CALL	XIDALC
+	XJCS	97$
+	MOV	FDESC(SP),R5
+	MOV	R0,XWDFNT(R5)
+	MOV	R1,XWDFNT+2(R5)
+	MOV	R0,(SP)
+	MOV	R1,2(SP)
+	MOV	XWDFNM(R5),4(SP)
+	MOV	XWDFNL(R5),8.(SP)
+	MOV	XWDOBF(R5),R0
+	MOV	SP,R1
+	CLR	R2
+	CALL	XOPENF
+	XSEND
+	XJCS	97$
+10$:
+
+; Allocate the window and GC IDs.
+	MOV	FDESC(SP),R5
+	MOV	R5,R0
+	ADD	#XWDIDB,R0
+	CALL	XIDALC
+	XJCS	93$
+	MOV	FDESC(SP),R5
+	MOV	R0,XWDWIN(R5)
+	MOV	R1,XWDWIN+2(R5)
+	MOV	R5,R0
+	ADD	#XWDIDB,R0
+	CALL	XIDALC
+	XJCS	93$
+	MOV	FDESC(SP),R5
+	MOV	R0,XWDGC(R5)
+	MOV	R1,XWDGC+2(R5)
+
+; CreateWindow: 32-byte parameter block, then background and event mask.
+	MOV	XWDWIN(R5),(SP)
+	MOV	XWDWIN+2(R5),2(SP)
+	MOV	XWDROT(R5),4(SP)
+	MOV	XWDROT+2(R5),6(SP)
+	MOV	XWDX(R5),8.(SP)
+	MOV	XWDY(R5),10.(SP)
+	MOV	XWDW(R5),12.(SP)
+	MOV	XWDH(R5),14.(SP)
+	MOV	XWDBRD(R5),16.(SP)
+	MOV	#1,18.(SP)
+	CLR	20.(SP)
+	CLR	22.(SP)
+	MOV	#XWMMASK,24.(SP)
+	CLR	26.(SP)
+	MOV	SP,R0
+	ADD	#32.,R0
+	MOV	R0,28.(SP)
+	MOV	#2,30.(SP)
+	MOV	XWDWHT(R5),32.(SP)
+	MOV	XWDWHT+2(R5),34.(SP)
+	BIT	#XWNBGP,XWDFLG(R5)
+	BEQ	12$
+	MOV	XWDBGP(R5),32.(SP)
+	MOV	XWDBGP+2(R5),34.(SP)
+12$:
+	MOV	XWDEMK(R5),36.(SP)
+	MOV	XWDEMK+2(R5),38.(SP)
+	MOV	XWDOBF(R5),R0
+	MOV	SP,R1
+	CLR	R2
+	CALL	XCRWIN
+	XSEND
+	XJCS	93$
+
+; CreateGC: foreground is the black pixel. XWNNGC leaves it to the caller.
+	MOV	FDESC(SP),R5
+	BIT	#XWNNGC,XWDFLG(R5)
+	BEQ	14$
+	JMP	35$
+14$:
+	MOV	XWDGC(R5),(SP)
+	MOV	XWDGC+2(R5),2(SP)
+	MOV	XWDWIN(R5),4(SP)
+	MOV	XWDWIN+2(R5),6(SP)
+	MOV	#4.,8.(SP)
+	CLR	10.(SP)
+	MOV	SP,R0
+	ADD	#16.,R0
+	MOV	R0,12.(SP)
+	MOV	#1,14.(SP)
+	MOV	XWDBLK(R5),16.(SP)
+	MOV	XWDBLK+2(R5),18.(SP)
+	MOV	XWDFNT(R5),R0
+	BIS	XWDFNT+2(R5),R0
+	BEQ	20$
+	MOV	#XGCMASK,8.(SP)
+	MOV	#3,14.(SP)
+	MOV	XWDWHT(R5),20.(SP)
+	MOV	XWDWHT+2(R5),22.(SP)
+	MOV	XWDFNT(R5),24.(SP)
+	MOV	XWDFNT+2(R5),26.(SP)
+20$:
+	MOV	XWDOBF(R5),R0
+	MOV	SP,R1
+	CLR	R2
+	CALL	XCRGC
+	XSEND
+	XJCS	93$
+
+; Standard window properties, one request at a time.
+35$:
+	MOV	FDESC(SP),R5
+	MOV	XWDWIN(R5),(SP)
+	MOV	XWDWIN+2(R5),2(SP)
+	MOV	XWDTTL(R5),4(SP)
+	MOV	XWDTLN(R5),6(SP)
+	MOV	XWDCMD(R5),8.(SP)
+	MOV	XWDCLN(R5),10.(SP)
+	MOV	XWDHST(R5),12.(SP)
+	MOV	XWDHLN(R5),14.(SP)
+	MOV	XWDHBP(R5),R0
+	BNE	34$
+	MOV	R5,R0
+	ADD	#XWDHFL,R0
+34$:
+	MOV	R0,16.(SP)
+	CLR	18.(SP)
+	MOV	XWDINS(R5),20.(SP)		; WM_CLASS: instance and class names
+	MOV	XWDCLS(R5),22.(SP)
+30$:
+	MOV	FDESC(SP),R5
+	MOV	XWDOBF(R5),R0
+	MOV	SP,R1
+	CLR	R2
+	CALL	X11WMP
+	TST	R1
+	BEQ	40$
+	XSEND
+	XJCS	93$
+	BR	30$
+
+; WM_DELETE_WINDOW protocol. The atom names are built on the stack from
+; immediate words, since the library has no data. XWINT interns the name.
+40$:
+	MOV	FDESC(SP),R5
+	BIT	#XWNDEL,XWDFLG(R5)
+	BNE	45$
+	JMP	50$
+45$:
+	MOV	#"WM,(SP)
+	MOV	#"_P,2(SP)
+	MOV	#"RO,4(SP)
+	MOV	#"TO,6(SP)
+	MOV	#"CO,8.(SP)
+	MOV	#"LS,10.(SP)
+	MOV	#12.,R0
+	JSR	PC,XWINT
+	XJCS	93$
+	MOV	FDESC(SP),R5
+	MOV	R0,XWDPRO(R5)
+	MOV	R1,XWDPRO+2(R5)
+	MOV	#"WM,(SP)
+	MOV	#"_D,2(SP)
+	MOV	#"EL,4(SP)
+	MOV	#"ET,6(SP)
+	MOV	#"E_,8.(SP)
+	MOV	#"WI,10.(SP)
+	MOV	#"ND,12.(SP)
+	MOV	#"OW,14.(SP)
+	MOV	#16.,R0
+	JSR	PC,XWINT
+	XJCS	93$
+	MOV	FDESC(SP),R5
+	MOV	R0,XWDDEL(R5)
+	MOV	R1,XWDDEL+2(R5)
+	MOV	XWDWIN(R5),24.(SP)
+	MOV	XWDWIN+2(R5),26.(SP)
+	MOV	XWDPRO(R5),28.(SP)
+	MOV	XWDPRO+2(R5),30.(SP)
+	MOV	#XATATM,32.(SP)
+	CLR	34.(SP)
+	MOV	#1,36.(SP)
+	MOV	R5,R0
+	ADD	#XWDDEL,R0
+	MOV	R0,38.(SP)
+	MOV	XWDOBF(R5),R0
+	MOV	SP,R1
+	ADD	#24.,R1
+	CLR	R2
+	CALL	XCHP32
+	XSEND
+	XJCS	93$
+
+; MapWindow, unless the caller maps the window itself (XWNNMP).
+50$:
+	MOV	FDESC(SP),R5
+	BIT	#XWNNMP,XWDFLG(R5)
+	BEQ	55$
+	JMP	96$
+55$:
+	MOV	XWDWIN(R5),(SP)
+	MOV	XWDWIN+2(R5),2(SP)
+	MOV	XWDOBF(R5),R0
+	MOV	SP,R1
+	CLR	R2
+	CALL	XMAPW
+	XSEND
+	XJCS	94$
+	BR	96$
+
+97$:
+	MOV	#50.,R0
+	BR	95$
+93$:
+	MOV	#80.,R0
+	BR	95$
+94$:
+	MOV	#90.,R0
+95$:
+	ADD	#42.,SP
+	SEC
+	RTS	PC
+96$:
+	ADD	#42.,SP
+	CLC
+	RTS	PC
+
+
+; XWINT: intern the name at 2(SP) of the caller's scratch area (the caller
+; stored it there before JSR). R0=name byte count (at most 16). Sends
+; InternAtom, then reads 32-byte packets into the reply buffer until the
+; reply arrives; other packets (events) are skipped, an X error fails.
+; Returns R0=atom low, R1=atom high, C clear; C set on failure.
+	.ENABL	LSB
+XWINT:
+	MOV	R0,20.(SP)
+	MOV	SP,R1
+	ADD	#2,R1
+	MOV	R1,18.(SP)
+	CLR	22.(SP)
+	MOV	FDESC+2(SP),R5
+	MOV	XWDOBF(R5),R0
+	MOV	SP,R1
+	ADD	#18.,R1
+	CLR	R2
+	CALL	XINATM
+	MOV	FDESC+2(SP),R2
+	JSR	PC,@XWDWR(R2)
+	BCS	80$
+10$:
+	MOV	FDESC+2(SP),R5
+	MOV	XWDRBF(R5),R0
+	MOV	#32.,R1
+	JSR	PC,@XWDRD(R5)
+	BCS	80$
+	MOV	FDESC+2(SP),R5
+	MOV	XWDRBF(R5),R0
+	MOVB	(R0),R2
+	BIC	#^C377,R2
+	BEQ	80$
+	CMP	R2,#1
+	BNE	10$
+	ADD	#8.,R0
+	CLR	R1
+	CALL	X11G32
+	CLC
+	BR	90$
+80$:
+	SEC
+90$:
+	RTS	PC
+
+	.END

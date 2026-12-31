@@ -1,0 +1,4 @@
+; vmemrt.mac -- terminal VMEM code with its state in root D-space.
+VMROOT == 1
+VMLEAN == 1
+	.INCLUDE	/VMEM.MAC/

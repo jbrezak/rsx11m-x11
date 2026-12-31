@@ -1,0 +1,1293 @@
+	.TITLE	WRMDCO - RMD Collectors
+	.IDENT	/V01.03/
+
+;+
+; WRMDCORE.MAC - Shared collector logic for WRMD and TESTWRMD
+;
+; Notes:
+; - GET* routines execute in system state when called from WRMD.
+; - TESTWRMD calls the same routines in user mode with mock vectors.
+;-
+	.LIBRARY /LB:[1,1]BQTMAC/
+;
+; MCALL STATEMENTS
+;
+	.MCALL	TTSYM$,HDRDF$,UCBDF$,TCBDF$,DCBDF$,PCBDF$,F11DF$,ACNDF$
+	.MCALL	SCBDF$,EPKDF$
+	.MCALL	RETURN,CALL,PUSH,POP
+
+	TTSYM$
+	HDRDF$
+	UCBDF$
+	TCBDF$	,,SYSDEF		; T.ACN AS A LOCAL SYMBOL: THE STB VALUE IS NOT THIS SYSGEN'S
+	DCBDF$
+	PCBDF$
+	F11DF$
+	ACNDF$
+	SCBDF$	,,SYSDEF		; SCB OFFSETS/BITS AS LOCAL ABSOLUTE SYMBOLS
+	EPKDF$				; ES.LOG (ERROR LOGGING FLAG)
+
+;
+; LOCAL CONSTANTS
+;
+DEVMAX == 48.			; MAX DEVICE INVENTORY RECORDS
+DEVWRD == 16.			; WORDS PER DEVICE RECORD (SEE WD.xxx)
+DEVREC == DEVWRD*2.		; BYTES PER DEVICE RECORD
+;
+; DEVICE RECORD OFFSETS (BYTES).  32-BIT COUNTERS ARE HIGH WORD FIRST.
+; WD.xxx AVOIDS A CLASH WITH THE EXEC DV.xxx SYMBOLS.  json.mac SHARES THEM.
+;
+WD.NAM == 0			; DEVICE NAME (2 ASCII BYTES)
+WD.UNI == 2			; UNIT NUMBER (BYTE)
+WD.STA == 3			; STATE (BYTE, WS.xxx)
+WD.UCB == 4			; UCB ADDRESS (AFTER REDIRECT)
+WD.VAL == 6			; VALID MASK (WV.xxx)
+WD.FRH == 8.			; FREE BLOCKS HIGH
+WD.FRL == 10.			; FREE BLOCKS LOW
+WD.IOH == 12.			; I/O COUNT HIGH      (PHASE 5)
+WD.IOL == 14.			; I/O COUNT LOW
+WD.WCH == 16.			; WORDS TRANSFERRED HIGH
+WD.WCL == 18.			; WORDS TRANSFERRED LOW
+WD.CYH == 20.			; CYLINDERS CROSSED HIGH
+WD.CYL == 22.			; CYLINDERS CROSSED LOW
+WD.ESL == 24.			; SOFT ERROR LIMIT (BYTE)
+WD.ESC == 25.			; SOFT ERROR COUNT (BYTE)
+WD.EHL == 26.			; HARD ERROR LIMIT (BYTE)
+WD.EHC == 27.			; HARD ERROR COUNT (BYTE)
+WD.RDN == 28.			; REDIRECT TARGET DEVICE NAME (2 ASCII BYTES)
+WD.RDU == 30.			; REDIRECT TARGET UNIT NUMBER (BYTE)
+;
+WS.MNT == 1			; STATE: MOUNTED
+WS.DMO == 2			; STATE: DISMOUNTED
+WS.FOR == 3			; STATE: MOUNTED FOREIGN
+WS.OFL == 4			; STATE: OFFLINE
+;
+WV.FRE == 1			; VALID: FREE BLOCKS
+WV.IOC == 2			; VALID: I/O COUNT
+WV.WRD == 4			; VALID: WORD COUNT
+WV.CYL == 10			; VALID: CYLINDER COUNT
+WV.ERR == 20			; VALID: ERROR COUNTS AND LIMITS
+WV.RED == 40			; VALID: REDIRECT TARGET (WD.RDN/WD.RDU)
+CPUCNT == 4.
+INTMAX == 20.
+OUTMAX == 20.
+ACTMAX == 64.
+ACTWRD == 20.			; WORDS PER ACTIVE TASK RECORD (SEE ACTLST BELOW)
+REDMAX == 8.			; MAX U.RED LINKS FOLLOWED (FOLLRD)
+PARWRD == 8.			; WORDS PER PARLST RECORD (SAVPAR)
+PARREC == PARWRD*2.		; BYTES PER PARLST RECORD
+PARRSV == PARREC+6.		; ROOM NEEDED: RECORD + SENTINEL (P.REL WORD)
+
+	.PSECT	CORDAT,RW,D,GBL
+;
+; COMMON AREA SHARED BETWEEN COLLECTION AND JSON FORMATTING
+;
+
+; SYSTEM / POOL / DISK / TASK SNAPSHOT STORAGE
+SYNAM::	.BLKW	4		; SYSTEM NAME (ASCII, 6 CHARS + NUL)
+SYID::	.BLKW	3		; BUILD LEVEL ASCII (4) + NUL
+SYVER::	.BLKB	20.		; "TYPE VERSION" STRING
+	.EVEN
+SYTIME::	.BLKW	2		; CURRENT TIME (LOW,HIGH)
+SYBOOT::	.BLKW	2		; BOOT TIME (LOW,HIGH)
+SYERR::	.BLKW	1		; ERROR SEQUENCE
+SYMEM::	.BLKW	1		; MEMORY SIZE (32-WORD BLOCKS)
+SYTPS::	.BLKW	1		; TICKS PER SECOND
+
+; SYSTEM STATS SNAPSHOT (THE FIGURES ON THE RMD SYSTEM STATISTICS PAGE)
+SSACN::	.BLKW	1		; ACCOUNTING ACTIVE FLAG (0/1)
+SSTSKR::	.BLKW	2		; TOTAL TASKS RUN (HIGH,LOW)
+SSCURT::	.BLKW	1		; CURRENT TASKS
+SSLOGN::	.BLKW	2		; TOTAL LOGONS (HIGH,LOW)
+SSCURU::	.BLKW	1		; CURRENT USERS
+SSSHUF::	.BLKW	2		; SHUFFLER RUNS (HIGH,LOW)
+SSDIR::	.BLKW	2		; DIRECTIVES (HIGH,LOW)
+SSQIO::	.BLKW	2		; QIOS (HIGH,LOW)
+SSCPU::	.BLKW	2		; CPU TICKS (HIGH,LOW)
+SSZCP::	.BLKW	2		; ZERO CPU INTERVALS (HIGH,LOW)
+SSCHK::	.BLKW	2		; CHECKPOINTS (HIGH,LOW)
+SSMUSE::	.BLKW	2		; MEMORY USED (HIGH,LOW)
+SSMTOT::	.BLKW	2		; MEMORY TOTAL (HIGH,LOW)
+SSCUSE::	.BLKW	2		; CHECKPOINT USED (HIGH,LOW)
+SSCTOT::	.BLKW	2		; CHECKPOINT TOTAL (HIGH,LOW)
+SSEND::
+
+POOLB::	.BLKW	1		; EXEC POOL BASE (32-WORD BLOCKS)
+PRIM::	.BLKW	4		; PRIMARY POOL: MAX,TOT,FRAG,SIZE (WORDS; 0 = UNKNOWN)
+ICBP::	.BLKW	4		; ICB POOL: MAX,TOT,FRAG,SIZE
+SPSIZ::	.BLKW	1		; SECONDARY POOL TOTAL (BLOCKS)
+SPFRE::	.BLKW	1		; SECONDARY POOL FREE (BLOCKS)
+
+; DEVICE INVENTORY (DEVWRD WORDS EACH, SEE WD.xxx).  ONE RECORD PER FILES-11
+; UCB (DV.F11 AFTER FOLLOWING U.RED), INCLUDING PSEUDO, OFFLINE, DISMOUNTED
+; AND FOREIGN UNITS.
+DEVS::	.BLKW	DEVMAX*DEVWRD
+DEVEND::
+DEVCNT::	.WORD	0		; RECORDS IN DEVS
+DEVTRC::	.WORD	0		; NON-ZERO: DEVS FULL, LIST INCOMPLETE
+
+TASKS::	.BLKW	CPUCNT*2.	; 4 CPU ACTIVE TASK NAMES (RAD50)
+INCNT::	.BLKW	1
+OUTCNT::	.BLKW	1
+INMEM::	.BLKW	2		; RESIDENT MEMORY (32-WORD UNITS, DWORD)
+OUTMEM::	.BLKW	2		; CHECKPOINTED MEMORY (32-WORD UNITS, DWORD)
+INTSK::	.BLKW	INTMAX*2.	; IN TASK NAME LIST (RAD50)
+OUTSK::	.BLKW	OUTMAX*2.	; OUT TASK NAME LIST (RAD50)
+
+; ACTIVE TASK RECORD (ACTWRD WORDS EACH)
+;  0: NAME RAD50 W1
+;  1: NAME RAD50 W2
+;  2: MAIN PARTITION RAD50 W1
+;  3: MAIN PARTITION RAD50 W2
+;  4: PRIORITY
+;  5: T.STAT
+;  6: T.ST2
+;  7: RANGE START (P.REL)
+;  8: RANGE END   (P.REL+P.SIZE)
+;  9: T.UCB (RAW TI UCB ADDRESS)
+; 10: TI DEVICE NAME (2 ASCII BYTES, 0 = NOT RESOLVED)
+; 11: TI UNIT NUMBER
+; 12: ACCOUNTING VALID (1 = WORDS 13-18 ARE MEASUREMENTS)
+; 13,14: B.CPU   CPU TICKS (HIGH, LOW)
+; 15,16: B.QIO   QIO COUNT (HIGH, LOW)
+; 17,18: B.DIR   DIRECTIVE COUNT (HIGH, LOW)
+; 19: T.TKSZ  TASK LOAD SIZE IN 32-WORD BLOCKS
+ACTCNT::	.BLKW	1
+ACTLST::	.BLKW	ACTMAX*ACTWRD
+
+	.EVEN
+PARLST::	.BLKW	1000.		; PARTITION RECORDS + SENTINEL
+PAREND::
+PARTRC::	.WORD	0		; NON-ZERO: PARLST INCOMPLETE
+
+	.EVEN
+BUFF::	.BLKB	512.
+	.EVEN
+NAME::	.BLKB	32.
+	.EVEN
+LNKLIM::	.WORD	0		; generic linked-list walk safety counter
+SCNDCB:	.WORD	0		; NXTUCB: DCB BEING SCANNED (THE LIST HEAD BEFORE THE FIRST)
+SCNUCB:	.WORD	0		; NXTUCB: NEXT UCB OF THAT DCB
+SCNLFT:	.WORD	0		; NXTUCB: UNITS OF THAT DCB STILL TO VISIT
+CORDND::					; END OF CORDAT (MUST BE <= 160000)
+
+	.PSECT	CODE,RO,I
+	.ENABL	LSB
+;+
+; GETSYS - Capture static identity and timing values.
+;
+; Runs in system state (called under $SWSTK).
+; Output: SYNAM (8 bytes), SYID (6), SYVER (20) and the SY* scalars.
+;         Every string store is bounded by its allocation.
+; Regs  : R0-R3 destroyed.
+;-
+GETSYS::
+	MOV	#SYNAM,R2		;; R2 -> SYSTEM NAME BUFFER
+	MOV	#8.,R0			;; CLEAR ALL 8 BYTES
+10$:	CLRB	(R2)+			;;
+	SOB	R0,10$			;;
+	MOV	SYSNM,R1		;; R1 -> $SYSNM (6 ASCII CHARS)
+	TSTB	@R1			;; NAME PRESENT?
+	BEQ	20$			;; NO - LEAVE BLANK
+	MOV	#SYNAM,R2		;; R2 -> DESTINATION
+	MOV	#6.,R0			;; COPY 6 CHARACTERS
+12$:	MOVB	(R1)+,R3		;; NEXT CHARACTER
+	CMPB	R3,#40			;; BELOW BLANK?
+	BLO	14$			;; YES - NOT PRINTABLE
+	CMPB	R3,#177			;; ABOVE DEL?
+	BLO	16$			;; NO - PRINTABLE
+14$:	MOVB	#'.,R3			;; SUBSTITUTE A PERIOD
+16$:	MOVB	R3,(R2)+		;; STORE CHARACTER
+	SOB	R0,12$			;;
+
+20$:	MOV	SYTYP,R1		;; R1 -> $SYTYP (12 CHAR TYPE STRING)
+	MOV	#SYVER,R2		;; R2 -> VERSION STRING BUFFER
+	MOV	#12.,R0			;; COPY 12 CHARACTERS
+22$:	MOVB	(R1)+,(R2)+		;;
+	SOB	R0,22$			;;
+	MOVB	#' ,(R2)+		;; BLANK SEPARATOR
+	MOV	VERSN,R1		;; R1 -> $VERSN (4 CHARACTERS)
+	MOV	#4.,R0			;;
+24$:	MOVB	(R1)+,(R2)+		;;
+	SOB	R0,24$			;;
+	CLRB	(R2)			;; NUL TERMINATE (18 BYTES MAX OF 20)
+
+	MOV	SYSID,R1		;; R1 -> $SYSID (BUILD LEVEL)
+	MOV	#SYID,R2		;;
+	MOV	#4.,R0			;; 4 CHARACTERS
+25$:	MOVB	(R1)+,(R2)+		;;
+	SOB	R0,25$			;;
+	CLRB	(R2)			;; NUL TERMINATE (5 BYTES OF 6)
+
+	MOV	@ABTIME,SYTIME		;; CURRENT TIME (LOW,HIGH)
+	MOV	@ABTIM2,SYTIME+2	;;
+	MOV	@BTTIM,SYBOOT		;; BOOT TIME (LOW,HIGH)
+	MOV	@BTTM2,SYBOOT+2		;;
+	MOV	@ERRSQ,SYERR		;; ERROR LOG SEQUENCE NUMBER
+	MOV	@SYSIZ,SYMEM		;; MEMORY SIZE (32-WORD BLOCKS)
+	MOV	@TKPS,SYTPS		;; CLOCK TICKS PER SECOND
+	RETURN				;;
+
+	.ENABL	LSB
+;+
+; PTALLY - Tally one pool free-list chain into a 3-word destination.
+;
+; Input : R0 = destination triple: MAX,TOTAL,FRAG
+;         R4 = head of free-list chain (0 = empty)
+; Regs  : R4 destroyed.  Walk is unbounded: the Exec pool lists are
+;         Exec-owned and are stable while in system state.
+;-
+PTALLY::
+	CLR	(R0)+			;; MAX = 0
+	CLR	(R0)+			;; TOTAL = 0
+	CLR	(R0)+			;; FRAGMENTS = 0
+	SUB	#6.,R0			;; R0 -> TRIPLE AGAIN
+	TST	R4			;; EMPTY LIST?
+	BEQ	30$			;; YES
+20$:	MOV	(R4),R4			;; R4 -> NEXT FREE BLOCK
+	BEQ	30$			;; END OF CHAIN
+	CMP	2(R4),(R0)		;; BLOCK LARGER THAN MAX SO FAR?
+	BLOS	25$			;; NO
+	MOV	2(R4),(R0)		;; NEW MAXIMUM
+25$:	ADD	2(R4),2(R0)		;; ADD BLOCK SIZE TO TOTAL
+	INC	4(R0)			;; COUNT ONE FRAGMENT
+	BR	20$			;;
+30$:	RETURN				;;
+
+	.ENABL	LSB
+;+
+; GETPOL - Gather pool statistics.
+;
+; Runs in system state.  Output: POOLB, PRIM, ICBP, SPSIZ, SPFRE.
+; Regs  : R0,R1,R4 destroyed.
+;-
+GETPOL::
+	MOV	@SYSIZ,SYMEM		;; MEMORY SIZE (32-WORD BLOCKS)
+
+	MOV	POOL,R1			;; R1 = ADDRESS OF POOL START
+	ASH	#-6.,R1			;; CONVERT TO 32-WORD BLOCK NUMBER
+	BIC	#^C<1777>,R1		;; KEEP 10 BITS
+	.IF	DF,R$$MPL
+	BIT	#F2.DAS,@FMASK2		;; SEPARATE KERNEL DATA SPACE?
+	BEQ	10$			;; NO
+	ADD	@SCMOF,R1		;; ADD SECONDARY-CODE OFFSET
+	SUB	#200.,R1		;; LESS THE 4K WORDS OF CODE
+10$:
+	.ENDC
+	MOV	R1,POOLB		;; SAVE POOL BASE BLOCK
+
+	MOV	#PRIM,R0		;; PRIMARY POOL TRIPLE
+	MOV	CRAVL,R4		;; R4 -> $CRAVL FREE LIST HEAD
+	CALL	PTALLY			;; TALLY MAX/TOTAL/FRAG
+	ASR	PRIM			;; BYTES -> WORDS SCALING
+	ASR	PRIM+2			;;
+	CLR	PRIM+6			;; SIZE UNKNOWN UNTIL PROVEN ($SYTOP-$POOL)
+	MOV	@EXSIZ,R1		;; R1 = LAST ADDRESS IN EXEC
+	SUB	POOL,R1			;; LESS POOL START = POOL SIZE IN BYTES
+	BLOS	5$			;; NOT PLAUSIBLE: LEAVE UNKNOWN
+	CLC				;;
+	ROR	R1			;; BYTES -> WORDS (UNSIGNED)
+	MOV	R1,PRIM+6		;;
+5$:
+
+	MOV	#ICBP,R0		;; ICB POOL TRIPLE
+	CLR	(R0)+			;; ASSUME NO ICB POOL
+	CLR	(R0)+			;;
+	CLR	(R0)+			;;
+	CLR	(R0)+			;; SIZE
+	BIT	#F6.ICP,@FMSK6		;; ICB POOL IN USE AS BACKUP?
+	BEQ	20$			;; NO
+	MOV	#ICBP,R0		;;
+	MOV	ICAVL,R4		;; R4 -> $ICAVL FREE LIST HEAD
+	CALL	PTALLY			;;
+	ASR	ICBP			;;
+	ASR	ICBP+2			;;
+	;; ICB POOL SIZE IS $ICTOP-$ICBEG BUT NEITHER IS IN THE EXEC STB, SO
+	;; ICBP+6 (SIZE) STAYS 0 = UNKNOWN AND THE UI FALLS BACK TO FRAGMENTATION
+
+20$:	CLR	SPSIZ			;; ASSUME NO SECONDARY POOL
+	CLR	SPFRE			;;
+	.IF	DF,R$$MPL
+	BIT	#F2.POL,@FMASK2		;; SECONDARY POOL PRESENT?
+	BEQ	30$			;; NO
+	MOV	@SECPB,SPSIZ		;; TOTAL SECONDARY POOL BLOCKS
+	MOV	@SECFR,SPFRE		;; FREE SECONDARY POOL BLOCKS
+	.ENDC
+30$:	RETURN				;;
+
+	.ENABL	LSB
+;+
+; SUMPAR - Sum total main-partition space and used subpartition space.
+;
+; Input : R5 = head of main partition chain (PARHD/CFLPT style)
+; Output: R0 = used low,  R3 = used high
+;         R1 = total low, R2 = total high
+; Bound : LNKLIM (4096) stops a corrupt or cyclic chain.
+; Regs  : R4,R5 destroyed.
+;-
+SUMPAR::
+	CLR	R0			;; USED LOW
+	CLR	R1			;; TOTAL LOW
+	CLR	R2			;; TOTAL HIGH
+	CLR	R3			;; USED HIGH
+	MOV	#4096.,LNKLIM		;; HARD STOP FOR CYCLIC CHAINS
+10$:	TST	R5			;; END OF MAIN PARTITIONS?
+	BEQ	40$			;; YES
+	DEC	LNKLIM			;; WALK BUDGET LEFT?
+	BEQ	40$			;; NO - STOP
+	ADD	P.SIZE(R5),R1		;; ADD MAIN PARTITION SIZE
+	ADC	R2			;;
+	MOV	P.SUB(R5),R4		;; R4 -> FIRST SUBPARTITION
+20$:	TST	R4			;; ANY (MORE) SUBPARTITIONS?
+	BEQ	30$			;; NO
+	DEC	LNKLIM			;; WALK BUDGET LEFT?
+	BEQ	30$			;; NO - STOP THIS CHAIN
+	ADD	P.SIZE(R4),R0		;; ADD SUBPARTITION SIZE TO USED
+	ADC	R3			;;
+	MOV	P.SUB(R4),R4		;; NEXT SUBPARTITION
+	BNE	20$			;;
+30$:	MOV	P.LNK(R5),R5		;; NEXT MAIN PARTITION
+	BR	10$			;;
+40$:	RETURN				;;
+
+;+
+; Mapped-read helpers for the kernel D APR5 window (virtual 120000).
+;
+; The APR is addressed directly as KDSAR5, the kernel D-space APR that maps
+; data at 120000 (tstwrmd.mac: a mock word). Do not use the STB's KDSAR5:
+; that is an index (4), not an address. Restore the window before code
+; runs, so read the fields into registers first and store them afterwards:
+;   MAP5$   BIAS,SAVE   save the current mapping in SAVE, map BIAS
+;   REMAP5$ BIAS        map BIAS again (mapping already saved)
+;   UNMAP5$ SAVE        restore the saved mapping
+; SAVE may be a register or -(SP)/(SP)+.  No CALLs, no stack use that
+; depends on the window, no APR5-resident data between MAP5$ and UNMAP5$.
+;-
+	.MACRO	MAP5$	BIAS,SAVE
+	MOV	@#KDSAR5,SAVE		;; SAVE CURRENT KERNEL D APR5 MAPPING
+	MOV	BIAS,@#KDSAR5		;; MAP THE BIAS AT 120000 IN D SPACE
+	.ENDM	MAP5$
+	.MACRO	REMAP5$	BIAS
+	MOV	BIAS,@#KDSAR5		;; MAP THE BIAS AT 120000 IN D SPACE
+	.ENDM	REMAP5$
+	.MACRO	UNMAP5$	SAVE
+	MOV	SAVE,@#KDSAR5		;; RESTORE THE SAVED KERNEL D APR5
+	.ENDM	UNMAP5$
+
+	.ENABL	LSB
+;+
+; GETSTS - Gather the system statistics snapshot (as shown by RMD).
+;
+; Runs in system state.  Output: SS* words (cleared first), SSACN.
+; The accounting block (SAB) counters are read through KISAR5: map, load
+; into R0/R1, restore, THEN store.
+; Regs  : R0-R5 destroyed.
+;-
+GETSTS::
+	MOV	#SSACN,R0		;; R0 -> START OF SNAPSHOT AREA
+	MOV	#<<SSEND-SSACN>/2>,R1	;; R1 = WORDS TO CLEAR
+5$:	CLR	(R0)+			;;
+	SOB	R1,5$			;;
+
+	MOV	@ACTHD,R0		;; R0 -> NULL/ACTIVE TCB LIST HEAD
+	MOV	#4096.,R1		;; HARD STOP FOR CYCLIC CHAINS
+	TST	R0			;; EMPTY?
+	BEQ	15$			;;
+10$:	INC	SSCURT			;; COUNT ONE ACTIVE TASK
+	DEC	R1			;; WALK BUDGET LEFT?
+	BEQ	15$			;; NO - STOP
+	MOV	T.ACTL(R0),R0		;; NEXT ACTIVE TCB
+	BNE	10$			;;
+
+15$:	BIT	#F2.ACN,@FMASK2		;; ACCOUNTING SUPPORTED?
+	BNE	16$			;; YES
+	JMP	70$			;; NO - SKIP SAB COUNTERS
+16$:	MOV	@.SABPT,R4		;; R4 = SAB KISAR5 BIAS (OR ADDRESS)
+	BNE	17$			;; PRESENT
+	JMP	70$			;; NO ACCOUNTING BLOCK
+17$:
+	INC	SSACN			;; REPORT ACCOUNTING ACTIVE
+
+	TST	EXEVEC			;; EXECUTIVE VECTOR TRANSLATED?
+	BNE	18$			;; VECTOR TABLE ACTIVE
+	JMP	50$			;; TEST BUILD USES DIRECT ADDRESSES
+18$:
+	MAP5$	R4,R5			;; R5 = SAVED MAPPING, MAP SAB
+	MOV	120000+B.TAS,R0		;; TOTAL TASKS RUN (2 WORDS)
+	MOV	120000+B.TAS+2,R1	;;
+	UNMAP5$	R5			;; RESTORE BEFORE STORING
+	MOV	R0,SSTSKR		;;
+	MOV	R1,SSTSKR+2		;;
+
+	REMAP5$	R4			;;
+	MOV	120000+B.ULT,R0		;; TOTAL LOGONS (2 WORDS)
+	MOV	120000+B.ULT+2,R1	;;
+	UNMAP5$	R5			;;
+	MOV	R0,SSLOGN		;;
+	MOV	R1,SSLOGN+2		;;
+
+	REMAP5$	R4			;;
+	MOV	120000+B.ULO,R0		;; CURRENT USERS
+	UNMAP5$	R5			;;
+	MOV	R0,SSCURU		;;
+
+	REMAP5$	R4			;;
+	MOV	120000+B.SHF,R0		;; SHUFFLER RUNS (2 WORDS)
+	MOV	120000+B.SHF+2,R1	;;
+	UNMAP5$	R5			;;
+	MOV	R0,SSSHUF		;;
+	MOV	R1,SSSHUF+2		;;
+
+	REMAP5$	R4			;;
+	MOV	120000+B.DIR,R0		;; DIRECTIVES (2 WORDS)
+	MOV	120000+B.DIR+2,R1	;;
+	UNMAP5$	R5			;;
+	MOV	R0,SSDIR		;;
+	MOV	R1,SSDIR+2		;;
+
+	REMAP5$	R4			;;
+	MOV	120000+B.QIO,R0		;; QIOS (2 WORDS)
+	MOV	120000+B.QIO+2,R1	;;
+	UNMAP5$	R5			;;
+	MOV	R0,SSQIO		;;
+	MOV	R1,SSQIO+2		;;
+
+	REMAP5$	R4			;;
+	MOV	120000+B.CPU,R0		;; CPU TICKS (2 WORDS)
+	MOV	120000+B.CPU+2,R1	;;
+	UNMAP5$	R5			;;
+	MOV	R0,SSCPU		;;
+	MOV	R1,SSCPU+2		;;
+
+	REMAP5$	R4			;;
+	MOV	120000+B.RND,R0		;; ZERO-CPU INTERVALS (2 WORDS)
+	MOV	120000+B.RND+2,R1	;;
+	UNMAP5$	R5			;;
+	MOV	R0,SSZCP		;;
+	MOV	R1,SSZCP+2		;;
+
+	REMAP5$	R4			;;
+	MOV	120000+B.CKP,R0		;; CHECKPOINTS (2 WORDS)
+	MOV	120000+B.CKP+2,R1	;;
+	UNMAP5$	R5			;;
+	MOV	R0,SSCHK		;;
+	MOV	R1,SSCHK+2		;;
+	BR	70$			;;
+
+50$:	MOV	B.TAS(R4),SSTSKR	;; UNMAPPED (TEST) - DIRECT REFERENCES
+	MOV	B.TAS+2(R4),SSTSKR+2	;;
+	MOV	B.ULT(R4),SSLOGN	;;
+	MOV	B.ULT+2(R4),SSLOGN+2	;;
+	MOV	B.ULO(R4),SSCURU	;;
+	MOV	B.SHF(R4),SSSHUF	;;
+	MOV	B.SHF+2(R4),SSSHUF+2	;;
+	MOV	B.DIR(R4),SSDIR		;;
+	MOV	B.DIR+2(R4),SSDIR+2	;;
+	MOV	B.QIO(R4),SSQIO		;;
+	MOV	B.QIO+2(R4),SSQIO+2	;;
+	MOV	B.CPU(R4),SSCPU		;;
+	MOV	B.CPU+2(R4),SSCPU+2	;;
+	MOV	B.RND(R4),SSZCP		;;
+	MOV	B.RND+2(R4),SSZCP+2	;;
+	MOV	B.CKP(R4),SSCHK		;;
+	MOV	B.CKP+2(R4),SSCHK+2	;;
+
+70$:						;; (SYSTEM POOL TOTALS DERIVE FROM PRIM/ICBP IN THE BROWSER)
+	MOV	@PARHD,R5		;; R5 -> MAIN PARTITION LIST HEAD
+	CALL	SUMPAR			;; SUM MEMORY USE
+	MOV	R3,SSMUSE		;; MEMORY USED (HIGH,LOW)
+	MOV	R0,SSMUSE+2		;;
+	MOV	R2,SSMTOT		;; MEMORY TOTAL (HIGH,LOW)
+	MOV	R1,SSMTOT+2		;;
+
+	MOV	@CFLPT,R5		;; R5 -> CHECKPOINT FILE PARTITIONS
+	BEQ	90$			;; NONE
+	CALL	SUMPAR			;;
+	MOV	R3,SSCUSE		;; CHECKPOINT USED (HIGH,LOW)
+	MOV	R0,SSCUSE+2		;;
+	MOV	R2,SSCTOT		;; CHECKPOINT TOTAL (HIGH,LOW)
+	MOV	R1,SSCTOT+2		;;
+90$:	RETURN				;;
+
+	.ENABL	LSB
+;+
+; RUNABL - could this task run now?
+;
+; The rule comes from the task status words (RSX-11M-PLUS Internals, "The
+; System Data Base", table 2-1: the T.STAT bits are blocking bits and must
+; all be clear for the Executive to switch to the task) and from the AST and
+; wait-for semantics of the Executive Reference Manual:
+;   1. a blocking bit in T.STAT other than TS.RUN: not runnable
+;   2. an AST is queued and the task can take it (not in an AST, ASTs not
+;      disabled): runnable
+;   3. stopped or suspended: not runnable
+;   4. not in wait-for: runnable
+;   5. in wait-for: runnable only if an event flag it waits for is set.
+;      The mask and the address of the flag word are in the TCB when F2.STP
+;      is set in $FMASK2; if the flags are in the task header instead, the
+;      task is reported as not runnable.
+; No check is made that the task may run on this CPU (multiprocessor run
+; masks are not examined).
+; Input : R0 = TCB address
+; Output: CC = runnable, CS = not runnable
+; Regs  : R1 destroyed, all others preserved.
+;-
+RUNABL::
+	BIT	#^C<TS.RUN>,T.STAT(R0)	;; ANY BLOCKING BIT?
+	BNE	40$			;; YES - NOT RUNNABLE
+	MOV	T.ST2(R0),R1		;; STATE BITS
+	TST	T.ASTL(R0)		;; AST QUEUED?
+	BEQ	10$			;; NO
+	BIT	#T2.AST!T2.DST,R1	;; CAN THE TASK TAKE IT NOW?
+	BEQ	30$			;; YES - RUNNABLE
+10$:	BIT	#T2.STP!T2.SPN,R1	;; STOPPED OR SUSPENDED?
+	BNE	40$			;; YES - NOT RUNNABLE
+	BIT	#T2.WFR,R1		;; WAITING FOR EVENT FLAGS?
+	BEQ	30$			;; NO - RUNNABLE
+	BIT	#F2.STP,@FMASK2	;; FLAG MASK IN THE TCB?
+	BEQ	40$			;; NO - NOT RUNNABLE
+	BIT	T.EFLM(R0),@T.EFLM+2(R0) ;; ANY FLAG THE TASK WAITS FOR SET?
+	BEQ	40$			;; NO - NOT RUNNABLE
+30$:	CLC				;; RUNNABLE
+	RETURN				;;
+40$:	SEC				;; NOT RUNNABLE
+	RETURN				;;
+
+	.ENABL	LSB
+;+
+; GETTSK - Gather active CPU tasks, tallies, memory totals, and task lists.
+;
+; Runs in system state.
+; Output: TASKS (CPUCNT entries of 2 words), INCNT/OUTCNT, INMEM/OUTMEM,
+;         INTSK/OUTSK (name lists), ACTCNT/ACTLST (ACTWRD-word records).
+; Bounds: every append tests its index against the array size before
+;         storing (INTMAX, OUTMAX, ACTMAX); LNKLIM stops a cyclic TCB
+;         chain.
+; Regs  : R0-R5 destroyed.
+;-
+GETTSK::
+	MOV	#TASKS,R5		;; CLEAR THE CPU TASK NAME TABLE
+	MOV	#CPUCNT*2.,R0		;;
+10$:	CLR	(R5)+			;;
+	SOB	R0,10$			;;
+
+	CLR	INCNT			;; RESET ALL TALLIES
+	CLR	OUTCNT			;;
+	CLR	INMEM			;;
+	CLR	INMEM+2			;;
+	CLR	OUTMEM			;;
+	CLR	OUTMEM+2		;;
+	CLR	ACTCNT			;;
+
+	MOV	#INTSK,R5		;; CLEAR IN-MEMORY TASK NAME LIST
+	MOV	#INTMAX*2.,R0		;;
+12$:	CLR	(R5)+			;;
+	SOB	R0,12$			;;
+	MOV	#OUTSK,R5		;; CLEAR OUT-OF-MEMORY TASK NAME LIST
+	MOV	#OUTMAX*2.,R0		;;
+14$:	CLR	(R5)+			;;
+	SOB	R0,14$			;;
+
+	MOV	#ACTLST,R5		;; CLEAR THE ACTIVE TASK RECORDS
+	MOV	#ACTMAX*ACTWRD,R0	;;
+16$:	CLR	(R5)+			;;
+	SOB	R0,16$			;;
+	MOV	#4096.,LNKLIM		;; HARD STOP FOR CYCLIC TASK CHAINS
+
+	MOV	#TASKS,R5		;; R5 -> NEXT CPU TASK NAME SLOT
+; THE TASK THAT RUNS NEXT (ONE CPU IS REPORTED, ALSO ON A MULTIPROCESSOR SYSTEM)
+	.IF	DF,R$$MPL
+	MOV	@RQSCH,R0		;; RESCHEDULE REQUEST (VIA $RQSCH)
+	MOV	(R0),R0			;;
+	.IFF
+	MOV	$RQSCH,R0		;;
+	.ENDC
+	BNE	22$			;; A REQUEST EXISTS
+	MOV	@TKTCB,R0		;; NONE - START AT OUR OWN TCB
+22$:	CMP	R0,@TKTCB		;; LOOKING AT OURSELVES?
+	BEQ	24$			;; YES - SKIP TO THE NEXT TASK
+23$:	CALL	RUNABL			;; RUN ELIGIBILITY
+	BCC	26$			;; RUNNABLE
+24$:	MOV	T.ACTL(R0),R0		;; NEXT ACTIVE TASK
+	BNE	23$			;;
+	MOV	#-1,(R5)+		;; NONE RUNNABLE - MARK CPU IDLE
+	CLR	(R5)+			;;
+	BR	50$			;;
+26$:	MOV	T.NAM(R0),(R5)+	;; RECORD THE TASK NAME (2 WORDS)
+	MOV	T.NAM+2(R0),(R5)+	;;
+	BR	50$			;;
+
+; TASK DIRECTORY WALK.  $TSKHD holds the address of the list head, so
+; "MOV @TSKHD,R1" loads the first TCB.
+; The null TCB at the end of the list has T.TCBL == 0 and stops the walk.
+50$:	MOV	@TSKHD,R1		;; R1 -> FIRST TCB
+	CLR	R4			;; R4 = INTSK BYTE OFFSET
+	CLR	R5			;; R5 = OUTSK BYTE OFFSET
+	MOV	#ACTLST,R0		;; R0 -> NEXT ACTIVE TASK RECORD
+
+60$:	TST	R1			;; END OF LIST?
+	BEQ	95$			;;
+	DEC	LNKLIM			;; WALK BUDGET LEFT?
+	BEQ	95$			;; NO - STOP
+	TST	T.TCBL(R1)		;; NULL TCB (END OF DIRECTORY)?
+	BEQ	95$			;; YES
+	MOV	T.PCB(R1),R2		;; R2 -> TASK REGION PCB
+	BIT	#TS.EXE,T.STAT(R1)	;; TASK NOT ACTIVE (EXECUTABLE)?
+	BNE	90$			;; NOT ACTIVE - SKIP
+	CMP	R1,@LDRPT		;; LOADER TASK?
+	BEQ	80$			;; YES - LISTED BUT NOT COUNTED
+	.IF	DF,R$$MPL
+	BIT	#PS.OUT,P.STAT(R2)	;; PARTITION CHECKPOINTED OUT?
+	.IFF
+	BIT	#TS.OUT,T.STAT(R1)	;; TASK CHECKPOINTED OUT?
+	.ENDC
+	BNE	75$			;; YES
+
+	INC	INCNT			;; COUNT AN IN-MEMORY TASK
+	ADD	P.SIZE(R2),INMEM	;; ADD ITS SIZE (32-BIT SUM)
+	ADC	INMEM+2			;;
+	CMP	R4,#INTMAX*4.		;; INTSK FULL?
+	BHIS	80$			;; YES - DO NOT STORE
+	MOV	T.NAM(R1),INTSK(R4)	;; STORE TASK NAME (2 WORDS)
+	MOV	T.NAM+2(R1),INTSK+2(R4)	;;
+	ADD	#4.,R4			;; NEXT INTSK SLOT
+	BR	80$			;;
+
+75$:	INC	OUTCNT			;; COUNT A CHECKPOINTED TASK
+	ADD	P.SIZE(R2),OUTMEM	;; ADD ITS SIZE (32-BIT SUM)
+	ADC	OUTMEM+2		;;
+	CMP	R5,#OUTMAX*4.		;; OUTSK FULL?
+	BHIS	90$			;; YES - DO NOT STORE
+	MOV	T.NAM(R1),OUTSK(R5)	;; STORE TASK NAME (2 WORDS)
+	MOV	T.NAM+2(R1),OUTSK+2(R5)	;;
+	ADD	#4.,R5			;; NEXT OUTSK SLOT
+	BR	90$			;;
+
+80$:	CMP	ACTCNT,#ACTMAX		;; ACTLST FULL?
+	BHIS	90$			;; YES - DO NOT STORE
+	MOV	T.NAM(R1),(R0)+		;; ACTIVE RECORD WORDS 0,1: TASK NAME
+	MOV	T.NAM+2(R1),(R0)+	;;
+	MOV	P.MAIN(R2),R3		;; REPORT TASK UNDER ITS MAIN PARTITION
+	BEQ	81$			;; NO MAIN PARTITION
+	CMP	R3,R2			;; PARTITION IS ITS OWN MAIN?
+	BEQ	81$			;; YES
+	BIT	#1,R3			;; ODD VALUE IS NOT A PCB ADDRESS
+	BNE	81$			;;
+	MOV	P.NAM(R3),(R0)+		;; WORDS 2,3: MAIN PARTITION NAME
+	MOV	P.NAM+2(R3),(R0)+	;;
+	BR	82$			;;
+81$:	MOV	P.NAM(R2),(R0)+		;; WORDS 2,3: OWN PARTITION NAME
+	MOV	P.NAM+2(R2),(R0)+	;;
+82$:
+	CLR	R3			;; WORD 4: PRIORITY
+	MOVB	T.PRI(R1),R3		;;
+	BIC	#^C<377>,R3		;; (UNSIGNED BYTE)
+	MOV	R3,(R0)+		;;
+	MOV	T.STAT(R1),(R0)+	;; WORD 5: T.STAT
+	MOV	T.ST2(R1),(R0)+		;; WORD 6: T.ST2
+	MOV	P.REL(R2),(R0)+		;; WORD 7: RANGE START (P.REL)
+	MOV	P.REL(R2),R3		;; WORD 8: RANGE END
+	ADD	P.SIZE(R2),R3		;;   = P.REL + P.SIZE
+	MOV	R3,(R0)+		;;
+	MOV	T.UCB(R1),(R0)+		;; WORD 9: TI: UCB
+	CALL	GETTIN			;; WORDS 10,11: TI DEVICE NAME AND UNIT
+	CALL	GETTAC			;; WORDS 12-18: ACCOUNTING VALID FLAG, CPU/QIO/DIR
+	MOV	T.TKSZ(R1),(R0)+	;; WORD 19: TASK SIZE (32-WORD BLOCKS)
+	INC	ACTCNT			;; ONE MORE ACTIVE RECORD
+
+90$:	MOV	T.TCBL(R1),R1		;; R1 -> NEXT TCB
+	BR	60$			;;
+95$:	RETURN				;;
+
+	.ENABL	LSB
+;+
+; RDTAB$ - Read the TAB counters through base register R3 onto the stack.
+; The type byte is checked first; NOTAB is taken (nothing pushed) when the
+; block is not a task accounting block.  Pushes (in this order) DIR low,
+; high, QIO low, high, CPU low, high, so they pop as CPU H,L QIO H,L DIR H,L.
+; Only registers and the system stack are touched (may run under MAP5$).
+;-
+	.MACRO	RDTAB$	NOTAB
+	CMPB	#BT.TAB,B.TYP(R3)	;; IS IT A TASK ACCOUNTING BLOCK?
+	BNE	NOTAB			;; NO (OTHER BLOCK TYPE)
+	MOV	B.DIR(R3),-(SP)		;; DIRECTIVES, LOW ...
+	MOV	B.DIR+2(R3),-(SP)	;; ... HIGH
+	MOV	B.QIO(R3),-(SP)		;; QIOS
+	MOV	B.QIO+2(R3),-(SP)	;;
+	MOV	B.CPU(R3),-(SP)		;; CPU TICKS
+	MOV	B.CPU+2(R3),-(SP)	;;
+	.ENDM	RDTAB$
+
+;+
+; GETTAC - Copy a task's accounting counters (TAB) into its ACTLST record.
+;
+; Runs in system state.  T.ACN is a KISAR5/6 bias (32-word block number) of
+; the accounting block, 0 when the task has none.  Words 12-18 are always
+; written: the valid word is 0 unless the block is a TAB.  In the test build
+; (EXEVEC == 0) T.ACN is a direct address.
+; Input : R0 -> record word 12, R1 -> TCB
+; Output: R0 advanced past word 18
+; Regs  : R3 destroyed; R1,R2,R4,R5 preserved.  KISAR5 restored.
+;-
+GETTAC::
+	CLR	(R0)+			;; WORD 12: NOT VALID
+	CLR	(R0)+			;; WORDS 13-18: COUNTERS
+	CLR	(R0)+			;;
+	CLR	(R0)+			;;
+	CLR	(R0)+			;;
+	CLR	(R0)+			;;
+	CLR	(R0)+			;;
+	MOV	T.ACN(R1),R3		;; R3 = ACCOUNTING BLOCK BIAS
+	BEQ	90$			;; TASK HAS NO ACCOUNTING BLOCK
+	MOV	R2,-(SP)		;; SAVE R2 (SAVED-MAPPING REGISTER)
+	TST	EXEVEC			;; EXECUTIVE VECTOR TRANSLATED?
+	BEQ	20$			;; NO - DIRECT ADDRESS (TEST BUILD)
+	MAP5$	R3,R2			;; R2 = SAVED MAPPING, MAP THE BLOCK
+	MOV	#120000,R3		;; R3 -> BLOCK THROUGH THE WINDOW
+	RDTAB$	10$			;; PUSH THE COUNTERS (NOT A TAB: 10$)
+	UNMAP5$	R2			;; RESTORE BEFORE ANYTHING ELSE
+	BR	60$			;;
+10$:	UNMAP5$	R2			;; NOT A TAB: RESTORE, NO DATA
+	BR	85$			;;
+20$:	RDTAB$	85$			;; TEST: R3 IS THE ADDRESS
+60$:	SUB	#12.,R0			;; BACK TO WORD 13
+	MOV	(SP)+,(R0)+		;; CPU HIGH, LOW
+	MOV	(SP)+,(R0)+		;;
+	MOV	(SP)+,(R0)+		;; QIO HIGH, LOW
+	MOV	(SP)+,(R0)+		;;
+	MOV	(SP)+,(R0)+		;; DIR HIGH, LOW
+	MOV	(SP)+,(R0)+		;;
+	MOV	#1,-14.(R0)		;; WORD 12: COUNTERS ARE MEASUREMENTS
+85$:	MOV	(SP)+,R2		;; RESTORE R2
+90$:	RETURN				;;
+
+	.ENABL	LSB
+;+
+; GETTIN - Resolve a task's TI: to a device name and unit.
+;
+; Runs in system state.  T.UCB is an ordinary kernel pointer; the device name
+; is D.NAM of the UCB's DCB and the unit is U.UNIT (RSX units are octal:
+; TT21 is unit 17.).  Stores two words at (R0): name, unit; 0,0 when T.UCB
+; is zero/odd or the UCB has no DCB.  Fail closed: nothing else is read.
+; Input : R0 -> record words 10,11, R1 -> TCB
+; Output: R0 advanced past the two words; R1 preserved
+; Regs  : R3 destroyed; R2 preserved.  Unit = (UCB-D.UCB)/D.UCBL+D.UNIT
+;         by bounded subtraction (no EIS dependence)
+;-
+GETTIN::
+	CLR	(R0)+			;; WORD 10: NAME = NONE
+	CLR	(R0)+			;; WORD 11: UNIT = NONE
+	MOV	T.UCB(R1),R3		;; R3 -> TI UCB
+	BEQ	90$			;; NO TERMINAL
+	BIT	#1,R3			;; ODD IS NOT AN ADDRESS
+	BNE	90$			;;
+	MOV	R2,-(SP)		;; SAVE R2 (CALLER'S LIVE POINTER)
+	MOV	R3,-(SP)		;; SAVE UCB ADDRESS
+	MOV	U.DCB(R3),R3		;; R3 -> DCB
+	BEQ	80$			;; NO DCB
+	BIT	#1,R3			;;
+	BNE	80$			;;
+	MOV	(SP),R2			;; R2 = UCB ADDRESS
+	SUB	D.UCB(R3),R2		;; R2 = OFFSET FROM FIRST UCB
+	BLO	80$			;; UCB BELOW ITS DCB'S ARRAY
+	MOV	D.NAM(R3),-4(R0)	;; DEVICE NAME (2 ASCII CHARACTERS)
+	MOV	D.UNIT(R3),(SP)		;; REPLACE SAVED UCB WITH LOW UNIT
+	MOV	D.UCBL(R3),R3		;; R3 = UCB LENGTH
+	BEQ	75$			;; NO LENGTH: CANNOT INDEX
+10$:	CMP	R2,R3			;; RELATIVE UNIT = OFFSET / LENGTH
+	BLO	20$			;; DONE
+	SUB	R3,R2			;;
+	INC	-2(R0)			;; COUNT
+	CMP	-2(R0),#256.		;; BOUND THE LOOP (MALFORMED DCB)
+	BLO	10$			;;
+	BR	75$			;;
+20$:	ADD	(SP),-2(R0)		;; ADD LOW UNIT: ABSOLUTE UNIT
+	BIC	#177400,-2(R0)		;; UNIT IS 0-377
+	BR	85$			;;
+75$:	CLR	-2(R0)			;; UNIT UNKNOWN
+	BR	85$			;;
+80$:	CLR	-4(R0)			;; NO USABLE DCB: NAME UNRESOLVED
+	CLR	-2(R0)			;;
+85$:	TST	(SP)+			;; DROP SAVED UCB / LOW UNIT
+	MOV	(SP)+,R2		;; RESTORE R2
+90$:	RETURN				;;
+
+	.ENABL	LSB
+;+
+; GETDEV - Build the device inventory (DEVS) from the device tables.
+;
+; Runs in system state (called under $SWSTK).
+; One record is made for every unit (UCB) whose final redirect target
+; (FOLLRD) is a Files-11 device (DV.F11), so pseudo devices (SM0),
+; dismounted, foreign and offline units are all kept, and a logical
+; unit such as SY0 appears next to the unit it is redirected to.
+; State, free blocks and (later) I/O counters are taken from the final
+; UCB (as the RMD display does for SY:).  A redirected unit also records its target
+; (WD.RDN/WD.RDU, valid bit WV.RED).  Free blocks are read only for a mounted,
+; directory structured, non-sequential unit that has a VCB.
+; Output: DEVS/DEVCNT; DEVTRC set (non-zero) when DEVS filled up.
+; Bound : the scan is aborted when DEVMAX records exist.  The unit
+;         number search stops at the DCB's highest unit.
+; Regs  : R0-R5 destroyed.  Stack: balanced on every exit.
+; Note  : NXTUCB returns R3-R5 and keeps its place in memory, so only
+;         R0-R2 must be kept intact across the calls (R1 = record).
+;-
+GETDEV::
+	MOV	#DEVS,R1		;; CLEAR EVERY RECORD
+	MOV	#DEVMAX*DEVWRD,R0	;;
+10$:	CLR	(R1)+		;;
+	SOB	R0,10$		;;
+	CLR	DEVCNT		;; NO RECORDS YET
+	CLR	DEVTRC		;; NOT TRUNCATED
+	MOV	#DEVS,R1		;; R1 -> NEXT FREE RECORD
+	MOV	DEVHD,SCNDCB		;; START AT THE DEVICE LIST HEAD
+	CLR	SCNLFT			;; NO UNITS PENDING
+
+20$:	CALL	NXTUCB			;; NEXT UCB: R3=DCB R4=SCB R5=UCB
+	BCS	95$		;; NO MORE UCBS
+	MOV	R5,R2		;; R2 = UCB OF THIS UNIT
+	CALL	FOLLRD		;; R2 = FINAL UCB AFTER U.RED
+	BCS	20$		;; BAD REDIRECT - SKIP THIS UNIT
+	BIT	#DV.F11,U.CW1(R2)	;; FILES-11 DEVICE?
+	BEQ	20$		;; NO - NEXT UCB
+	CMP	R1,#DEVEND-DEVREC	;; ROOM FOR ANOTHER RECORD?
+	BLOS	30$		;; YES
+	INC	DEVTRC		;; NO - FLAG THE LIST INCOMPLETE
+	BR	96$			;; STOP THE SCAN
+
+; FIND THE UNIT NUMBER OF THE UCB IN R5 WITHIN ITS DCB (R3)
+30$:	MOV	D.UCB(R3),R4		;; R4 -> UCB OF THE LOWEST UNIT
+	CLR	R0			;; R0 = UNIT NUMBER OF R4
+	BISB	D.UNIT(R3),R0	;;
+40$:	CMP	R4,R5		;; IS THIS THE SCANNED UCB?
+	BEQ	45$		;; YES
+	ADD	D.UCBL(R3),R4	;; NEXT UCB IN THE DCB
+	INC	R0			;; NEXT UNIT NUMBER
+	CMP	R0,#377		;; PAST THE LARGEST UNIT NUMBER?
+	BHI	20$		;; YES - INCONSISTENT DCB, SKIP UNIT
+	CMPB	R0,D.UNIT+1(R3)	;; PAST THE DCB'S HIGHEST UNIT?
+	BLOS	40$		;; NO - KEEP LOOKING
+	BR	20$		;; YES - INCONSISTENT DCB, SKIP UNIT
+45$:	MOV	D.NAM(R3),WD.NAM(R1)	;; DEVICE NAME
+	MOVB	R0,WD.UNI(R1)	;; UNIT NUMBER
+	MOV	R2,WD.UCB(R1)	;; FINAL UCB ADDRESS
+
+; REDIRECTED UNIT: RECORD THE DEVICE AND UNIT IT POINTS AT
+	CMP	R2,R5		;; FINAL UCB IS ANOTHER UNIT?
+	BEQ	48$		;; NO - NOT REDIRECTED
+	MOV	U.DCB(R2),R0	;; R0 -> DCB OF THE TARGET UNIT
+	BEQ	48$		;; NONE - OMIT THE ATTRIBUTE
+	MOV	D.NAM(R0),WD.RDN(R1)	;; TARGET DEVICE NAME
+	MOVB	U.UNIT(R2),WD.RDU(R1)	;; TARGET UNIT NUMBER
+	BIS	#WV.RED,WD.VAL(R1)	;; REDIRECT IS VALID
+48$:
+
+; CLASSIFY THE STATE OF THE FINAL UCB (US.OFL, US.MNT, US.FOR)
+	MOV	#WS.OFL,R0		;; ASSUME OFFLINE
+	BITB	#US.OFL!US.PDF,U.ST2(R2)	;; OFFLINE OR PRIV. DIAGNOSTICS?
+	BNE	60$		;; YES
+	MOV	#WS.DMO,R0		;; ASSUME DISMOUNTED
+	BITB	#US.MNT,U.STS(R2)	;; US.MNT SET = NOT MOUNTED
+	BNE	60$		;; YES
+	MOV	#WS.FOR,R0		;; ASSUME FOREIGN
+	BITB	#US.FOR,U.STS(R2)	;; MOUNTED FOREIGN?
+	BNE	60$		;; YES
+	MOV	#WS.MNT,R0		;; MOUNTED FILES-11
+60$:	MOVB	R0,WD.STA(R1)	;; STORE STATE
+
+; FREE BLOCKS: MOUNTED DIRECTORY-STRUCTURED UNIT WITH A VCB
+	CMP	R0,#WS.MNT		;; MOUNTED?
+	BNE	80$		;; NO
+	BIT	#DV.DIR,U.CW1(R2)	;; DIRECTORY STRUCTURED?
+	BEQ	80$		;; NO
+	BIT	#DV.SQD,U.CW1(R2)	;; SEQUENTIAL DEVICE?
+	BNE	80$		;; YES - NO FREE BLOCK COUNT
+	MOV	U.VCB(R2),R3		;; R3 -> VCB (0 = NONE)
+	BEQ	80$		;; NONE
+	CLR	R0			;; HIGH BYTE OF THE FREE BLOCK COUNT
+	BISB	V.FRBK(R3),R0	;;
+	BITB	#VS.32B,V.STS(R3)	;; 32-BIT BLOCK NUMBERS?
+	BEQ	70$		;; NO
+	MOV	V.HFBK(R3),R0	;; USE THE FULL HIGH WORD
+70$:	MOV	R0,WD.FRH(R1)	;; FREE BLOCKS HIGH
+	MOV	V.FRBK+2(R3),WD.FRL(R1)	;; FREE BLOCKS LOW
+	BIS	#WV.FRE,WD.VAL(R1)	;; FREE BLOCKS ARE VALID
+
+80$:
+; (ALL PATHS JOIN HERE) RAW I/O COUNTERS FROM THE UCB EXTENSION
+	MOVB	WD.STA(R1),R0	;; R0 = STATE FOR GETIOC
+	CALL	GETIOC		;; FILL COUNTERS, SET VALID BITS (R1,R2 KEPT)
+
+	ADD	#DEVREC,R1		;; NEXT RECORD
+	INC	DEVCNT		;; ONE MORE DEVICE
+	BR	20$			;;
+95$:	;; SCAN ENDED NORMALLY
+96$:	RETURN			;;
+
+	.ENABL	LSB
+;+
+; FOLLRD - Follow a UCB redirect chain (U.RED) with bounds checking.
+;
+; The redirect chain is not trusted: a zero or cyclic U.RED would walk
+; through address 0 or never end.  The chain must end (U.RED == own
+; address) within REDMAX links.
+; Input : R2 = UCB address
+; Output: CC = R2 is the end-of-chain UCB
+;         CS = U.RED was zero or the chain exceeded REDMAX (R2 undefined)
+; Regs  : R0,R1,R3-R5 preserved.  Stack: balanced.
+;-
+FOLLRD::
+	MOV	R0,-(SP)	;; SAVE R0
+	MOV	R1,-(SP)	;; SAVE R1
+	MOV	#REDMAX,R1	;; R1 = LINKS WE MAY STILL FOLLOW
+10$:	MOV	U.RED(R2),R0	;; R0 = NEXT UCB IN CHAIN
+	BEQ	80$		;; ZERO POINTER - CORRUPT CHAIN
+	CMP	R0,R2		;; POINTS TO ITSELF?
+	BEQ	20$		;; YES - END OF CHAIN
+	MOV	R0,R2		;; STEP TO THE REDIRECT TARGET
+	SOB	R1,10$		;; BOUNDED - ELSE FALL INTO ERROR
+80$:	SEC			;; ERROR: ZERO OR TOO DEEP
+	BR	90$		;;
+20$:	CLC			;; OK: R2 = FINAL UCB
+90$:	MOV	(SP)+,R1	;; RESTORE R1 (CARRY UNCHANGED)
+	MOV	(SP)+,R0	;; RESTORE R0
+	RETURN			;;
+
+	.ENABL	LSB
+;+
+; NXTUCB - Next unit in the device tables.
+;
+; Visits every UCB of every DCB, in list order and pseudo devices included
+; (the Executive's own scan skips those; a unit such as SM0 is wanted here).
+; The unit range of a DCB is D.UNIT (lowest unit in the low byte, highest in
+; the high byte); the UCBs are D.UCBL bytes apart.  The place in the scan is
+; kept in SCNDCB/SCNUCB/SCNLFT; set SCNDCB = DEVHD and SCNLFT = 0 to start.
+; Output: CC = next UCB: R3 = DCB, R4 = SCB (U.SCB), R5 = UCB
+;         CS = no more entries
+; Regs  : R0-R2 preserved
+;-
+NXTUCB:
+	TST	SCNLFT			;; UNITS LEFT IN THIS DCB?
+	BNE	30$			;; YES
+10$:	MOV	SCNDCB,R3		;; STEP TO THE NEXT DCB
+	MOV	(R3),R3			;;
+	BEQ	90$			;; END OF THE LIST
+	MOV	R3,SCNDCB		;;
+	MOV	D.UCB(R3),SCNUCB	;; ITS FIRST UCB
+	CLR	R4			;;
+	BISB	D.UNIT+1(R3),R4		;; HIGHEST UNIT
+	CLR	R5			;;
+	BISB	D.UNIT(R3),R5		;; LOWEST UNIT
+	SUB	R5,R4			;; HIGHEST - LOWEST
+	BLO	10$			;; DAMAGED RANGE - SKIP THIS DCB
+	INC	R4			;; NUMBER OF UNITS
+	MOV	R4,SCNLFT		;;
+30$:	DEC	SCNLFT			;; ONE UNIT TAKEN
+	MOV	SCNDCB,R3		;; R3 = DCB
+	MOV	SCNUCB,R5		;; R5 = UCB
+	MOV	U.SCB(R5),R4		;; R4 = SCB
+	ADD	D.UCBL(R3),SCNUCB	;; THE NEXT CALL TAKES THE FOLLOWING UCB
+	CLC				;;
+	RETURN				;;
+90$:	SEC				;; NO MORE ENTRIES
+	RETURN				;;
+
+	.ENABL	LSB
+;+
+; GETIOC - Harvest the raw I/O counters of one unit (the I/O page figures of RMD).
+;
+; Runs in system state.  Fills the record's WD.IOx/WCx/CYx/ESx/EHx fields
+; and sets valid bits WV.IOC/WV.WRD always, WV.CYL when the SCB says the
+; unit is seek optimized (S2.OPT), and WV.ERR when the unit logs errors
+; (S2.LOG) and error logging is on (ES.LOG in $ERFLA).  Nothing is set for
+; offline or dismounted units (RMD omits them too) or for a unit that has
+; no UCB extension (U.UCBX == 0).
+;
+; The extension is reached through the KISAR5 window: U.UCBX is a secondary
+; pool BIAS, mapped at 120000 with MAP5$.  WHILE MAPPED ONLY REGISTERS, THE
+; (SYSTEM) STACK AND THE WINDOW MAY BE TOUCHED: WRMD's own data below 140000
+; is covered by the remap.  CORVEC itself is at/above 140000, outside the
+; window (checked by scripts/check_wrmd_map.py).  The values are copied to
+; the stack, KISAR5 is restored, and only then stored in the record.
+; In the test build EXEVEC is 0: U.UCBX is then a real address, the same
+; copy code runs, and MAP5$/UNMAP5$ still track the mock APR via KISAR5.
+;
+; Input : R0 = WS.xxx state, R1 -> DEVS record, R2 -> final UCB
+; Output: record updated; R1,R2 preserved
+; Regs  : R0,R3,R4,R5 destroyed.  Stack balanced; KISAR5 restored on
+;         every exit.
+;-
+GETIOC::
+	CMP	R0,#WS.MNT		;; MOUNTED?
+	BEQ	5$			;; YES
+	CMP	R0,#WS.FOR		;; MOUNTED FOREIGN?
+	BNE	95$			;; NO - OFFLINE/DISMOUNTED: OMIT
+5$:	MOV	U.UCBX(R2),R3		;; R3 = EXTENSION BIAS (TEST: ADDRESS)
+	BEQ	95$			;; NO EXTENSION - NO COUNTERS
+
+; WHICH COUNTERS APPLY (SCB AND ERROR LOG FLAG ARE ORDINARY POINTERS)
+	MOV	#WV.IOC!WV.WRD,R5	;; R5 = VALID BITS TO SET
+	MOV	U.SCB(R2),R0		;; R0 -> STATUS CONTROL BLOCK
+	BEQ	20$			;; NONE - NO CYLINDERS / ERRORS
+	ADD	SST2,R0		;; R0 -> SCB SECOND STATUS WORD (S.ST2)
+	BIT	#S2.OPT,(R0)		;; SEEK OPTIMIZED (CYLINDER COUNT VALID)?
+	BEQ	10$			;; NO
+	BIS	#WV.CYL,R5		;; YES
+10$:	BIT	#S2.LOG,(R0)		;; UNIT LOGS ERRORS?
+	BEQ	20$			;; NO
+	BITB	#ES.LOG,@ERFLA	;; ERROR LOGGING TURNED ON?
+	BEQ	20$			;; NO
+	BIS	#WV.ERR,R5		;; ERROR COUNTS AND LIMITS APPLY
+
+; MAP THE EXTENSION, COPY EVERYTHING TO THE STACK, RESTORE, THEN STORE
+20$:	TST	EXEVEC			;; PRODUCTION (VECTOR TABLE TRANSLATED)?
+	BEQ	30$			;; NO - TEST BUILD, R3 IS A REAL ADDRESS
+	MAP5$	R3,R4			;; R4 = SAVED KISAR5, MAP THE EXTENSION
+	MOV	#120000,R3		;; IT APPEARS AT 120000
+	BR	40$			;;
+30$:	MAP5$	R3,R4			;; TEST: TRACKED MOCK APR
+40$:	MOV	X.IOC(R3),-(SP)		;; I/O COUNT, LOW WORD FIRST IN THE EXEC
+	MOV	X.IOC+2(R3),-(SP)	;; HIGH WORD
+	MOV	X.WCNT(R3),-(SP)	;; WORDS TRANSFERRED
+	MOV	X.WCNT+2(R3),-(SP)	;;
+	MOV	X.CYLC(R3),-(SP)	;; CYLINDERS CROSSED
+	MOV	X.CYLC+2(R3),-(SP)	;;
+	MOVB	X.ERSL(R3),-(SP)	;; SOFT ERROR LIMIT
+	MOVB	X.ERSC(R3),-(SP)	;; SOFT ERROR COUNT
+	MOVB	X.ERHL(R3),-(SP)	;; HARD ERROR LIMIT
+	MOVB	X.ERHC(R3),-(SP)	;; HARD ERROR COUNT
+	UNMAP5$	R4			;; RESTORE KISAR5 BEFORE TOUCHING OUR DATA
+
+	MOVB	(SP)+,WD.EHC(R1)	;; STORE (POP IN REVERSE ORDER), HIGH WORD FIRST
+	MOVB	(SP)+,WD.EHL(R1)	;;
+	MOVB	(SP)+,WD.ESC(R1)	;;
+	MOVB	(SP)+,WD.ESL(R1)	;;
+	MOV	(SP)+,WD.CYH(R1)	;;
+	MOV	(SP)+,WD.CYL(R1)	;;
+	MOV	(SP)+,WD.WCH(R1)	;;
+	MOV	(SP)+,WD.WCL(R1)	;;
+	MOV	(SP)+,WD.IOH(R1)	;;
+	MOV	(SP)+,WD.IOL(R1)	;;
+	BIS	R5,WD.VAL(R1)		;; MARK THE APPLICABLE COUNTERS VALID
+95$:	RETURN				;;
+
+	.ENABL	LSB
+;+
+; GETPAR - Collect main partitions and all subpartitions into PARLST.
+;
+; Runs in system state (called under $SWSTK).
+; Each partition becomes one PARREC-byte record (see SAVPAR).  PARLST is
+; terminated by a sentinel record whose P.REL word (offset 4) is zero.
+; Capacity: SAVPAR is entered only while PARRSV bytes (one record plus
+; the sentinel) still fit below PAREND, so PARLST cannot overflow
+; (124 records).  If the list is cut short, by lack of room or by the
+; LNKLIM corruption guard, PARTRC is set non-zero and json.mac reports
+; "partitionsTruncated" in WRMD or PARTRC in clients such as XRMD.
+; Regs  : R0-R5 destroyed.  Stack: balanced on every exit.
+;-
+GETPAR::
+	CLR	PARTRC		;; ASSUME THE LIST WILL BE COMPLETE
+	MOV	@PARHD,R4	;; R4 -> FIRST MAIN PARTITION PCB
+	MOV	#PARLST,R5	;; R5 -> NEXT OUTPUT RECORD
+	MOV	#4096.,LNKLIM	;; HARD STOP FOR CYCLIC CHAINS
+	TST	R4		;; ANY PARTITIONS AT ALL?
+	BEQ	80$		;; NO - JUST WRITE THE SENTINEL
+10$:	TST	P.REL(R4)	;; SKIP PCBS WITH NO BASE ADDRESS
+	BEQ	40$		;;
+	DEC	LNKLIM		;; WALK BUDGET LEFT?
+	BEQ	85$		;; NO - TRUNCATED
+	CMP	R5,#PAREND-PARRSV ;; ROOM FOR RECORD + SENTINEL?
+	BHI	85$		;; NO - TRUNCATED
+	CALL	SAVPAR		;; SAVE MAIN PARTITION
+	MOV	R4,-(SP)	;; PRESERVE MAIN PCB ON STACK
+	MOV	P.SUB(R4),R4	;; R4 -> FIRST SUBPARTITION
+20$:	BEQ	30$		;; NO (MORE) SUBPARTITIONS
+	DEC	LNKLIM		;; WALK BUDGET LEFT?
+	BEQ	72$		;; NO - TRUNCATED, UNWIND STACK
+	TST	P.REL(R4)	;; SKIP SUBPARTITIONS WITHOUT BASE
+	BEQ	25$		;;
+	CMP	R5,#PAREND-PARRSV ;; ROOM FOR RECORD + SENTINEL?
+	BHI	72$		;; NO - TRUNCATED, UNWIND STACK
+	CALL	SAVPAR		;; SAVE SUBPARTITION
+25$:	MOV	P.SUB(R4),R4	;; R4 -> NEXT SUBPARTITION
+	BR	20$		;;
+30$:	MOV	(SP)+,R4	;; RESTORE MAIN PCB
+40$:	MOV	P.LNK(R4),R4	;; R4 -> NEXT MAIN PARTITION
+	BNE	10$		;; MORE PARTITIONS
+	BR	80$		;; DONE
+72$:	MOV	(SP)+,R4	;; UNWIND SAVED MAIN PCB
+85$:	INC	PARTRC		;; FLAG: LIST INCOMPLETE
+80$:	CLR	4(R5)		;; SENTINEL: P.REL == 0
+	RETURN			;;
+
+	.ENABL	LSB
+;+
+; SAVPAR - Save one partition record (PARWRD words).
+;
+; Contract: the caller (GETPAR) guarantees PARRSV bytes are free at (R5).
+; Record layout (word offsets):
+;   0,1 display name RAD50   2 P.REL   3 P.SIZE   4 P.STAT
+;   5 P.ST2                  6 P.OWN (raw; meaning depends on PCB type:
+;       loaded driver -> DCB, read-only common -> TCB, possibly SECPOOL)
+;   7 main-partition flag (1 when P.MAIN is zero or points to this PCB)
+; Input : R4 = PCB, R5 = destination pointer
+; Output: R5 advanced by PARREC bytes
+; Regs  : R1-R3 destroyed (PARNAM); R4 preserved.
+;-
+SAVPAR::
+	CALL	PARNAM		;; R1/R2 <- DISPLAY NAME
+	MOV	R1,(R5)+	;; NAME WORD 1
+	MOV	R2,(R5)+	;; NAME WORD 2
+	MOV	P.REL(R4),(R5)+	;; PARTITION BASE (32-WORD BLOCKS)
+	MOV	P.SIZE(R4),(R5)+ ;; PARTITION SIZE (32-WORD BLOCKS)
+	MOV	P.STAT(R4),(R5)+ ;; PARTITION STATUS
+	MOV	P.ST2(R4),(R5)+	;; PARTITION STATUS 2
+	MOV	P.OWN(R4),(R5)+	;; RAW OWNER (INTERPRET WITH P.STAT)
+	MOV	P.MAIN(R4),R0	;; MAIN PARTITION HAS ZERO/SELF P.MAIN
+	BEQ	10$
+	CMP	R0,R4
+	BEQ	10$
+	CLR	R0
+	BR	20$
+10$:
+	MOV	#1,R0
+20$:
+	MOV	R0,(R5)+	;; XRMD MAIN-PARTITION MARKER
+	RETURN			;;
+
+	.ENABL	LSB
+;+
+; PARNAM - Derive display name for partition/subpartition.
+;
+; Input : R4 = PCB
+; Output: R1/R2 = RAD50 name pair.  Never left as a pointer: every failed
+;         lookup of an unnamed common returns R2 = 0 (label 85$).
+; Regs  : R0,R3 destroyed; R4,R5 preserved.  Stack: balanced.
+; Executive reference forms used here:
+;   P.MAIN, P.TCB, P.ATT, T.xxx  direct kernel addresses
+;   P.OWN (RO common)  TCB, or SECPOOL bias when P2.SEC is set
+;   A.TCB              TCB, or SECPOOL bias when AS.PRO is set
+;   P.OWN (driver)     DCB address
+; A SECPOOL bias is mapped through KISAR5 and copied out; if KISAR5 is
+; unavailable the name is left blank (fail closed), never dereferenced.
+;-
+PARNAM::
+	MOV	P.NAM(R4),R1	;; DEFAULT: PARTITION NAME
+	MOV	P.NAM+2(R4),R2	;;
+
+	MOV	P.MAIN(R4),R0	;; MAIN PARTITION ROWS KEEP THEIR NAME
+	BNE	10$		;;
+	JMP	90$		;;
+10$:
+	CMP	R0,R4		;; PARTITION IS ITS OWN MAIN?
+	BNE	11$		;;
+	JMP	90$		;; YES - KEEP NAME
+11$:
+
+	BIT	#PS.COM,P.STAT(R4) ;; DYNAMIC COMMON?
+	BNE	12$		;; YES
+	JMP	60$		;; NO - TASK PARTITION ROW
+12$:
+
+	BIT	#P2.DRV,P.ST2(R4) ;; LOADED DRIVER?
+	BNE	20$		;; YES
+
+	MOV	R1,R0		;; NAMED COMMON KEEPS ITS OWN NAME
+	BIS	R2,R0		;;
+	BEQ	13$		;;
+	JMP	90$		;;
+13$:
+
+	; Unnamed common: derive the occupant task.
+	; RO section: P.OWN is TCB (SECPOOL bias if P2.SEC set).
+	; Otherwise use first attachment (A.TCB), SECPOOL bias if AS.PRO.
+	MOV	P.OWN(R4),R3	;; R3 = OWNER TCB REFERENCE
+	CLR	R0		;; R0=0 DIRECT TCB, R0<>0 SECPOOL BIAS
+	BIT	#P2.RON,P.ST2(R4) ;; READ-ONLY COMMON?
+	BNE	36$		;; YES - P.OWN IS THE TCB
+	MOV	P.ATT(R4),R2	;; R2 -> FIRST ATTACHMENT DESCRIPTOR
+	BNE	14$		;;
+	JMP	85$		;; NO ATTACHMENT
+14$:
+	BIT	#1,R2		;; ODD POINTER IS NOT AN ADDRESS
+	BEQ	15$		;;
+	JMP	85$		;;
+15$:
+	MOV	A.TCB(R2),R3	;; R3 = ATTACHED TCB REFERENCE
+	BNE	16$		;;
+	JMP	85$		;; NO TCB
+16$:
+	BITB	#AS.PRO,A.STAT(R2) ;; TCB REFERENCE IS A SECPOOL BIAS?
+	BNE	17$		;; YES
+	JMP	37$		;; NO - DIRECT
+17$:
+	INC	R0		;; FLAG SECPOOL BIAS
+	BR	37$		;;
+36$:	BIT	#P2.SEC,P.ST2(R4) ;; RO COMMON: P.OWN IN SECPOOL?
+	BEQ	37$		;; NO - DIRECT
+	INC	R0		;; FLAG SECPOOL BIAS
+37$:	TST	R0		;; SECPOOL BIAS?
+	BNE	371$		;; YES - ANY VALUE (ODD IS LEGAL)
+	BIT	#1,R3		;; DIRECT POINTER MUST BE EVEN
+	BNE	85$		;;
+	CMP	R3,#10000	;;
+	BLO	85$		;; REJECT IMPLAUSIBLE LOW TCB ADDRESS
+371$:
+	TST	R0		;; SECPOOL BIAS?
+	BEQ	38$		;; NO - DIRECT TCB
+	MAP5$	R3,-(SP)	;; SAVE KISAR5, MAP SECPOOL TCB
+	MOV	@#120000+T.NAM,R1 ;; COPY TASK NAME WORD 1
+	MOV	@#120000+T.NAM+2,R2 ;; COPY TASK NAME WORD 2
+	UNMAP5$	(SP)+		;; RESTORE KISAR5 BEFORE ANYTHING ELSE
+	BR	90$		;;
+38$:	MOV	T.NAM(R3),R1	;; DIRECT TCB: TASK NAME WORD 1
+	MOV	T.NAM+2(R3),R2	;; TASK NAME WORD 2
+	BR	90$		;;
+
+20$:	; Loaded driver: derive from owning DCB device name.
+	; If P.NAM is already specific (not same as main partition name),
+	; keep it as-is (important for TESTWRMD mock fixtures).
+	MOV	R1,R0		;; PARTITION NAME NULL?
+	BIS	R2,R0		;;
+	BEQ	21$		;; YES - DERIVE FROM DCB
+	MOV	P.MAIN(R4),R0	;; R0 -> MAIN PARTITION
+	BEQ	90$		;;
+	BIC	#1,R0		;; STRIP FLAG BIT
+	BEQ	90$		;;
+	CMP	P.NAM(R0),R1	;; NAME SAME AS MAIN PARTITION?
+	BNE	90$		;; NO - ALREADY SPECIFIC
+	CMP	P.NAM+2(R0),R2	;;
+	BNE	90$		;;
+21$:
+	MOV	P.OWN(R4),R3	;; R3 -> OWNING DCB
+	BEQ	90$		;;
+	BIC	#1,R3		;;
+	BEQ	90$		;;
+	CMP	R3,#10000	;;
+	BLO	90$		;; REJECT IMPLAUSIBLE LOW DCB ADDRESS
+	SUB	#4.,SP		;; 4-BYTE ASCII NAME BUFFER ON STACK
+	MOV	D.NAM(R3),R0	;; R0 = DEVICE NAME (2 ASCII BYTES)
+	MOVB	R0,(SP)		;; NAME CHAR 1
+	SWAB	R0		;;
+	MOVB	R0,1(SP)	;; NAME CHAR 2
+	MOVB	#' ,2(SP)	;; TERMINATE WITH A BLANK
+	CLRB	3(SP)		;;
+	MOV	SP,R0		;; R0 -> ASCII STRING
+	MOV	#1,R1		;; ALLOW '.'/'$'
+	CALL	$CAT5		;; CONVERT TO RAD50 (PRESERVES R3-R5)
+	CLR	R2		;; NAME IS ONE RAD50 WORD
+	ADD	#4.,SP		;; DROP THE BUFFER
+	BR	90$		;;
+
+60$:	; Task partition: show occupying task name if available.
+	MOV	P.TCB(R4),R3	;; R3 -> OCCUPYING TCB
+	BEQ	90$		;;
+	BIC	#1,R3		;;
+	BEQ	90$		;;
+	MOV	T.NAM(R3),R1	;; TASK NAME WORD 1
+	MOV	T.NAM+2(R3),R2	;; TASK NAME WORD 2
+90$:	RETURN			;;
+85$:	CLR	R2		;; LOOKUP FAILED: NAME STAYS BLANK
+	RETURN			;; (R1 IS ALREADY ZERO FOR UNNAMED)
+
+	.END

@@ -1,0 +1,185 @@
+; XICON.MAC -- Icon resource images to X11 pixmaps.
+;
+; An icon resource image is built in D-space by a generated builder (see
+; tools/xpm2mac.py and src/xfb/iconcode): .BYTE width,height; .WORD count;
+; then RLE bytes, (run-1)*16 + color, color 0 transparent.
+;
+; The mask goes up as a depth-1 ZPixmap, not an XYBitmap: a bitmap's 1 bits take the
+; GC foreground and 0 bits the background, which for a default GC inverts the mask.
+;
+; X11ICN: R0 = parameter/state block (XI.xxx offsets from X11IC$).
+;   Creates two pixmaps with the callbacks in the block: the color image
+;   (ID XI.PMC, root depth) and a 1-bit mask (ID XI.PMM). Transparent pixels of
+;   the color image get the background pixel XI.BG. The mask has a 1 where the
+;   icon is opaque, so it can be the clip mask of a GC for CopyArea. Requests
+;   are written with the write callback (R0 buffer, R1 length, C set on
+;   failure); the callback may clobber R0-R5. Returns C clear on success.
+;   Uses XI.BUF/XI.BSZ as scratch for the image rows, at least 64 bytes more
+;   than one row. Clobbers R0-R1 only.
+;
+; XICNPX: R0 = palette (15 x R,G,B bytes), R1 = colormap CARD32 pointer,
+;   R2 = X11PIX callback pair, R3 = output table (15 x pixel low,high),
+;   R4 = color count. Allocates each color with X11PIX ("#RRGGBB").
+;   Returns C set if an allocation fails. Clobbers R0-R1 only.
+;
+; XICNRW / XICMRW: expand R2 rows of the image decoded by the block at R0 into
+;   the buffer at R1 (color pixels or mask bits); return R1 past the rows.
+;
+; This module is the pure half, in the supervisor library X11RES: the row
+; expanders only, no callbacks and no static data. X11ICN and XICNPX, which call
+; the caller's write routine and X11PIX, are in XICNCB (linked into the task).
+
+	.TITLE	XICON icon pixmap creation
+	.IDENT	/V0.01/
+	.LIBRARY	/SY:[X11]X11.MLB/
+	.MCALL	X11IC$
+	X11IC$
+	.PSECT	XCODE,I,RO
+
+; XICNXT: next pixel color 0..15 from the RLE data. R5 = block.
+; Returns R0. Clobbers R2.
+	.ENABL	LSB
+XICNXT:
+	TST	XI.RUN(R5)
+	BNE	10$
+	MOV	XI.PTR(R5),R2
+	MOVB	(R2)+,R0
+	MOV	R2,XI.PTR(R5)
+	BIC	#^C377,R0
+	MOV	R0,R2
+	BIC	#^C17,R0
+	MOV	R0,XI.COL(R5)
+	ASH	#-4,R2
+	INC	R2
+	MOV	R2,XI.RUN(R5)
+10$:
+	DEC	XI.RUN(R5)
+	MOV	XI.COL(R5),R0
+	RTS	PC
+
+; XICPXW: write the pixel for color R0 at (R1)+ using XI.BPP and XI.BO.
+; R5 = block. Clobbers R0, R2, R3.
+	.ENABL	LSB
+XICPXW:
+	MOV	XI.BG(R5),R2
+	MOV	XI.BG+2(R5),R3
+	TST	R0
+	BEQ	10$
+	DEC	R0
+	ASL	R0
+	ASL	R0
+	ADD	XI.TAB(R5),R0
+	MOV	(R0)+,R2
+	MOV	(R0),R3
+10$:
+	TST	XI.BO(R5)
+	BNE	50$
+	MOVB	R2,(R1)+
+	CMP	XI.BPP(R5),#1
+	BEQ	90$
+	SWAB	R2
+	MOVB	R2,(R1)+
+	CMP	XI.BPP(R5),#2
+	BEQ	90$
+	MOVB	R3,(R1)+
+	SWAB	R3
+	MOVB	R3,(R1)+
+	BR	90$
+50$:
+	CMP	XI.BPP(R5),#4
+	BNE	60$
+	SWAB	R3
+	MOVB	R3,(R1)+
+	SWAB	R3
+	MOVB	R3,(R1)+
+60$:
+	CMP	XI.BPP(R5),#1
+	BEQ	70$
+	SWAB	R2
+	MOVB	R2,(R1)+
+	SWAB	R2
+70$:
+	MOVB	R2,(R1)+
+90$:
+	RTS	PC
+
+; XICNRW: R0 = block, R1 = output, R2 = rows. Returns R1 past the rows.
+	.ENABL	LSB
+XICNRW::
+	MOV	R5,-(SP)
+	MOV	R4,-(SP)
+	MOV	R3,-(SP)
+	MOV	R0,R5
+	MOV	R2,-(SP)
+10$:
+	MOV	XI.W(R5),-(SP)
+20$:
+	CALL	XICNXT
+	CALL	XICPXW
+	DEC	(SP)
+	BNE	20$
+	TST	(SP)+
+	DEC	(SP)
+	BNE	10$
+	TST	(SP)+
+	MOV	(SP)+,R3
+	MOV	(SP)+,R4
+	MOV	(SP)+,R5
+	RTS	PC
+
+; XICMRW: R0 = block, R1 = output, R2 = rows. One bit per pixel, rows padded
+; to 32 bits. Returns R1 past the rows.
+	.ENABL	LSB
+XICMRW::
+	MOV	R5,-(SP)
+	MOV	R4,-(SP)
+	MOV	R3,-(SP)
+	MOV	R2,-(SP)
+	MOV	R0,R5
+	MOV	R1,R4
+10$:
+	MOV	XI.W(R5),R3
+	ADD	#31.,R3
+	ASH	#-5,R3
+	ASL	R3
+	ASL	R3
+	MOV	R3,-(SP)
+	MOV	R4,R1
+20$:
+	CLRB	(R1)+
+	SOB	R3,20$
+	CLR	-(SP)
+30$:
+	CALL	XICNXT
+	TST	R0
+	BEQ	50$
+	MOV	(SP),R1
+	MOV	R1,R0
+	ASH	#-3,R0
+	ADD	R4,R0
+	BIC	#^C7,R1
+	MOV	#1,R2
+	TST	XI.BIT(R5)
+	BEQ	40$
+	MOV	#200,R2
+	NEG	R1
+40$:
+	ASH	R1,R2
+	BISB	R2,(R0)
+50$:
+	INC	(SP)
+	CMP	(SP),XI.W(R5)
+	BLO	30$
+	TST	(SP)+
+	MOV	(SP)+,R3
+	ADD	R3,R4
+	DEC	(SP)
+	BNE	10$
+	TST	(SP)+
+	MOV	R4,R1
+	MOV	(SP)+,R3
+	MOV	(SP)+,R4
+	MOV	(SP)+,R5
+	RTS	PC
+
+	.END

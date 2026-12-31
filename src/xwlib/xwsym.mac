@@ -1,0 +1,208 @@
+; XWSYM.MAC -- The message dialog symbols as pixmaps (XWMSG, doc/xwlib.md 11.1).
+; Reentrant, code only. The caller owns the context (XWY$, X11.MLB). The
+; artwork is src/xwlib/symbols/*.xpm, turned into builders by
+; tools/xpm2mac.py (src/xwlib/symcode, prefix XSY; icon 0 error, 1 warning,
+; 2 information).
+;
+; XWGSPX  R0 = frame descriptor, R1 = context. Allocates the symbol palette
+;         (XSYNPL colors) into XY.TAB. Call it after XWNSET and before the
+;         window is mapped: X11PIX reads the next packet as its reply, so no
+;         events may be queued. C set on failure. Clobbers R0-R5.
+; XWGSYM  R0 = frame descriptor (the main window's: the resource IDs come from
+;         it), R1 = dialog block (XG.KND set), R2 = context. Takes five IDs,
+;         builds the 32 x 32 symbol for the kind, creates its color and mask
+;         pixmaps with their GCs and fills XG.PXM, XG.MSK and XG.SGC for XWGDRW.
+;         Call it before XWPOPN so that the ID allocator stays in step.
+;         C set on failure. All registers preserved.
+
+	.TITLE	XWSYM Message dialog symbols
+	.IDENT	/V0.01/
+	.LIBRARY	/SY:[X11]X11.MLB/
+	.MCALL	XWN$, XWG$, XWY$, X11IC$
+	XWN$
+	XWG$
+	XWY$
+	X11IC$
+	.PSECT	XWCODE,I,RO
+
+	.MACRO	XJCS	LBL
+	BCC	.+6
+	JMP	LBL
+	.ENDM
+
+	.ENABL	LSB
+XWGSPX::
+	MOV	R1,R3
+	ADD	#XY.TAB,R3
+	MOV	R0,R1
+	ADD	#XWDCMP,R1
+	MOV	R0,R2
+	ADD	#XWDWR,R2
+	MOV	#XSYPAL,R0
+	MOV	XSYNPL,R4
+	CALL	XICNPX
+	RTS	PC
+
+; XWGSYM stack: the CreateGC parameters (16 bytes), then R0-R5 as saved.
+SDESC	= 16.
+SDLG	= 18.
+SCTX	= 20.
+
+	.ENABL	LSB
+XWGSYM::
+	MOV	R5,-(SP)
+	MOV	R4,-(SP)
+	MOV	R3,-(SP)
+	MOV	R2,-(SP)
+	MOV	R1,-(SP)
+	MOV	R0,-(SP)
+	SUB	#16.,SP
+	MOV	SCTX(SP),R4
+	ADD	#XY.IC,R4		; R4 = the X11ICN block
+	MOV	SDESC(SP),R5
+	MOV	R4,R3
+	ADD	#XI.PMC,R3
+	JSR	PC,SYMID
+	XJCS	95$
+	MOV	R4,R3
+	ADD	#XI.PMM,R3
+	JSR	PC,SYMID
+	XJCS	95$
+	MOV	R4,R3
+	ADD	#XI.GC,R3
+	JSR	PC,SYMID
+	XJCS	95$
+	MOV	R4,R3
+	ADD	#XI.GMD,R3
+	JSR	PC,SYMID
+	XJCS	95$
+	MOV	SDLG(SP),R3
+	ADD	#XG.SGC,R3
+	JSR	PC,SYMID
+	XJCS	95$
+; The two GCs that need creating: the PutImage GC and the symbol's own.
+	MOV	R4,R3
+	ADD	#XI.GC,R3
+	JSR	PC,SYMGC
+	XJCS	95$
+	MOV	SDLG(SP),R3
+	ADD	#XG.SGC,R3
+	JSR	PC,SYMGC
+	XJCS	95$
+; The resource image of the kind.
+	MOV	SCTX(SP),R0
+	ADD	#XY.IMG,R0
+	MOV	SDLG(SP),R3
+	MOV	XG.KND(R3),R1
+	MOV	#32.,R2
+	CALL	XSYBLD
+	XJCS	95$
+	MOV	SCTX(SP),R0
+	MOV	R0,R1
+	ADD	#XY.IMG,R1
+	MOV	R1,XI.RES(R4)
+	MOV	R0,R1
+	ADD	#XY.TAB,R1
+	MOV	R1,XI.TAB(R4)
+	ADD	#XY.SCR,R0
+	MOV	R0,XI.BUF(R4)
+	MOV	#256.,XI.BSZ(R4)
+	MOV	SDESC(SP),R5
+	MOV	XWDWHT(R5),XI.BG(R4)
+	MOV	XWDWHT+2(R5),XI.BG+2(R4)
+	MOV	XWDROT(R5),XI.DRW(R4)
+	MOV	XWDROT+2(R5),XI.DRW+2(R4)
+	MOV	XWDRDP(R5),R0
+	MOV	R0,XI.DEP(R4)
+	MOV	#1,XI.BPP(R4)		; pixel size by depth: 1, 2 or 4 bytes
+	CMP	R0,#8.
+	BLOS	10$
+	MOV	#2,XI.BPP(R4)
+	CMP	R0,#16.
+	BLOS	10$
+	MOV	#4,XI.BPP(R4)
+10$:
+	CLR	XI.BO(R4)
+	CLR	XI.BIT(R4)
+	CLR	XI.GMF(R4)
+	MOV	R5,R0
+	ADD	#XWDWR,R0
+	MOV	R0,XI.CB(R4)
+	MOV	R4,R0
+	CALL	X11ICN
+	XJCS	95$
+	MOV	SDLG(SP),R3
+	MOV	XI.PMC(R4),XG.PXM(R3)
+	MOV	XI.PMC+2(R4),XG.PXM+2(R3)
+	MOV	XI.PMM(R4),XG.MSK(R3)
+	MOV	XI.PMM+2(R4),XG.MSK+2(R3)
+	ADD	#16.,SP
+	MOV	(SP)+,R0
+	MOV	(SP)+,R1
+	MOV	(SP)+,R2
+	MOV	(SP)+,R3
+	MOV	(SP)+,R4
+	MOV	(SP)+,R5
+	CLC
+	RTS	PC
+95$:
+	ADD	#16.,SP
+	MOV	(SP)+,R0
+	MOV	(SP)+,R1
+	MOV	(SP)+,R2
+	MOV	(SP)+,R3
+	MOV	(SP)+,R4
+	MOV	(SP)+,R5
+	SEC
+	RTS	PC
+
+; SYMID: R5 = frame descriptor, R3 = where to store a new resource ID (two
+; words). C set on failure. Preserves R3-R5.
+	.ENABL	LSB
+SYMID:
+	MOV	R5,-(SP)
+	MOV	R4,-(SP)
+	MOV	R3,-(SP)
+	MOV	R5,R0
+	ADD	#XWDIDB,R0
+	CALL	XIDALC
+	MOV	(SP)+,R3
+	MOV	(SP)+,R4
+	MOV	(SP)+,R5
+	BCS	90$
+	MOV	R0,(R3)
+	MOV	R1,2(R3)
+	CLC
+90$:
+	RTS	PC
+
+; SYMGC: R5 = frame descriptor, R3 = the two-word GC ID. Sends CreateGC on the
+; root window with no values. The stack is the caller's: the 16 byte block at
+; 4(SP). C set on failure. Preserves R3-R5.
+	.ENABL	LSB
+SYMGC:
+	MOV	R5,-(SP)
+	MOV	R4,-(SP)
+	MOV	R3,-(SP)
+	MOV	(R3),8.(SP)		; the caller's block is above the return address
+	MOV	2(R3),10.(SP)
+	MOV	XWDROT(R5),12.(SP)
+	MOV	XWDROT+2(R5),14.(SP)
+	CLR	16.(SP)
+	CLR	18.(SP)
+	CLR	20.(SP)
+	CLR	22.(SP)
+	MOV	XWDOBF(R5),R0
+	MOV	SP,R1
+	ADD	#8.,R1
+	CLR	R2
+	CALL	XCRGC
+	MOV	4(SP),R5
+	MOV	R5,R2
+	JSR	PC,@XWDWR(R2)
+	MOV	(SP)+,R3
+	MOV	(SP)+,R4
+	MOV	(SP)+,R5
+	RTS	PC
+
+	.END

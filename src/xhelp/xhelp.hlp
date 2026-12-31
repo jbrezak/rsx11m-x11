@@ -1,0 +1,93 @@
+XHELP
+
+XHELP is the X11 help viewer. It shows the RSX-11M help files (.HLP) as a
+tree of topics with the text of the selected topic beside it. Start it from
+MCR or DCL on a terminal that has an X display:
+
+  RUN LB:[X11]XHELP/TASK=XHELP/CMD="XHELP DCL SET DEFAULT"
+
+Topics:
+
+  COMMAND   the command line
+  WINDOW    the tree, the text and the toolbar
+  LINKS     following a topic from the text
+  HISTORY   Back, Forward, Up and Home
+  KEYS      keyboard and mouse
+  RESOURCES X resources that change XHELP
+
+XFB starts XHELP when you open a .HLP file and from its Help menu.
+
+1 COMMAND
+The command line is a help file and topic words, as HELP takes them:
+
+  XHELP root [topic ...]
+  XHELP dev:[ufd]name.hlp[;ver] [topic ...]
+
+The root is the name of a help file in LB:[1,2], such as DCL, MCR or SSH.
+The topic words are opened and the last one is selected. A word may be
+shortened as far as HELP allows. With a file specification, the file's own
+device and directory are used for the files it includes.
+
+/G=+x+y places the window on the screen.
+
+2 EXAMPLES
+  XHELP DCL COPY          the COPY command of DCL
+  XHELP SSH               the SSH client
+  XHELP LB:[1,2]SSH.HLP   the same, from a file specification
+
+1 WINDOW
+The window has a menu bar, a toolbar, the tree of topics on the left and
+the text of the selected topic on the right.
+
+The tree shows the topics of the file. A + marks a topic that has subtopics;
+click it, or press Right, to open it, and click the - or press Left to close
+it. Click a topic to show its text. The selected topic is shown in a darker
+color.
+
+The toolbar has the Back, Forward, Up and Home buttons and the location,
+the words of the topic as HELP takes them, such as SSH: SET DEBUG.
+
+The text pane scrolls with the arrow keys, Page Up and Page Down, Home and
+End, the mouse wheel and the scroll bars.
+
+1 LINKS
+A line of the text that lists subtopics, such as the names that follow
+"For more information see:", has its words underlined. Click a word to go to
+that subtopic; the tree opens to it.
+
+1 HISTORY
+XHELP remembers the last 32 places that you went to.
+
+  Back      Alt-Left or Backspace, or the < button
+  Forward   Alt-Right, or the > button
+  Up        Alt-Up, or the Up button: the parent topic
+  Home      the Home button: the introduction of the file
+
+A button that has nothing to do is drawn flat.
+
+1 SEARCH
+Go > Find topic..., or Control-F, opens the Search tab: type some words in
+the location field and press Return. The list holds every topic whose path
+has all the words, at least one of them in the topic itself, so SET DEF
+finds SET DEFAULT. Click a topic to read it on the Help tab; the list stays.
+While a search runs the location field says so and takes no typing;
+Escape cancels it. Escape again, Control-W or the x on
+the tab closes it.
+
+You can also click the location field, type words and press Return to search.
+To go straight to a topic instead, press / or choose Go > Topic... and type
+its HELP path, such as SET DEBUG.
+
+1 KEYS
+Up, Down, Left and Right move through the tree. Page Up, Page Down, Home and
+End scroll the text. Alt-Left, Alt-Right, Alt-Up and Backspace move through
+the history. N and P show the next and previous topic, / types a location,
+Control-F finds a topic. Q, Control-C or Control-Z closes the window.
+
+Help > XHELP Help shows this help.
+
+1 RESOURCES
+XHELP reads these X resources from the server (class XHelp):
+
+  xhelp*textFont: name   the font of the text
+  xhelp*dumpFont: name   the font of the dump

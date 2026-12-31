@@ -1,0 +1,855 @@
+; rtmenu.mac -- the menu bar (XWMENU) and its commands
+;
+; The bar has two modes.  Pinned (menuBar true): it is drawn in the top-level
+; window above the text window, BARH (22) high, and the window is that much
+; taller.  Hidden (menuHide true, BARH 0): the bar is a window of its own over
+; the top of the text, mapped when the pointer enters a thin hot-zone window
+; at the top edge and unmapped when it leaves.
+;
+; A pulldown is a child window of the top-level window, made when a menu
+; opens and destroyed when it closes, so it lies over the text; it holds a
+; copy of the bar's part above it, drawn with the titles moved left by its
+; own x so that XWEDRW can draw both.
+;
+; The windows' IDs come from the block ALLOCGC sets aside (GCRES): 26 the
+; text window, 27 the pulldown, 28 the menu's GC, 29 the hidden bar, 30 its
+; hot zone, 31 the menu font ("variable", opened by UIFONT in palini.mac: the
+; menus are not in the terminal's font).  The main loop calls MENEVT for an event that is not the text
+; window's, or any event while a menu is open (POPL is not 0).
+;
+; Commands run here only by setting state the main loop acts on: a reset is
+; written into VTBUF for PROCESSVT, which the loop calls when VTCOUNT is not
+; 0 after MENEVT; Exit sets PTEXIT as the close handler does.  A segment of
+; its own (MENSEG), with XWMENU: it calls only the root.
+
+	.TITLE	RTMENU menu bar
+	.IDENT	/V0.02/
+	.LIBRARY	/LB:[1,1]BQTMAC/
+	.LIBRARY	/SY:[X11]X11.MLB/
+	.MCALL	X11EV$, XWN$, XWE$, XWB$, SETF$S, SPWN$, DIR$
+	X11EV$
+	XWN$
+	XWE$
+	XWB$
+
+VTEFN	= 6			; the event flag of the host output loop
+MBH	= 22.			; the bar's height
+HOTH	= 8.			; the hot zone's height
+XEVFIN	= 9.			; FocusIn
+XEVFOT	= 10.			; FocusOut
+XEVENT	= 7			; EnterNotify
+XEVLVE	= 8.			; LeaveNotify
+XEVCMS	= 33.			; ClientMessage
+IDMENU	= 27.			; window IDs, as GCRES indexes
+IDGC	= 28.
+IDBAR	= 29.
+IDHOT	= 30.
+IDFNT	= 31.
+IDDLG	= 32.			; the Set-Up dialog (rtsetw.mac)
+CMSET	= 1			; commands: set-up,
+CMRDW	= 2			; redraw,
+CMRST	= 4			; reset,
+CMHRD	= 5			; hard reset,
+CMCLR	= 6			; reset and clear saved lines,
+CMEXT	= 7			; exit,
+CMHLP	= 8.			; help,
+CMABT	= 9.			; about (the Set-Up worker's box)
+
+	.PSECT	XCODE,I,RO
+
+; The main loop's call.
+; In: R0 = the event type (7 bits), the packet in REPLY.
+; Out: C set if the event was the bar's (the loop does not handle it); R0 kept.
+; VTCOUNT is not 0 when a reset was queued in VTBUF.
+	.ENABL	LSB
+MENEVT::
+	CMP	R0,#XEVFIN
+	BEQ	5$
+	CMP	R0,#XEVFOT
+	BNE	8$
+5$:
+	TSTB	REPLY+8.		; a change of the focus (mode Normal): the
+	BNE	7$			; cursor is a block with it and an outline
+	CMP	R0,#XEVFIN		; without
+	BEQ	6$
+	CLR	FOCUS
+	BR	7$
+6$:
+	MOV	#1,FOCUS
+7$:
+	MOV	#1,DRALL
+	SEC
+	RTS	PC
+8$:
+	TST	SUOPEN			; an event for the Set-Up window?
+	BEQ	9$
+	BGT	80$
+	CMP	R0,#1			; or the reply it waits for, to place it
+	BNE	9$
+	MOV	#2,SUREQ
+	SEC
+	RTS	PC
+80$:
+	MOV	R0,-(SP)
+	MOV	#REPLY+12.,R2
+	CMP	R0,#XEVEXP
+	BEQ	81$
+	CMP	R0,#XEVCMS
+	BNE	82$
+81$:
+	MOV	#REPLY+4.,R2
+82$:
+	MOV	R2,-(SP)
+	MOV	#IDDLG,R0
+	CALL	GCRES
+	MOV	(SP)+,R2
+	CMP	R0,(R2)
+	BNE	83$
+	CMP	R1,2(R2)
+	BNE	83$
+	MOV	(SP)+,R0
+	MOV	#2,SUREQ
+	SEC
+	RTS	PC
+83$:
+	MOV	(SP)+,R0
+9$:
+	TST	BARH
+	BNE	10$
+	TST	BARHID
+	BEQ	90$			; no bar (TST leaves C clear)
+10$:
+	MOV	R0,-(SP)
+	JSR	PC,MENSET
+	JSR	PC,MENEV1
+	MOV	(SP)+,R0		; (MOV keeps C)
+90$:
+	RTS	PC
+
+; Called once after the start-up sync (which drops the events before it):
+; the menu's GC, the key grab, and the pinned bar's first Expose (ClearArea
+; with exposures on the top-level window) or the hidden bar's windows.
+	.ENABL	LSB
+MENINI::
+	MOV	#OUTBUF,R0		; ChangeWindowAttributes on the top-level
+	MOV	#^X0002,(R0)+		; window: its events and FocusChange
+	MOV	#4,(R0)+
+	MOV	TOPL,(R0)+
+	MOV	TOPH,(R0)+
+	MOV	#^X0800,(R0)+		; the event mask
+	CLR	(R0)+
+	MOV	XWD+XWDEMK,(R0)+
+	MOV	XWD+XWDEMK+2,(R0)
+	BIS	#^X0020,(R0)
+	MOV	#OUTBUF,R0
+	MOV	#16.,R1
+	CALL	SENDREQ
+	TST	BARH
+	BNE	5$
+	TST	BARHID
+	BNE	5$
+	RTS	PC
+5$:
+	MOV	#IDGC,R0		; black on the Motif face, in that font
+	CALL	GCRES			; (XWEDRW draws with the descriptor's GC)
+	MOV	R0,RPRM
+	MOV	R1,RPRM+2.
+	MOV	TOPL,RPRM+4.
+	MOV	TOPH,RPRM+6.
+	MOV	#^X400C,RPRM+8.
+	CLR	RPRM+10.
+	SUB	#12.,SP
+	MOV	SP,RPRM+12.
+	MOV	#3,RPRM+14.
+	CLR	(SP)			; the foreground: pixel 0, black
+	CLR	2(SP)
+	MOV	XWBLK+XB.FCP,4(SP)	; the face as the background
+	MOV	XWBLK+XB.FCP+2,6(SP)
+	MOV	#IDFNT,R0
+	CALL	GCRES
+	MOV	R0,8.(SP)
+	MOV	R1,10.(SP)
+	MOV	#OUTBUF,R0
+	MOV	#RPRM,R1
+	CLR	R2
+	CALL	XCRGC
+	CALL	SENDREQ
+	ADD	#12.,SP
+	CLR	R1			; the menu key is F10, code 144. in KEYMAP:
+	MOV	#KEYMAP,R2		; grab it on the top-level window
+10$:
+	CMPB	(R2)+,#144.
+	BEQ	20$
+	INC	R1
+	CMP	R1,#256.
+	BLO	10$
+	BR	30$
+20$:
+	MOV	R1,MENKC
+	MOV	#OUTBUF,R0		; GrabKey, any modifiers, asynchronous
+	MOV	#^X0121,(R0)+		; opcode 33, owner events
+	MOV	#4,(R0)+		; four words
+	MOV	TOPL,(R0)+
+	MOV	TOPH,(R0)+
+	MOV	#^X8000,(R0)+		; AnyModifier
+	MOVB	R1,(R0)+		; the key
+	MOVB	#1,(R0)+		; pointer and keyboard modes: asynchronous
+	MOVB	#1,(R0)+
+	CLRB	(R0)+
+	CLR	(R0)+
+	MOV	#OUTBUF,R0
+	MOV	#16.,R1
+	CALL	SENDREQ
+30$:
+	TST	BARHID
+	BNE	40$
+	MOV	TOPL,RPRM		; pinned: ClearArea with exposures
+	MOV	TOPH,RPRM+2.
+	CLR	RPRM+4.
+	CLR	RPRM+6.
+	CLR	RPRM+8.
+	CLR	RPRM+10.
+	MOV	#1,RPRM+12.
+	MOV	#OUTBUF,R0
+	MOV	#RPRM,R1
+	CLR	R2
+	CALL	XCLRAR
+	JMP	SENDREQ
+40$:
+	MOV	#IDHOT,R0		; hidden: the hot zone, input only, mapped
+	MOV	#2,R1
+	CLR	R2
+	CLR	R3
+	MOV	WINW,R4
+	SUB	SBW,R4
+	MOV	#HOTH,R5
+	MOV	#^X0010,-(SP)		; EnterWindow
+	CALL	MKCHW
+	TST	(SP)+
+	MOV	#IDHOT,R0
+	JSR	PC,MAPID
+	MOV	#IDBAR,R0		; and the bar's window, not yet mapped
+	MOV	#1,R1
+	CLR	R2
+	CLR	R3
+	MOV	WINW,R4
+	MOV	#MBH,R5
+	MOV	#^X8024,-(SP)		; Exposure, ButtonPress, LeaveWindow
+	CALL	MKCHW
+	TST	(SP)+
+	RTS	PC
+
+; The menu block's fixed fields, which the root's copy keeps between calls
+; with the open state.
+	.ENABL	LSB
+MENSET:
+	MOV	#MNTAB,XEB+XE.TAB
+	MOV	#2,XEB+XE.CNT
+	MOV	WINW,XEB+XE.W
+	MOV	#MBH,XEB+XE.H
+	MOV	#1,XEB+XE.RGT		; Help at the right edge
+	MOV	#UIWID,XEB+XE.WFN
+	CLR	XEB+XE.HOK
+	RTS	PC
+
+
+; Create a child window of the top-level window: ID R0 (a GCRES index), class
+; R1 (1 InputOutput, 2 InputOnly), at R2, R3 size R4 by R5, the event mask's
+; low word at 2(SP) on entry (the caller removes it).  R0-R5 changed.
+	.ENABL	LSB
+MKCHW:
+	MOV	R1,-(SP)		; the frame: class, x, y, w, h
+	MOV	R2,-(SP)
+	MOV	R3,-(SP)
+	MOV	R4,-(SP)
+	MOV	R5,-(SP)
+	CALL	GCRES
+	SUB	#40.,SP			; the CreateWindow block; then h, w, y, x,
+	MOV	R0,(SP)			; class, the return address and the mask
+	MOV	R1,2(SP)
+	MOV	TOPL,4(SP)
+	MOV	TOPH,6(SP)
+	MOV	46.(SP),8.(SP)
+	MOV	44.(SP),10.(SP)
+	MOV	42.(SP),12.(SP)
+	MOV	40.(SP),14.(SP)
+	CLR	16.(SP)			; no border
+	MOV	48.(SP),18.(SP)
+	CLR	20.(SP)			; the parent's visual
+	CLR	22.(SP)
+	MOV	#^X0802,24.(SP)		; background pixel and event mask
+	CLR	26.(SP)
+	MOV	SP,R0
+	ADD	#32.,R0
+	MOV	R0,28.(SP)
+	MOV	#2,30.(SP)
+	MOV	WHITEL,32.(SP)
+	MOV	WHITEH,34.(SP)
+	MOV	52.(SP),36.(SP)
+	CLR	38.(SP)
+	CMP	48.(SP),#2
+	BNE	10$
+	MOV	#^X0800,24.(SP)		; input only: no background, just the mask
+	MOV	#1,30.(SP)
+	ADD	#4,28.(SP)
+10$:
+	MOV	#OUTBUF,R0
+	MOV	SP,R1
+	CLR	R2
+	CALL	XCRWIN
+	CALL	SENDREQ
+	ADD	#50.,SP			; the block and the frame
+	RTS	PC
+
+; Map or unmap the window of GCRES index R0.
+	.ENABL	LSB
+MAPID:
+	CLR	R1			; map
+	BR	10$
+UNMAPID:
+	MOV	#1,R1			; unmap
+10$:
+	MOV	R1,-(SP)
+	CALL	GCRES
+	MOV	R0,RPRM
+	MOV	R1,RPRM+2.
+	MOV	#OUTBUF,R0
+	MOV	#RPRM,R1
+	CLR	R2
+	CALL	XMAPW
+	TST	(SP)+
+	BEQ	20$
+	MOVB	#10.,OUTBUF		; (UnmapWindow is the next opcode on)
+20$:
+	JMP	SENDREQ
+
+; Out: C set if consumed.  R0 = the type.
+	.ENABL	LSB
+MENEV1:
+	MOV	R0,R5			; the type
+	MOV	#REPLY+12.,R4		; the event window
+	CMP	R5,#XEVEXP
+	BNE	10$
+	MOV	#REPLY+4.,R4		; (an Expose names its window first)
+10$:
+	CLR	-(SP)			; its class: 0 another window,
+	CMP	(R4),TOPL		; 1 the top-level window,
+	BNE	20$
+	CMP	2(R4),TOPH
+	BNE	20$
+	INC	(SP)
+	BR	50$
+20$:
+	TST	POPL			; 2 the pulldown's window,
+	BEQ	30$
+	CMP	(R4),POPL
+	BNE	30$
+	CMP	2(R4),POPH
+	BNE	30$
+	MOV	#2,(SP)
+	BR	50$
+30$:
+	TST	BARHID			; 3 the hidden bar, 4 its hot zone
+	BEQ	50$
+	MOV	#IDBAR,R0
+	CALL	GCRES
+	CMP	(R4),R0
+	BNE	35$
+	CMP	2(R4),R1
+	BNE	35$
+	MOV	#3,(SP)
+	BR	50$
+35$:
+	MOV	#IDHOT,R0
+	CALL	GCRES
+	CMP	(R4),R0
+	BNE	50$
+	CMP	2(R4),R1
+	BNE	50$
+	MOV	#4,(SP)
+50$:
+	MOV	(SP)+,R1
+	CMP	R5,#XEVEXP
+	BEQ	100$
+	CMP	R5,#XEVBPR
+	BEQ	200$
+	CMP	R5,#XEVBRL
+	BEQ	300$
+	CMP	R5,#XEVKPR
+	BEQ	400$
+	CMP	R5,#XEVKRL
+	BEQ	310$
+	CMP	R5,#XEVPMO
+	BEQ	310$
+	CMP	R5,#XEVENT
+	BEQ	500$
+	CMP	R5,#XEVLVE
+	BEQ	600$
+80$:
+	CLC
+	RTS	PC
+310$:
+	TST	POPL			; key release and motion: eaten while a
+	BEQ	80$			; menu is open
+300$:
+	SEC
+	RTS	PC
+; Expose: draw what is ours.
+100$:
+	TST	R1
+	BEQ	80$			; the text window's
+	CMP	R1,#4
+	BEQ	80$
+	TST	REPLY+16.
+	BNE	300$			; more to come: the last one draws
+	CMP	R1,#2
+	BEQ	110$
+	JSR	PC,MENBAR
+	BR	300$
+110$:
+	JSR	PC,MENPOP
+	BR	300$
+; ButtonPress.
+200$:
+	TST	R1
+	BNE	210$
+	TST	POPL
+	BEQ	80$			; a press in the text
+	JSR	PC,MENCLS		; outside the menu: it closes
+	BR	300$
+210$:
+	CMP	R1,#4
+	BEQ	300$
+	MOV	REPLY+24.,R2		; the press in the top-level window's
+	MOV	REPLY+26.,R3		; coordinates
+	CMP	R1,#2
+	BNE	220$
+	ADD	POPX,R2
+220$:
+	JSR	PC,MENHIT
+	BR	300$
+; KeyPress: a menu key, if a menu is open; else the menu key, which the
+; passive grab (MENINI) delivers to the top-level window.
+400$:
+	TST	POPL
+	BEQ	410$
+	JSR	PC,MENKEY
+	BR	300$
+410$:
+	CMP	R1,#1
+	BNE	80$
+	MOVB	REPLY+1,R0
+	BIC	#^C377,R0
+	CMP	R0,MENKC
+	BNE	80$
+	JSR	PC,MENSHW		; a hidden bar appears
+	CLR	R1			; open Setup
+	JSR	PC,MENOPN
+	BR	300$
+; EnterNotify in the hot zone: the hidden bar appears.
+500$:
+	CMP	R1,#4
+	BNE	80$
+	JSR	PC,MENSHW
+	BR	300$
+; LeaveNotify of the hidden bar: it goes unless a menu is open or the pointer
+; went into a window of the bar's (detail Inferior).
+600$:
+	CMP	R1,#3
+	BNE	80$
+	TST	POPL
+	BNE	300$
+	CMPB	REPLY+1,#2
+	BEQ	300$
+	JSR	PC,MENHDE
+	BR	300$
+
+; A press at R2, R3 on the bar or a pulldown.
+	.ENABL	LSB
+MENHIT:
+	MOV	#XEB,R0
+	MOV	R2,R1
+	MOV	R3,R2
+	CALL	XWEHIT
+	CMP	R0,#XEPBAR
+	BNE	10$
+	TST	POPL
+	BEQ	5$
+	CMP	R1,XEB+XE.OPN
+	BNE	4$
+	JMP	MENCLS			; the open menu's title again: close it
+4$:
+	MOV	R1,-(SP)
+	JSR	PC,MENCLS		; another menu was open
+	MOV	(SP)+,R1
+5$:
+	JMP	MENOPN
+10$:
+	CMP	R0,#XEPITM
+	BNE	20$
+	MOV	#XEB,R0
+	CALL	XWERUN
+	MOV	R1,-(SP)
+	JSR	PC,MENCLS
+	MOV	(SP)+,R0
+	JMP	MENCMD
+20$:
+	CMP	R0,#XEPDIS
+	BEQ	90$			; a separator or a disabled item
+	JMP	MENCLS			; anywhere else: close
+90$:
+	RTS	PC
+
+; A key while a menu is open.
+	.ENABL	LSB
+MENKEY:
+	MOVB	REPLY+1,R1		; the keycode
+	BIC	#^C377,R1
+	CLR	R0
+	BISB	KEYMAP(R1),R0		; 1-4: up, down, right, left, else the
+	MOV	#XEKUP,R1		; character
+	CMP	R0,#1
+	BEQ	50$
+	MOV	#XEKDWN,R1
+	CMP	R0,#2
+	BEQ	50$
+	MOV	#XEKRGT,R1
+	CMP	R0,#3
+	BEQ	50$
+	MOV	#XEKLFT,R1
+	CMP	R0,#4
+	BEQ	50$
+	MOV	#XEKRET,R1
+	CMP	R0,#15
+	BEQ	50$
+	CMP	R0,#12
+	BEQ	50$
+	MOV	#XEKESC,R1
+	CMP	R0,#33
+	BNE	90$
+50$:
+	MOV	#XEB,R0
+	CALL	XWEKEY
+	CMP	R0,#XERRUN
+	BNE	60$
+	MOV	R1,-(SP)
+	JSR	PC,MENCLS
+	MOV	(SP)+,R0
+	JMP	MENCMD
+60$:
+	CMP	R0,#XERCLS
+	BNE	70$
+	JMP	MENCLS
+70$:
+	TST	XEB+XE.OPN
+	BMI	90$
+	CMP	XEB+XE.OPN,MENLST	; Left or Right opened the next menu:
+	BEQ	80$			; a new pulldown window
+	JSR	PC,MENDEL
+	JSR	PC,MENMK
+	JMP	MENBAR
+80$:
+	JSR	PC,MENBAR
+	JMP	MENPOP
+90$:
+	RTS	PC
+
+; Open menu R1 (a title was pressed or a key moved to it).
+	.ENABL	LSB
+MENOPN:
+	MOV	#XEB,R0
+	CALL	XWEOPN
+	JSR	PC,MENMK
+	JMP	MENBAR			; the opened title shows armed
+
+; Make the pulldown's window for the open menu XEB+XE.OPN.
+	.ENABL	LSB
+MENMK:
+	MOV	XEB+XE.OPN,MENLST
+	MOV	XEB+XE.DX,POPX
+	MOV	#IDMENU,R0
+	CALL	GCRES			; the pulldown window's ID
+	MOV	R0,POPL
+	MOV	R1,POPH
+	MOV	#IDMENU,R0
+	MOV	#1,R1
+	MOV	POPX,R2
+	CLR	R3
+	MOV	XEB+XE.DW,R4
+	MOV	XEB+XE.DY,R5
+	ADD	XEB+XE.DH,R5
+	MOV	#^X8004,-(SP)		; Exposure and ButtonPress
+	CALL	MKCHW
+	TST	(SP)+
+	MOV	#IDMENU,R0
+	JMP	MAPID
+
+; Close the open menu, if any, redraw the bar, and put a hidden bar away.
+	.ENABL	LSB
+MENCLS:
+	TST	POPL
+	BEQ	90$
+	MOV	#XEB,R0
+	CALL	XWECLS
+	JSR	PC,MENDEL
+	JSR	PC,MENBAR
+	JMP	MENHDE
+90$:
+	RTS	PC
+
+; Destroy the pulldown's window.
+	.ENABL	LSB
+MENDEL:
+	MOV	POPL,RPRM
+	MOV	POPH,RPRM+2.
+	CLR	POPL
+	CLR	POPH
+	MOV	#OUTBUF,R0
+	MOV	#RPRM,R1
+	CLR	R2
+	CALL	XDESTW
+	JMP	SENDREQ
+
+; The hidden bar: appear, go.  Nothing if the bar is pinned.
+	.ENABL	LSB
+MENSHW:
+	TST	BARHID
+	BEQ	90$
+	TST	BARVIS
+	BNE	90$
+	INC	BARVIS
+	MOV	#IDBAR,R0
+	JMP	MAPID
+90$:
+	RTS	PC
+	.ENABL	LSB
+MENHDE:
+	TST	BARHID
+	BEQ	90$
+	TST	BARVIS
+	BEQ	90$
+	CLR	BARVIS
+	MOV	#IDBAR,R0
+	JMP	UNMAPID
+90$:
+	RTS	PC
+
+; Draw the bar: in the top-level window, or the hidden bar's window while it
+; shows.
+	.ENABL	LSB
+MENBAR:
+	MOV	#XEB,R0
+	CALL	XWELAY			; (it clobbers R0-R4)
+	TST	BARHID
+	BEQ	10$
+	TST	BARVIS
+	BEQ	90$
+	MOV	#IDBAR,R0
+	CALL	GCRES
+	MOV	R0,R4
+	MOV	R1,R5
+	BR	20$
+10$:
+	MOV	TOPL,R4
+	MOV	TOPH,R5
+20$:
+	BR	MENDRW
+90$:
+	RTS	PC
+
+; Draw the pulldown's window: the bar and the pulldown with the titles moved
+; left by POPX, and the pulldown at its left edge.
+	.ENABL	LSB
+MENPOP:
+	MOV	POPX,R2
+	MOV	#XEB+XE.MX,R3
+	MOV	#8.,R4
+10$:
+	SUB	R2,(R3)+
+	SOB	R4,10$
+	CLR	XEB+XE.DX
+	MOV	POPL,R4
+	MOV	POPH,R5
+	JSR	PC,MENDRW
+	MOV	POPX,R2
+	MOV	#XEB+XE.MX,R3
+	MOV	#8.,R4
+20$:
+	ADD	R2,(R3)+
+	SOB	R4,20$
+	MOV	POPX,XEB+XE.DX
+	RTS	PC
+
+; XWEDRW into the window R4/R5, with the menu's GC: the descriptor's window and
+; GC are named for them while it draws.
+	.ENABL	LSB
+MENDRW:
+	MOV	WINL,-(SP)
+	MOV	WINH,-(SP)
+	MOV	GCL,-(SP)
+	MOV	GCH,-(SP)
+	MOV	R4,WINL
+	MOV	R5,WINH
+	MOV	#IDGC,R0
+	CALL	GCRES
+	MOV	R0,GCL
+	MOV	R1,GCH
+	MOV	#XWD,R0
+	MOV	#XWBLK,R1
+	MOV	#XEB,R2
+	CALL	XWEDRW
+	MOV	(SP)+,GCH
+	MOV	(SP)+,GCL
+	MOV	(SP)+,WINH
+	MOV	(SP)+,WINL
+	RTS	PC
+
+; Run command R0.  Redraw is a repaint of the text; the resets are written
+; into VTBUF for the main loop to hand to the emulator, and the last of them
+; also forgets the saved lines.
+	.ENABL	LSB
+MENCMD:
+	CLR	R1			; R1 = the worker's box: 0 Set-Up, 1 About
+	CMP	R0,#CMSET
+	BEQ	3$
+	CMP	R0,#CMABT
+	BNE	5$
+	INC	R1
+3$:
+	TST	SUOPEN			; one box at a time
+	BNE	4$
+	MOV	R1,SUMODE
+	MOV	#1,SUREQ		; the dialog is another segment's: the
+4$:
+	RTS	PC			; main loop calls it
+5$:
+	CMP	R0,#CMRDW
+	BNE	10$
+	MOV	#1,DRALL
+	MOV	#1,DRCLR
+	MOV	#1,DRSBAR
+	RTS	PC
+10$:
+	CMP	R0,#CMRST
+	BNE	20$
+	MOV	#RSTSEQ,R1
+	MOV	#4,R2
+	BR	50$
+20$:
+	CMP	R0,#CMHRD
+	BEQ	25$
+	CMP	R0,#CMCLR
+	BNE	30$
+	CLR	HISTCNT			; the saved lines go; the view is the live
+	CLR	VIEWBACK		; screen
+	MOV	#1,DRALL
+	MOV	#1,DRSBAR
+25$:
+	MOV	#HRDSEQ,R1
+	MOV	#2,R2
+	BR	50$
+30$:
+	CMP	R0,#CMEXT
+	BNE	40$
+	MOV	#1,PTEXIT
+	SETF$S	#VTEFN
+	RTS	PC
+40$:
+	CMP	R0,#CMHLP
+	BNE	90$
+	BR	MENHLP
+50$:
+	MOV	R2,VTCOUNT
+	MOV	#VTBUF,R0
+60$:
+	MOVB	(R1)+,(R0)+
+	SOB	R2,60$
+	CLR	VTVFC
+	MOV	#1,PTDIRT
+90$:
+	RTS	PC
+
+; Help: start XHELP on the RSXTERM topic as the task XHTtt1, tt being the unit
+; of the terminal, as XFV does.  One help window per terminal: while it runs
+; the item does nothing.
+	.ENABL	LSB
+MENHLP:
+	CMP	HLPE,#-1
+	BEQ	90$
+	MOV	VTUNIT,R2
+	MOV	R2,R3
+	ASH	#-3,R3
+	BIC	#^C7,R3
+	ADD	#'0,R3
+	BIC	#^C7,R2
+	ADD	#'0,R2
+	MOV	#OUTBUF,R0		; the command line (SPWN$ copies it)
+	MOV	#HC1,R1
+	MOV	#HC1L,R4
+10$:
+	MOVB	(R1)+,(R0)+
+	SOB	R4,10$
+	MOVB	R3,(R0)+
+	MOVB	R2,(R0)+
+	MOVB	#'1,(R0)+
+	MOV	#HC2,R1
+	MOV	#HC2L,R4
+20$:
+	MOVB	(R1)+,(R0)+
+	SOB	R4,20$
+	MOVB	R3,(R0)+
+	MOVB	R2,(R0)+
+	MOVB	#'1,(R0)+
+	MOV	#HC3,R1
+	MOV	#HC3L,R4
+30$:
+	MOVB	(R1)+,(R0)+
+	SOB	R4,30$
+	SUB	#OUTBUF,R0
+	MOV	#HLPS,R1
+	MOV	R0,S.PWCL(R1)
+	MOV	#-1,HLPE
+	DIR$	R1
+	BCC	90$
+	CLR	HLPE
+90$:
+	RTS	PC
+
+	.PSECT	MENTXT,RO,D
+; The menus: Setup (0) and Help (1, at the right edge).  A command that is
+; not built yet is disabled.
+MNTAB:	.WORD	TSETUP,5,MISET,8.
+	.WORD	THELP,4,MIHLP,2
+MISET:	.WORD	TSET,9.,0,0,CMSET,0,0,0
+	.WORD	TRDW,13.,0,0,CMRDW,0,0,0
+	.WORD	0,0,0,0,0,XEFSEP,0,0
+	.WORD	TRST,5,0,0,CMRST,0,0,0
+	.WORD	THRD,10.,0,0,CMHRD,0,0,0
+	.WORD	TCLR,27.,0,0,CMCLR,0,0,0
+	.WORD	0,0,0,0,0,XEFSEP,0,0
+	.WORD	TEXT,4,0,0,CMEXT,0,0,0
+MIHLP:	.WORD	TTHLP,12.,0,0,CMHLP,0,0,0
+	.WORD	TABT,13.,0,0,CMABT,0,0,0
+TSETUP:	.ASCII	/Setup/
+THELP:	.ASCII	/Help/
+TSET:	.ASCII	/Set-Up.../
+TRDW:	.ASCII	/Redraw Window/
+TRST:	.ASCII	/Reset/
+THRD:	.ASCII	/Hard Reset/
+TCLR:	.ASCII	/Reset and Clear Saved Lines/
+TEXT:	.ASCII	/Exit/
+TTHLP:	.ASCII	/RSXTERM Help/
+TABT:	.ASCII	/About RSXTERM/
+; DECSTR (CSI ! p) and RIS (ESC c)
+RSTSEQ:	.BYTE	33,'[,'!,'p
+HRDSEQ:	.BYTE	33,'c
+HC1:	.ASCII	+RUN LB:[X11]XHELP/TASK=XHT+
+HC1L	= .-HC1
+HC2:	.ASCII	+/CMD="XHT+
+HC2L	= .-HC2
+HC3:	.ASCII	+ RSXTERM"+
+HC3L	= .-HC3
+	.EVEN
+HLPS:	SPWN$	MCR...,,,,,,,HLPE,OUTBUF,0
+
+	.END

@@ -1,0 +1,196 @@
+; rgdraw.mac -- ReGIS pen and drawing
+;
+; The pen GC (color, line style, font) and the one routine that draws.
+;
+; State: RGPEN the pen and RGOMP the output map; RGLP the pixel the GC has;
+; RGPAT,RGLPAT line pattern wanted and set; RGMG1,RGMG2 say the GC exists.
+
+	.TITLE	RGDRAW
+	.SBTTL	RSXTERM ReGIS drawing
+	.IDENT	/V0.02/
+	.LIBRARY	/LB:[1,1]BQTMAC/
+	.INCLUDE	/rgdef.mac/
+
+	.PSECT	VTCOD,I,RO
+
+; Draw one thing with the pen, into the window and then into the pixmap.
+; RGARF says what: 0 the segment in RGSEG, 1 the arc in RGARC, 2 that arc
+; filled, 3 the RGNV corners in RGVTX filled, 4 the text in RGTXT. Makes the
+; pixmap and pen GC when first needed. All registers may be changed.
+	.ENABL	LSB
+REGDRW::
+	JSR	PC,REGRDY		; the pixmap and the pen GC
+	BCC	10$
+	RTS	PC
+10$:	JSR	PC,REGINK		; R0 = address of the pixel, R1 = function
+	CMP	R1,RGFNC		; is the GC already set so?
+	BNE	30$
+	CMP	(R0),RGLP
+	BNE	30$
+	CMP	2(R0),RGLP+2.
+	BEQ	40$
+30$:	MOV	R1,RGFNC		; no: ChangeGC (function, foreground)
+	CLR	RGFNC+2.
+	MOV	(R0),RGLP
+	MOV	2(R0),RGLP+2.
+	MOV	#REGGCI,R0
+	JSR	PC,GCRES
+	MOV	R0,GPRM
+	MOV	R1,GPRM+2.
+	MOV	#5,GPRM+4.
+	CLR	GPRM+6.
+	MOV	#RGFNC,GPRM+8.		; RGFNC then RGLP: two longwords
+	MOV	#2,GPRM+10.
+	MOV	#OUTBUF,R0
+	MOV	#GPRM,R1
+	CLR	R2
+	CALL	XCHGC
+	CALL	SENDREQ
+40$:	JSR	PC,REGLIN		; and the line style
+	MOV	#REGGCI,R0
+	JSR	PC,GCRES
+	MOV	WINL,RGPRM		; first into the window
+	MOV	WINH,RGPRM+2.
+	MOV	R0,RGPRM+4.
+	MOV	R1,RGPRM+6.
+	MOV	#RGSEG,RGPRM+8.
+	MOV	#1,RGPRM+10.
+	MOV	#OUTBUF,R0
+	MOV	#RGPRM,R1
+	CLR	R2
+	JSR	PC,REGENC		; build the request
+	JSR	PC,SENDREQ
+	BCS	90$
+	MOV	RGPI,R0			; and the same segment into the pixmap
+	JSR	PC,GCRES
+	MOV	R0,RGPRM
+	MOV	R1,RGPRM+2.
+	MOV	#REGGCI,R0
+	JSR	PC,GCRES
+	MOV	R0,RGPRM+4.
+	MOV	R1,RGPRM+6.
+	MOV	#RGSEG,RGPRM+8.
+	MOV	#1,RGPRM+10.
+	MOV	#OUTBUF,R0
+	MOV	#RGPRM,R1
+	CLR	R2
+	JSR	PC,REGENC
+	JMP	SENDREQ
+90$:	RTS	PC
+
+; Make sure the pixmap exists, at the window's size, and the pen GC.
+; Out: C set if a request cannot be sent.
+	.ENABL	LSB
+REGRDY::
+	JSR	PC,REGPM
+	BCS	90$
+	CMP	RGMG1,#REGMG1		; does the server have the pen GC?
+	BNE	10$
+	CMP	RGMG2,#REGMG2
+	BEQ	20$
+10$:	JSR	PC,REGMK
+20$:	CLC
+90$:	RTS	PC
+
+; Create the pen GC: foreground and the terminal font.
+	.ENABL	LSB
+REGMK:
+	MOV	#REGMG1,RGMG1		; note that the GC exists
+	MOV	#REGMG2,RGMG2
+	MOV	#-1,RGLP		; no color set yet
+	MOV	#-1,RGLP+2.
+	CLR	RGTFW			; its font is not the text font
+	MOV	#REGGCI,R0
+	JSR	PC,GCRES
+	MOV	R0,GPRM
+	MOV	R1,GPRM+2.
+	MOV	WINL,GPRM+4.		; drawable it is made for
+	MOV	WINH,GPRM+6.
+	MOV	#40004,GPRM+8.		; foreground and font
+	CLR	GPRM+10.
+	MOV	#GCVAL,GPRM+12.
+	MOV	#2,GPRM+14.		; two values
+	MOV	WHITEL,GCVAL
+	MOV	WHITEH,GCVAL+2.
+	MOV	FONTL,GCVAL+4.
+	MOV	FONTL+2.,GCVAL+6.
+	MOV	#1,RGLPAT		; a new GC draws solid
+	CALL	SENDGC			; CreateGC
+	JMP	REGCLI			; keep drawing on the screen area
+
+; What to draw with, from the writing mode and the pen.
+; Out: R0 = address of a two-word pixel value, R1 = the GC function.
+;      R2 changed.
+	.ENABL	LSB
+REGINK:
+	MOV	#GXCPY,R1
+	MOV	RGPEN,R2
+	CMP	RGWMD,#RGWCMP
+	BEQ	30$
+	CMP	RGWMD,#RGWERA
+	BNE	10$
+	MOV	#WHITEL,R0		; erase: the text background,
+	MOV	RGBG,R2			; or the S(I) color if one was chosen
+	BMI	90$
+; The XWD names follow black on white: BLACKL is the text FOREGROUND and
+; WHITEL the background. Without color, pen 0 is dark, all others lit.
+10$:	MOV	#BLACKL,R0
+	TST	R2
+	BNE	20$
+	MOV	#WHITEL,R0
+20$:	TST	COLEN
+	BEQ	90$
+	MOV	R2,R0			; color: the pen number,
+	ASL	R0			; times 4: into the output map,
+	ASL	R0			; which holds pixels
+	ADD	#RGOMP,R0
+	BR	90$
+30$:	MOV	#GXXOR,R1		; complement: white and black swap
+	MOV	#RGXPX,R0
+	MOV	WHITEL,(R0)
+	MOV	WHITEH,2(R0)
+	MOV	BLACKL,R2
+	XOR	R2,(R0)
+	MOV	BLACKH,R2
+	XOR	R2,2(R0)
+90$:	RTS	PC
+
+; Bring the pen GC's line style up to W(P): 0 and 1 solid, 4 and the bit
+; strings like 10 dotted, 2 long dashes, the rest short dashes.
+	.ENABL	LSB
+REGLIN:
+	CMP	RGPAT,RGLPAT		; unchanged since last time?
+	BEQ	90$
+	MOV	RGPAT,RGLPAT
+	CLR	GCVAL			; LineSolid
+	CLR	GCVAL+2.
+	MOV	#4,GCVAL+4.		; dashes of 4 unless chosen below
+	CLR	GCVAL+6.
+	CMP	RGPAT,#1		; P0, P1: solid
+	BLOS	30$
+	INC	GCVAL			; LineOnOffDash
+	CMP	RGPAT,#4		; P4 and bit strings: dots
+	BEQ	10$
+	CMP	RGPAT,#10.
+	BHIS	10$
+	CMP	RGPAT,#2		; P2: long dashes
+	BNE	30$
+	MOV	#8.,GCVAL+4.
+	BR	30$
+10$:	MOV	#2,GCVAL+4.		; dots are 2 on, 2 off
+30$:	MOV	#REGGCI,R0
+	JSR	PC,GCRES
+	MOV	R0,GPRM
+	MOV	R1,GPRM+2.
+	MOV	#40,GPRM+4.		; line-style
+	MOV	#40,GPRM+6.		; and dashes (bit 21)
+	MOV	#GCVAL,GPRM+8.
+	MOV	#2,GPRM+10.
+	MOV	#OUTBUF,R0
+	MOV	#GPRM,R1
+	CLR	R2
+	CALL	XCHGC
+	CALL	SENDREQ
+90$:	RTS	PC
+
+	.END

@@ -1,0 +1,35 @@
+; rguvc.mac -- direction vectors, included by RGTEXT and RGTOPT: each is its
+; own sub-overlay and may not call the other.
+; A vector of length R1 in direction R0 (0..7, anticlockwise from east, screen
+; y down).
+; Out: R2 = dx, R3 = dy. R0,R4,R5 changed; R1 kept.
+	.ENABL	LSB
+REGUVC:
+	MOV	R0,-(SP)
+	ADD	#2,R0			; y: a quarter turn on
+	BIC	#^C7,R0
+	JSR	PC,REGAXS
+	MOV	R2,R3
+	MOV	(SP)+,R0		; and x, falling into REGAXS
+
+; R1 times the cosine of R0 * 45 degrees. Out: R2. R4,R5 changed.
+	.ENABL	LSB
+REGAXS:
+	CLR	R2
+	CMP	R0,#2
+	BEQ	90$
+	CMP	R0,#6
+	BEQ	90$
+	MOV	R1,R2
+	BIT	#1,R0
+	BEQ	10$
+	MOV	R1,R4			; diagonal: times 181/256
+	MUL	#181.,R4
+	ASHC	#-8.,R4
+	MOV	R5,R2
+10$:	CMP	R0,#3
+	BLO	90$
+	CMP	R0,#5
+	BHI	90$
+	NEG	R2
+90$:	RTS	PC

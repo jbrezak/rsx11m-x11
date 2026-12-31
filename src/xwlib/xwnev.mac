@@ -1,0 +1,150 @@
+; XWNEV.MAC -- Frame event classification and teardown (XWMAIN).
+; Reentrant, code only. Split from XWMAIN so a client with tight address space
+; can overlay the init code (XWNINI/XWNSET/XWNWIN) separately from this code,
+; which runs only when a close request arrives and at exit. The descriptor
+; offsets are the XWD* symbols from the XWN$ macro in X11.MLB.
+
+	.TITLE	XWNEV Main window events and end
+	.IDENT	/V0.02/
+	.LIBRARY	/SY:[X11]X11.MLB/
+	.MCALL	X11EV$, XWN$
+	X11EV$
+	XWN$
+	.PSECT	XWCODE,I,RO
+
+; XWNEVT: R0=descriptor, R1=32-byte event packet (little endian). Returns
+; R0 = XWAEXP for an Expose on the frame window (rectangle copied to
+; XWDEXP), XWACLS for a WM_DELETE_WINDOW ClientMessage to the frame, XWACFG
+; for a ConfigureNotify that changes the size of the frame window (XWDW and
+; XWDH updated), XWANON for one that does not (a move or restack), or XWAOTH
+; for anything else, which the caller handles. Clobbers R0-R5.
+	.ENABL	LSB
+XWNEVT::
+	MOV	R0,-(SP)
+	MOV	R1,-(SP)
+	SUB	#14.,SP
+	MOVB	(R1),R2
+	BIC	#^C177,R2
+	CMP	R2,#XEVEXP
+	BEQ	20$
+	CMP	R2,#XEVCLM
+	BEQ	30$
+	CMP	R2,#XEVCFG
+	BNE	10$
+	JMP	40$
+10$:
+	MOV	#XWAOTH,R0
+	BR	90$
+20$:
+	MOV	14.(SP),R0
+	CLR	R1
+	MOV	SP,R2
+	CALL	X11EXP
+	MOV	16.(SP),R5
+	CMP	(SP),XWDWIN(R5)
+	BNE	10$
+	CMP	2(SP),XWDWIN+2(R5)
+	BNE	10$
+	ADD	#XWDEXP,R5
+	MOV	SP,R4
+	MOV	#7.,R3
+25$:
+	MOV	(R4)+,(R5)+
+	DEC	R3
+	BNE	25$
+	MOV	#XWAEXP,R0
+	BR	90$
+30$:
+	MOV	14.(SP),R0
+	CMPB	1(R0),#32.
+	BNE	10$
+	ADD	#4.,R0
+	CLR	R1
+	CALL	X11G32
+	MOV	16.(SP),R5
+	CMP	R0,XWDWIN(R5)
+	BNE	10$
+	CMP	R1,XWDWIN+2(R5)
+	BNE	10$
+	MOV	R2,R0
+	CLR	R1
+	CALL	X11G32
+	MOV	16.(SP),R5
+	CMP	R0,XWDPRO(R5)
+	BNE	10$
+	CMP	R1,XWDPRO+2(R5)
+	BNE	10$
+	MOV	14.(SP),R0
+	ADD	#12.,R0
+	CLR	R1
+	CALL	X11G32
+	MOV	16.(SP),R5
+	CMP	R0,XWDDEL(R5)
+	BNE	10$
+	CMP	R1,XWDDEL+2(R5)
+	BNE	10$
+	MOV	#XWACLS,R0
+	BR	90$
+40$:
+	MOV	14.(SP),R0		; the configured window
+	ADD	#XCFWIN,R0
+	CLR	R1
+	CALL	X11G32
+	MOV	16.(SP),R5
+	CMP	R0,XWDWIN(R5)
+	BNE	70$
+	CMP	R1,XWDWIN+2(R5)
+	BNE	70$
+	MOV	14.(SP),R0
+	ADD	#XCFW,R0
+	CLR	R1
+	CALL	X11G16
+	MOV	R0,(SP)
+	MOV	14.(SP),R0
+	ADD	#XCFH,R0
+	CLR	R1
+	CALL	X11G16
+	MOV	16.(SP),R5
+	CMP	(SP),XWDW(R5)
+	BNE	50$
+	CMP	R0,XWDH(R5)
+	BNE	50$
+	MOV	#XWANON,R0
+	BR	90$
+50$:
+	MOV	(SP),XWDW(R5)
+	MOV	R0,XWDH(R5)
+	MOV	#XWACFG,R0
+	BR	90$
+70$:
+	MOV	#XWAOTH,R0
+90$:
+	ADD	#18.,SP
+	RTS	PC
+
+; XWNEND: R0=descriptor. Sends DestroyWindow for the frame window through
+; the write entry. The GC is released when the connection closes.
+; Returns C clear on success, C set if the write failed. Clobbers R0-R5.
+	.ENABL	LSB
+XWNEND::
+	MOV	R0,-(SP)
+	SUB	#4.,SP
+	MOV	R0,R5
+	MOV	XWDWIN(R5),(SP)
+	MOV	XWDWIN+2(R5),2(SP)
+	MOV	XWDOBF(R5),R0
+	MOV	SP,R1
+	CLR	R2
+	CALL	XDESTW
+	MOV	4(SP),R2
+	JSR	PC,@XWDWR(R2)
+	BCS	80$
+	ADD	#6.,SP
+	CLC
+	RTS	PC
+80$:
+	ADD	#6.,SP
+	SEC
+	RTS	PC
+
+	.END

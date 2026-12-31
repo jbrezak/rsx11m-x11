@@ -1,0 +1,122 @@
+; XWBAR.MAC -- Horizontal bar graph: a value against a maximum.
+; Reentrant, code only. The caller owns the frame descriptor (XWN$) and a bar
+; block (XH.* offsets from XWH$ in X11.MLB).
+;
+; XWBAR   R0 = frame descriptor, R2 = bar block. Draws, in this order: the
+;         trough (the box filled with the XH.TGC GC), the outline (XH.OGC) and
+;         the value, a fill from the left XH.W * XH.VAL / XH.MAX pixels wide
+;         (XH.FGC). A GC field holds the address of a two-word GC ID; 0 leaves
+;         that part out. XH.VAL and XH.MAX are unsigned; a value over the
+;         maximum fills the box and a zero maximum fills nothing. C set on
+;         failure. All registers are preserved. Horizontal only.
+
+	.TITLE	XWBAR Horizontal bar graph
+	.IDENT	/V0.01/
+	.LIBRARY	/SY:[X11]X11.MLB/
+	.MCALL	XWN$, XWH$
+	XWN$
+	XWH$
+	.PSECT	XWCODE,I,RO
+
+; Stack: the request parameters (12 bytes), the rectangle (8), then R0-R5.
+HRECT	= 12.
+HDESC	= 20.
+HBLK	= 24.
+
+	.ENABL	LSB
+XWBAR::
+	MOV	R5,-(SP)
+	MOV	R4,-(SP)
+	MOV	R3,-(SP)
+	MOV	R2,-(SP)
+	MOV	R1,-(SP)
+	MOV	R0,-(SP)
+	SUB	#20.,SP
+	MOV	HBLK(SP),R3
+	MOV	(R3),HRECT(SP)
+	MOV	2(R3),HRECT+2(SP)
+	MOV	4(R3),HRECT+4(SP)
+	MOV	6(R3),HRECT+6(SP)
+	MOV	XH.TGC(R3),R4
+	BEQ	10$
+	CLR	R5			; fill
+	JSR	PC,90$
+	BCS	80$
+10$:
+	MOV	HBLK(SP),R3
+	MOV	XH.OGC(R3),R4
+	BEQ	20$
+	MOV	#1,R5			; outline
+	JSR	PC,90$
+	BCS	80$
+20$:
+	MOV	HBLK(SP),R3
+	MOV	XH.FGC(R3),R4
+	BEQ	70$
+	MOV	XH.MAX(R3),R1
+	BEQ	70$
+	MOV	XH.VAL(R3),R0
+	CMP	R0,R1
+	BLO	30$
+	MOV	R1,R0
+30$:
+	TST	R1			; keep both in signed range for MUL/DIV
+	BPL	40$
+	CLC
+	ROR	R0
+	CLC
+	ROR	R1
+40$:
+	MOV	R1,-(SP)
+	MUL	XH.W(R3),R0		; R0:R1 = value * width
+	DIV	(SP)+,R0
+	TST	R0
+	BEQ	70$
+	MOV	R0,HRECT+4(SP)
+	CLR	R5
+	JSR	PC,90$
+	BCS	80$
+70$:
+	ADD	#20.,SP
+	CLC
+	BR	87$
+80$:
+	ADD	#20.,SP
+	SEC
+87$:
+	MOV	(SP)+,R0		; MOV leaves the carry alone
+	MOV	(SP)+,R1
+	MOV	(SP)+,R2
+	MOV	(SP)+,R3
+	MOV	(SP)+,R4
+	MOV	(SP)+,R5
+	RTS	PC
+
+; Send one rectangle: R4 = GC ID address, R5 = 0 fill, 1 outline. The caller's
+; frame is two bytes higher here.
+90$:
+	MOV	HDESC+2(SP),R3
+	MOV	XWDWIN(R3),2(SP)
+	MOV	XWDWIN+2(R3),4(SP)
+	MOV	(R4),6(SP)
+	MOV	2(R4),8.(SP)
+	MOV	SP,R0
+	ADD	#HRECT+2,R0
+	MOV	R0,10.(SP)
+	MOV	#1,12.(SP)
+	MOV	XWDOBF(R3),R0
+	MOV	SP,R1
+	ADD	#2,R1
+	CLR	R2
+	TST	R5
+	BNE	91$
+	CALL	XPFREC
+	BR	92$
+91$:
+	CALL	XPYREC
+92$:
+	MOV	HDESC+2(SP),R2
+	JSR	PC,@XWDWR(R2)
+	RTS	PC
+
+	.END

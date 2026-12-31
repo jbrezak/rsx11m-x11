@@ -1,0 +1,116 @@
+; X11POCS.MAC -- What happens when library code faults.  PTRAP faults in
+; supervisor mode (odd address, memory protect, reserved instruction, and an
+; odd address while PGETD-style D remapping is in effect).  The task's SST
+; routine records the stacked PS and PC, resets SP and resumes at RESUME, then
+; the test checks that the fault came from supervisor mode in the library,
+; that the library can be called again, and what became of the remapping.
+
+	.TITLE	X11POCS Supervisor library fault test
+	.IDENT	/V0.01/
+	.LIBRARY	/LB:[1,1]BQTMAC/
+	.MCALL	.MSG, EXIT$S, SVTK$S, MSDS$S
+	.INCLUDE	/pocdef.mac/
+
+; Long-range conditional jumps: the .MSG expansions are big.
+	.MACRO	JNE	L,?X
+	BEQ	X
+	JMP	L
+X:
+	.ENDM
+	.MACRO	JEQ	L,?X
+	BNE	X
+	JMP	L
+X:
+	.ENDM
+	.MACRO	JLO	L,?X
+	BHIS	X
+	JMP	L
+X:
+	.ENDM
+	.MACRO	JHI	L,?X
+	BLOS	X
+	JMP	L
+X:
+	.ENDM
+
+	.PSECT	TSTDAT,D,RW
+KIND:	.WORD	0
+SAVSP:	.WORD	0
+HIT:	.WORD	0			; the SST routine ran
+GOTPS:	.WORD	0
+GOTPC:	.WORD	0
+MAPW:	.WORD	0
+SSTTAB:	.WORD	H0,H1,0,0,H4,0,0,0	; odd/bus, MPV, ..., reserved instr
+
+	.PSECT	TSTCOD,I,RO
+	.ENABL	LSB
+START:
+	SVTK$S	#SSTTAB,#8.
+	CLR	KIND
+10$:
+	CLR	HIT
+	MOV	SP,SAVSP
+	MOV	KIND,R0
+	CALL	PTRAP
+RESUME:
+	MOV	SAVSP,SP		; the SST routine may have damaged it
+	TST	HIT
+	BNE	5$
+	CMP	KIND,#1			; a /PR:5 task maps that address (APR 4)
+	JNE	70$			; PTRAP returned: no fault
+	.MSG	<"X11POCS: kind 1: address 100000 is mapped here, skipped">
+	INC	KIND
+	JMP	10$
+5$:
+	MOV	GOTPS,R1
+	BIC	#37777,R1		; the current mode bits of the stacked PS
+	CMP	R1,#40000		; supervisor mode?
+	JNE	71$
+	CMP	GOTPC,#160000		; the PC is in the library (APR 7)
+	JLO	72$
+	CMP	GOTPC,#161777
+	JHI	72$
+	.MSG	<"X11POCS: kind %D: SST ran, stacked PS=%O PC=%O">,<KIND,GOTPS,GOTPC>
+	MOV	#1,R0			; the library still works afterwards
+	MOV	#2,R1
+	CALL	PADD
+	CMP	R0,#3
+	JNE	73$
+	MSDS$S	#100000			; the supervisor D mapping now
+	MOV	@#46,MAPW
+	.MSG	<"X11POCS: kind %D: mapping word after the fault %O">,<KIND,MAPW>
+	MSDS$S	#0			; put it back
+	INC	KIND
+	CMP	KIND,#4
+	JLO	10$
+	.MSG	<"X11POCS: all faults caught">
+	BR	90$
+70$:
+	.MSG	<"X11POCS: kind %D: no fault">,<KIND>
+	BR	90$
+71$:
+	.MSG	<"X11POCS: kind %D: PS=%O is not supervisor mode">,<KIND,GOTPS>
+	BR	90$
+72$:
+	.MSG	<"X11POCS: kind %D: PC=%O is not in the library">,<KIND,GOTPC>
+	BR	90$
+73$:
+	.MSG	<"X11POCS: kind %D: library broken after the fault R0=%O">,<KIND,R0>
+90$:
+	EXIT$S
+	.DSABL	LSB
+
+; The SST routines.  Odd address and reserved instruction: (SP)=PC, 2(SP)=PS.
+; Memory protect: SR1, SR2, SR0, PC, PS.
+H0:
+H4:
+	MOV	(SP),GOTPC
+	MOV	2(SP),GOTPS
+	INC	HIT
+	JMP	RESUME
+H1:
+	MOV	6(SP),GOTPC
+	MOV	10(SP),GOTPS
+	INC	HIT
+	JMP	RESUME
+	.END	START

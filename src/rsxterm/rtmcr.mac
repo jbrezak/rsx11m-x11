@@ -1,0 +1,258 @@
+; rtmcr.mac -- VT allocation, MCR session, and child I/O.
+
+; Create and configure the VT, then start login for the invoking account.
+; Carry set on failure. Successful login is handled by VTEVNT.
+	.IF DF RTVT
+	.ENABL	LSB
+STARTVT:
+	GIN$S	#GI.UAB,#OUTBUF,#132.,#0,#0
+	BCS	10$
+	GIN$S	#GI.UIC,#UICBUF,#5.
+	BCS	10$
+	TST	UICBUF+GILUIC
+	BEQ	10$
+	MOV	#61.,STAGE
+	CRVT$S	#VTINAS,#VTOUAS,,#VTMAX
+	BCS	10$
+	MOV	$DSW,VTUNIT
+	ALUN$S	#VTLUN,#"VT,VTUNIT
+	BCC	LOGIN
+10$:	MOV	$DSW,VTERROR
+	SEC
+	RTS	PC
+	.ENDC
+
+; Start HEL on the selected TI using the original login UIC.
+; The caller must have obtained the UIC from its authenticated source TI.
+	.ENABL	LSB
+LOGIN:
+	MOV	VTUNIT,MCRSP+S.PWVT
+	.IF DF RTPTY
+	; Request the authenticated caller's login UIC for the MCR child.
+	MOVB	UICBUF+GILUIC+1,MCRSP+S.PWUG
+	MOVB	UICBUF+GILUIC,MCRSP+S.PWUM
+	.ENDC
+	; Format HEL group,member from the source TI's login UIC.
+	MOV	#CMDLIN,R0
+	MOV	#"HE,(R0)+
+	MOV	#"L ,(R0)+
+	CLR	R1
+	BISB	UICBUF+GILUIC+1,R1
+	MOV	#14010,R2
+	CALL	$CBTA
+	MOVB	#',,(R0)+
+	CLR	R1
+	BISB	UICBUF+GILUIC,R1
+	MOV	#14010,R2
+	CALL	$CBTA
+	SUB	#CMDLIN,R0
+	MOV	#62.,STAGE
+	BR	MCRRUN
+
+; R0 is the byte count in CMDLIN. Carry reflects directive acceptance.
+	.ENABL	LSB
+MCRRUN:
+	MOV	R0,MCRSP+S.PWCL
+	CLR	MCRESB
+	DIR$	#MCRSP
+	BCS	10$
+	MOV	#1,CHILDRUN
+	CLC
+	BR	90$
+10$:
+	MOV	$DSW,VTERROR
+	SEC
+90$:
+	RTS	PC
+
+	.IF DF RTVT
+; AST arguments are unit/function, byte count, and third QIO parameter.
+	.ENABL	LSB
+VTINAS:
+	MOV	(SP)+,VTINFL
+	SWAB	VTINFL
+	BIC	#177400,VTINFL
+	MOV	(SP)+,VTINLN
+	TST	(SP)+
+	MOV	#1,VTINPND
+	SETF$S	#VTEFN
+	ASTX$S
+
+; Record the output count and VFC from the three-word AST frame.
+; Signal the VT event flag and return through ASTX$.
+	.ENABL	LSB
+VTOUAS:
+	TST	(SP)+
+	MOV	(SP)+,VTOUTL
+	MOV	(SP)+,VTOUFC
+	MOV	#1,VTOUTP
+	SETF$S	#VTEFN
+	ASTX$S
+
+; Pump one VT output and observe MCR completion. R0 nonzero requests redraw.
+; Clear the VT wake flag before consuming pending work so a new AST can wake us.
+	.ENABL	LSB
+VTEVNT:
+	CLR	R0
+	DIR$	#DRVT
+	CMP	$DSW,#IS.SET
+	BNE	20$
+	CLEF$S	#VTEFN
+	TST	VTOUTP
+	BEQ	15$
+	CLR	VTOUTP
+	MOV	VTOUFC,VTVFC
+	TST	VTOUTL
+	BEQ	10$
+	QIOW$S	#IO.RAL,#VTLUN,#VTIOEF,,#VTIOSB,,<#VTBUF,VTOUTL,#IS.SUC>
+	BCS	45$
+	TSTB	VTIOSB
+	BMI	50$
+	CMP	VTIOSB+2.,#VTMAX
+	BHI	50$
+	MOV	VTIOSB+2.,VTCOUNT
+	JSR	PC,PROCESSVT
+	BR	15$
+10$:
+	QIOW$S	#IO.STC,#VTLUN,#VTIOEF,,#VTIOSB,,<#3,#0,#IS.SUC>
+	BCS	45$
+	TSTB	VTIOSB
+	BMI	50$
+15$:
+	MOV	#1,R0
+20$:
+	DIR$	#DRMCR
+	CMP	$DSW,#IS.SET
+	BNE	40$
+	CLEF$S	#MCREFN
+	TST	CHILDRUN
+	BEQ	40$
+	CLR	CHILDRUN
+	CLR	VTINPND
+	CLR	VTINFL
+	CLR	ECHOCT
+	TST	BOOTVT
+	BEQ	25$
+	MOV	MCRESB,VTERROR
+	CMP	MCRESB,#1		; EX$SUC
+	BNE	55$
+	GIN$S	#GI.SPR,#0
+	BCS	45$
+	CLR	BOOTVT
+25$:
+	TST	MCRCR
+	BEQ	30$
+	CLR	MCRCR
+	BR	35$
+30$:
+	JSR	PC,SHOWPROMPT
+35$:
+	MOV	#1,R0
+40$:
+	CLC
+	BR	90$
+45$:
+	MOV	$DSW,VTERROR
+	BR	55$
+50$:
+	MOVB	VTIOSB,VTERROR
+55$:
+	SEC
+90$:
+	RTS	PC
+
+; Return submits a command at the MCR prompt or answers a pending VT read.
+; Keep input bounded by the announced request size and suppress no-echo text.
+	.ENABL	LSB
+SUBMIT:
+	MOV	#IS.CR,VTRSTS
+	BR	VTIN
+
+; Ctrl-Z returns EOF to a pending child read.
+	.ENABL	LSB
+VTEOF:
+	TST	VTINPND
+	BEQ	90$
+	MOV	#IE.EOF,VTRSTS
+	BR	VTIN
+90$:
+	CLC
+	RTS	PC
+
+; Submit the edit buffer or complete the pending read using VTRSTS.
+; Carry set reports a spawn or VT I/O failure.
+	.ENABL	LSB
+VTIN:
+	TST	BOOTVT
+	BNE	170$
+	TST	VTINPND
+	BNE	30$
+	TST	CHILDRUN
+	BNE	170$
+	MOV	ECHOCT,R0
+	BNE	10$
+	; SPWN$ skips a zero-length command. Queue its CR terminator on the VT.
+	MOVB	#13.,CMDLIN
+	MOV	#1,MCRCR
+	MOV	#1,R0
+	JSR	PC,MCRRUN
+	BR	90$
+10$:
+	MOV	#ECHO,R1
+	MOV	#CMDLIN,R2
+	MOV	R0,R3
+20$:
+	MOVB	(R1)+,(R2)+
+	SOB	R3,20$
+	JSR	PC,MCRRUN
+	BCS	200$
+	BR	150$
+30$:
+	CLR	VTINPND
+	MOV	VTINFL,VTSBFL
+	CMP	VTRSTS,#IS.CR
+	BNE	50$
+	MOV	ECHOCT,R0
+	CMP	R0,VTINLN
+	BLOS	40$
+	MOV	VTINLN,R0
+40$:
+	TST	R0
+	BEQ	50$
+	QIOW$S	#IO.WLB,#VTLUN,#VTIOEF,,#VTIOSB,,<#ECHO,R0,#IS.CR>
+	BR	60$
+50$:
+	QIOW$S	#IO.STC,#VTLUN,#VTIOEF,,#VTIOSB,,<#1,#0,VTRSTS>
+60$:
+	BCS	180$
+	TSTB	VTIOSB
+	BMI	190$
+	CMP	VTRSTS,#IS.CR
+	BNE	130$
+	BIT	#TF.RNE,VTSBFL
+	BEQ	150$
+130$:
+	MOV	#ECHO,R0
+	MOV	ECHOCT,R1
+	BEQ	160$
+140$:
+	CLRB	(R0)+
+	SOB	R1,140$
+	BR	160$
+150$:
+	JSR	PC,COMMITLINE
+160$:
+	CLR	ECHOCT
+170$:
+	CLC
+	BR	90$
+180$:
+	MOV	$DSW,VTERROR
+	BR	200$
+190$:
+	MOVB	VTIOSB,VTERROR
+200$:
+	SEC
+90$:
+	RTS	PC
+	.ENDC

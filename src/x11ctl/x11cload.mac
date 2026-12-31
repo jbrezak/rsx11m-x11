@@ -1,0 +1,629 @@
+; X11CLOAD.MAC -- X11CTL SET RESOURCES [/MERGE] file-spec.
+;
+; Stores the entries of a resource file in the root window's RESOURCE_MANAGER
+; property, as xrdb -load (replace) or xrdb -merge (add to what is there).
+; Follows xrdb.c (X.Org): a line starting with ! or # is skipped (this is
+; xrdb -nocpp: no preprocessor), as is a blank line or one without a colon;
+; a backslash protects the next character, a line ending in one continues;
+; the name and the value lose their leading blanks and the name its trailing
+; blanks; an entry is stored as "name:<TAB>value<LF>"; a name given twice
+; keeps the later value. Merge also drops the entries of the property whose
+; name is in the file. Unlike xrdb -merge the result is not sorted: the order
+; does not change how clients match a name.
+;
+; Included by X11CTL.MAC (it shares REPLY, RESBUF, ROOTWIN, WRITEX, CLISPC).
+
+	.MCALL	FDBDF$,FDRC$A,FDOP$A,OPEN$R,GET$,CLOSE$,FDOF$L,CSI$
+	.MCALL	CSI$1,CSI$2
+	FDOF$L
+	CSI$
+
+LDLUN	=	4
+LDNMAX	=	8192.			; bytes of entries taken from the file
+LDRECL	=	512.			; longest record read
+LDLOGM	=	1000.			; longest logical line
+SHLOAD	=	6
+XAPRM	=	23.			; the atom RESOURCE_MANAGER
+XASTR	=	31.			; STRING
+
+	.PSECT	XDATA,D,RW
+LDFDB:	FDBDF$
+	FDRC$A	,LDREC,LDRECL
+	FDOP$A	LDLUN,LDCSI+C.DSDS
+LDCSI:	.BLKB	C.SIZE
+LDREC:	.BLKB	LDRECL
+LDLOG:	.BLKB	LDLOGM+4
+LDENT:	.BLKB	LDLOGM+8.
+LDNEW:	.BLKB	LDNMAX
+LDHDR:	.BLKB	24.
+LDZERO:	.WORD	0,0
+LDSYN:	.BYTE	43.,0,1,0
+	.EVEN
+LDLOGL:	.WORD	0			; bytes in LDLOG
+LDENTL:	.WORD	0			; bytes in LDENT
+LDTAGL:	.WORD	0			; of them the name
+LDNEND:	.WORD	0			; end of the entries in LDNEW
+LDMRG:	.WORD	0			; 1 = /MERGE
+LDPTR:	.WORD	0			; file spec in the command
+LDLEN:	.WORD	0
+LDOVF:	.WORD	0			; an entry did not fit
+LDOUT:	.WORD	0			; bytes to store, at RESBUF
+LDTG:	.WORD	0			; LDFND: the name wanted
+LDTGL:	.WORD	0
+LDRP:	.WORD	0			; LDMERG: read, write and end pointers
+LDWP:	.WORD	0
+LDREND:	.WORD	0
+LDLS:	.WORD	0
+LDNXT:	.WORD	0
+LDCNT:	.WORD	0
+
+	.PSECT	XTEXT,D,RO
+LDKSET:	.ASCIZ	/SET/
+LDKRES:	.ASCIZ	/RES/
+LDKMRG:	.ASCIZ	/M/
+	.EVEN
+
+	.PSECT	XCODE,I,RO
+
+; LDKW: R4 = text, R1 = its end, R2 = an upper-case keyword (ASCIZ). Matches it
+; in either case; on a match R4 is past it. C set and R4 unchanged otherwise.
+	.ENABL	LSB
+LDKW:
+	MOV	R4,-(SP)
+10$:
+	TSTB	(R2)
+	BEQ	80$
+	CMP	R4,R1
+	BHIS	70$
+	MOVB	(R4)+,R0
+	BIC	#40,R0
+	CMPB	R0,(R2)+
+	BEQ	10$
+70$:
+	MOV	(SP)+,R4
+	SEC
+	RTS	PC
+80$:
+	TST	(SP)+
+	CLC
+	RTS	PC
+
+; LDPARS: R4 = command text, R3 = its length. Recognizes SET RESOURCES
+; [/MERGE] file-spec (RES... abbreviates) and reads the file. Returns R0 = 0 if
+; the command is something else, 1 = the entries are in LDNEW, 2 = failed (the
+; message is printed).
+	.ENABL	LSB
+LDPARS:
+	BR	1$
+7$:
+	CLR	R0			; some other command
+	RTS	PC
+1$:
+	MOV	R4,R1
+	ADD	R3,R1
+	MOV	#LDKSET,R2
+	JSR	PC,LDKW
+	BCS	7$
+	CMP	R4,R1
+	BHIS	7$
+	CMPB	(R4),#40
+	BEQ	5$
+	CMPB	(R4),#11
+	BNE	7$
+5$:
+	CALL	CLISPC
+	MOV	#LDKRES,R2
+	JSR	PC,LDKW
+	BCS	7$
+10$:
+	CMP	R4,R1			; the rest of the word
+	BHIS	15$
+	CMPB	(R4),#40
+	BEQ	15$
+	CMPB	(R4),#11
+	BEQ	15$
+	CMPB	(R4),#'/
+	BEQ	15$
+	INC	R4
+	BR	10$
+15$:
+	CALL	CLISPC
+	CLR	LDMRG
+	CMP	R4,R1
+	BHIS	30$
+	CMPB	(R4),#'/
+	BNE	30$
+	INC	R4
+	MOV	#LDKMRG,R2
+	JSR	PC,LDKW
+	BCS	60$
+	INC	LDMRG
+20$:
+	CMP	R4,R1			; skip the rest of the switch word
+	BHIS	25$
+	CMPB	(R4),#40
+	BEQ	25$
+	CMPB	(R4),#11
+	BEQ	25$
+	INC	R4
+	BR	20$
+25$:
+	CALL	CLISPC
+30$:
+	CMP	R1,R4			; no trailing blanks
+	BLOS	35$
+	CMPB	-1(R1),#40
+	BEQ	32$
+	CMPB	-1(R1),#11
+	BNE	35$
+32$:
+	DEC	R1
+	BR	30$
+35$:
+	SUB	R4,R1
+	BEQ	50$
+	MOV	R4,LDPTR
+	MOV	R1,LDLEN
+	CSI$1	#LDCSI,LDPTR,LDLEN
+	BCS	55$
+	CSI$2	#LDCSI,OUTPUT
+	BCS	55$
+	TST	LDCSI+C.DSDS+8.		; a file name is required
+	BEQ	50$
+	JSR	PC,LDFILE
+	BCS	80$
+	MOV	#1,R0
+	RTS	PC
+50$:
+	.MSG	<"X11CTL: SET RESOURCES needs a file specification">
+	BR	80$
+55$:
+	.MSG	<"X11CTL: invalid file specification">
+	BR	80$
+60$:
+	.MSG	<"X11CTL: SET RESOURCES accepts only /MERGE">
+80$:
+	MOV	#2,R0
+	RTS	PC
+70$:
+	CLR	R0
+	RTS	PC
+
+; LDFILE: read the file into LDNEW as normalized entries. C set on failure
+; (message printed).
+	.ENABL	LSB
+LDFILE:
+	MOV	#LDNEW,LDNEND
+	CLR	LDLOGL
+	CLR	LDOVF
+	OPEN$R	#LDFDB
+	BCC	10$
+	MOVB	LDFDB+F.ERR,R0
+	.MSG	<"X11CTL: cannot open the file, FCS error %D">,<R0>
+	SEC
+	RTS	PC
+10$:
+	GET$	#LDFDB
+	BCC	20$
+	CMPB	LDFDB+F.ERR,#-10.	; IE.EOF
+	BEQ	60$
+	MOVB	LDFDB+F.ERR,R0
+	.MSG	<"X11CTL: file read error %D">,<R0>
+	CLOSE$	#LDFDB
+	BR	80$
+20$:
+	MOV	LDFDB+F.NRBD,R2
+	BEQ	40$
+	CMPB	LDREC-1(R2),#15		; a CR from a binary transfer
+	BNE	22$
+	DEC	R2
+22$:
+	MOV	LDLOGL,R3
+	ADD	R2,R3
+	CMP	R3,#LDLOGM
+	BHI	40$			; too long: the rest of the line is lost
+	MOV	#LDREC,R1
+	MOV	#LDLOG,R0
+	ADD	LDLOGL,R0
+	TST	R2
+	BEQ	26$
+24$:
+	MOVB	(R1)+,(R0)+
+	SOB	R2,24$
+26$:
+	MOV	R3,LDLOGL
+	TST	R3
+	BEQ	40$
+	CMPB	-1(R0),#'\		; a backslash continues the line
+	BNE	40$
+	MOVB	#12,(R0)+
+	INC	LDLOGL
+	BR	10$
+40$:
+	JSR	PC,LDADD
+	CLR	LDLOGL
+	BR	10$
+60$:
+	TST	LDLOGL
+	BEQ	65$
+	JSR	PC,LDADD
+65$:
+	CLOSE$	#LDFDB
+	TST	LDOVF
+	BEQ	70$
+	.MSG	<"X11CTL: file has more than 8192 bytes of resources">
+80$:
+	SEC
+	RTS	PC
+70$:
+	CLC
+	RTS	PC
+
+; LDADD: the logical line LDLOG (LDLOGL bytes) as an entry for LDNEW.
+	.ENABL	LSB
+LDADD:
+	MOV	#LDLOG,R4
+	MOV	R4,R1
+	ADD	LDLOGL,R1
+	CMP	R4,R1
+	BHIS	90$
+	CMPB	(R4),#'!
+	BEQ	90$
+	CMPB	(R4),#'#
+	BEQ	90$
+10$:
+	CMP	R4,R1			; leading blanks
+	BHIS	90$
+	CMPB	(R4),#40
+	BEQ	12$
+	CMPB	(R4),#11
+	BNE	15$
+12$:
+	INC	R4
+	BR	10$
+15$:
+	MOV	R4,R2			; the name starts
+	MOV	R4,R3
+20$:
+	CMP	R3,R1			; find the first colon not after a backslash
+	BHIS	90$			; none: skip the line
+	MOVB	(R3),R0
+	CMPB	R0,#'\
+	BNE	22$
+	INC	R3
+	INC	R3
+	BR	20$
+22$:
+	CMPB	R0,#':
+	BEQ	25$
+	INC	R3
+	BR	20$
+25$:
+	MOV	R3,R5			; the name ends before the colon, minus blanks
+26$:
+	CMP	R5,R2
+	BLOS	28$
+	CMPB	-1(R5),#40
+	BEQ	27$
+	CMPB	-1(R5),#11
+	BNE	28$
+27$:
+	DEC	R5
+	BR	26$
+28$:
+	MOV	R5,R4
+	SUB	R2,R4
+	BEQ	90$			; no name
+	MOV	R4,LDTAGL
+	MOV	#LDENT,R0
+29$:
+	MOVB	(R2)+,(R0)+
+	CMP	R2,R5
+	BLO	29$
+	MOVB	#':,(R0)+
+	MOVB	#11,(R0)+
+	INC	R3			; the value
+30$:
+	CMP	R3,R1
+	BHIS	35$
+	CMPB	(R3),#40
+	BEQ	32$
+	CMPB	(R3),#11
+	BNE	35$
+32$:
+	INC	R3
+	BR	30$
+35$:
+	CMP	R3,R1
+	BHIS	38$
+	MOVB	(R3)+,(R0)+
+	BR	35$
+38$:
+	MOVB	#12,(R0)+
+	SUB	#LDENT,R0
+	MOV	R0,LDENTL
+	JSR	PC,LDPUT
+90$:
+	RTS	PC
+
+; LDTAG: R0 = a line, R1 = the end of the buffer. Returns R2 = the name, R3 =
+; its length (0: not an entry), R4 = the start of the next line. Blanks lead
+; and trail the name. A backslash hides the next character.
+	.ENABL	LSB
+LDTAG:
+10$:
+	CMP	R0,R1
+	BHIS	60$
+	CMPB	(R0),#40
+	BEQ	12$
+	CMPB	(R0),#11
+	BNE	15$
+12$:
+	INC	R0
+	BR	10$
+15$:
+	MOV	R0,R2
+	MOV	R0,R3
+	CLR	R5
+20$:
+	CMP	R3,R1
+	BHIS	40$
+	MOVB	(R3)+,R4
+	CMPB	R4,#'\
+	BNE	22$
+	CMP	R3,R1
+	BHIS	40$
+	INC	R3
+	BR	20$
+22$:
+	CMPB	R4,#12
+	BEQ	40$
+	CMPB	R4,#':
+	BNE	20$
+	TST	R5
+	BNE	20$
+	MOV	R3,R5
+	DEC	R5
+	BR	20$
+40$:
+	MOV	R3,R4
+	TST	R5
+	BEQ	50$
+42$:
+	CMP	R5,R2
+	BLOS	44$
+	MOVB	-1(R5),R3
+	CMPB	R3,#40
+	BEQ	43$
+	CMPB	R3,#11
+	BNE	44$
+43$:
+	DEC	R5
+	BR	42$
+44$:
+	SUB	R2,R5
+	MOV	R5,R3
+	RTS	PC
+50$:
+	CLR	R3
+	RTS	PC
+60$:
+	MOV	R0,R2
+	CLR	R3
+	MOV	R0,R4
+	RTS	PC
+
+; LDFND: find the entry named R2 (length R3) between R0 and R1. Returns R0 =
+; the entry, R1 = the end of it; C set if there is none.
+	.ENABL	LSB
+LDFND:
+	MOV	R2,LDTG
+	MOV	R3,LDTGL
+10$:
+	CMP	R0,R1
+	BHIS	80$
+	MOV	R0,-(SP)
+	JSR	PC,LDTAG
+	CMP	R3,LDTGL
+	BNE	20$
+	TST	R3
+	BEQ	20$
+	MOV	LDTG,R5
+15$:
+	CMPB	(R2)+,(R5)+
+	BNE	20$
+	SOB	R3,15$
+	MOV	R4,R1
+	MOV	(SP)+,R0
+	CLC
+	RTS	PC
+20$:
+	TST	(SP)+
+	MOV	R4,R0
+	BR	10$
+80$:
+	SEC
+	RTS	PC
+
+; LDPUT: add LDENT to LDNEW, replacing an entry with the same name.
+	.ENABL	LSB
+LDPUT:
+	MOV	#LDNEW,R0
+	MOV	LDNEND,R1
+	MOV	#LDENT,R2
+	MOV	LDTAGL,R3
+	JSR	PC,LDFND
+	BCS	20$
+	MOV	LDNEND,R2		; close the gap
+	SUB	R1,R2
+10$:
+	TST	R2
+	BEQ	15$
+	MOVB	(R1)+,(R0)+
+	DEC	R2
+	BR	10$
+15$:
+	MOV	R0,LDNEND
+20$:
+	MOV	LDNEND,R0
+	ADD	LDENTL,R0
+	CMP	R0,#LDNEW+LDNMAX
+	BHI	70$
+	MOV	LDNEND,R0
+	MOV	#LDENT,R1
+	MOV	LDENTL,R2
+30$:
+	MOVB	(R1)+,(R0)+
+	DEC	R2
+	BNE	30$
+	MOV	R0,LDNEND
+	CLC
+	RTS	PC
+70$:
+	INC	LDOVF
+	SEC
+	RTS	PC
+
+; DOLOAD: with a connection, store LDNEW (merged with the property for
+; /MERGE) as the root's RESOURCE_MANAGER. C set only for a transport failure.
+	.ENABL	LSB
+DOLOAD:
+	MOV	#RESBUF,LDWP
+	CALL	GETROT			; the first screen's root window
+	BCC	2$
+	RTS	PC
+2$:
+	CLR	ROOTWIN+12.		; the property is RESOURCE_MANAGER
+	CLR	ROOTWIN+14.
+	TST	LDMRG
+	BEQ	50$
+	MOV	#ROOTWIN,R0
+	CALL	XRMGET
+	BCC	5$
+	.MSG	<"X11CTL: cannot read the RESOURCE_MANAGER property">
+	CLC
+	RTS	PC
+5$:
+	MOV	R0,LDRP
+	ADD	R0,R1
+	MOV	R1,LDREND
+10$:
+	CMP	LDRP,LDREND		; keep the old entries not named in the file
+	BHIS	50$
+	MOV	LDRP,R0
+	MOV	R0,LDLS
+	MOV	LDREND,R1
+	JSR	PC,LDTAG
+	MOV	R4,LDNXT
+	TST	R3
+	BEQ	40$			; not an entry: dropped, as xrdb does
+	MOV	#LDNEW,R0
+	MOV	LDNEND,R1
+	JSR	PC,LDFND
+	BCC	40$			; replaced by the file's
+	MOV	LDLS,R1			; copy it down (the write side is never ahead)
+	MOV	LDWP,R0
+20$:
+	CMP	R1,LDNXT
+	BHIS	25$
+	MOVB	(R1)+,(R0)+
+	BR	20$
+25$:
+	CMPB	-1(R0),#12
+	BEQ	28$
+	MOVB	#12,(R0)+
+28$:
+	MOV	R0,LDWP
+40$:
+	MOV	LDNXT,LDRP
+	BR	10$
+50$:
+	MOV	LDNEND,R2		; append the file's entries
+	SUB	#LDNEW,R2
+	MOV	LDWP,R0
+	ADD	R2,R0
+	CMP	R0,#RESBUF+16356.
+	BLOS	52$
+	.MSG	<"X11CTL: the resources would exceed 16356 bytes">
+	CLC
+	RTS	PC
+52$:
+	MOV	#LDNEW,R1
+	MOV	LDWP,R0
+	TST	R2
+	BEQ	56$
+54$:
+	MOVB	(R1)+,(R0)+
+	SOB	R2,54$
+56$:
+	SUB	#RESBUF,R0
+	MOV	R0,LDOUT
+	MOV	R0,R3			; request: ChangeProperty, mode Replace
+	ADD	#3,R3
+	ASR	R3
+	ASR	R3
+	ADD	#6,R3
+	MOV	#LDHDR,R1
+	MOV	#<XOPCHP>,R2		; opcode, mode 0
+	MOV	R2,(R1)+
+	MOV	R3,(R1)+		; length in words
+	MOV	ROOTWIN,(R1)+
+	MOV	ROOTWIN+2,(R1)+
+	MOV	#XAPRM,(R1)+
+	CLR	(R1)+
+	MOV	#XASTR,(R1)+
+	CLR	(R1)+
+	MOV	#8.,(R1)+		; format 8, then 3 pad bytes
+	CLR	(R1)+
+	MOV	LDOUT,(R1)+
+	CLR	(R1)+
+	MOV	#LDHDR,R0
+	MOV	#24.,R1
+	JSR	PC,WRITEX
+	BCS	80$
+	MOV	#RESBUF,LDRP
+	MOV	LDOUT,LDCNT
+60$:
+	MOV	LDCNT,R1
+	BEQ	70$
+	CMP	R1,#1024.
+	BLOS	62$
+	MOV	#1024.,R1
+62$:
+	MOV	LDRP,R0
+	JSR	PC,WRITEX
+	BCS	80$
+	ADD	R1,LDRP
+	SUB	R1,LDCNT
+	BR	60$
+70$:
+	MOV	LDOUT,R1		; pad to a multiple of four
+	NEG	R1
+	BIC	#^C3,R1
+	BEQ	75$
+	MOV	#LDZERO,R0
+	JSR	PC,WRITEX
+	BCS	80$
+75$:
+	MOV	#LDSYN,R0		; GetInputFocus: an error for the store
+	MOV	#4,R1			; arrives before its reply
+	JSR	PC,WRITEX
+	BCS	80$
+	MOV	#REPLY,R0
+	MOV	#32.,R1
+	JSR	PC,READFULL
+	BCS	80$
+	MOVB	REPLY,R0
+	BNE	78$
+	MOVB	REPLY+1,R0
+	MOVB	REPLY+10.,R1		; the bad value's low byte
+	.MSG	<"X11CTL: the server refused the store, X error %D (%D)">,<R0,R1>
+	CLC
+	RTS	PC
+78$:
+	.MSG	<"X11CTL: %D bytes stored in RESOURCE_MANAGER">,<LDOUT>
+	CLC
+	RTS	PC
+80$:
+	SEC
+	RTS	PC

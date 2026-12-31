@@ -1,0 +1,85 @@
+; rtvtb.mac -- RSXVT backend glue: the VT driver stands in for the real TT.
+;
+; The shared terminal (menu bar, Set-Up, VT parser, history) is the same as
+; RSXTERM's. The VT driver does not echo or edit: RSXTERM keeps the command
+; line in ECHO and submits it with VTIN (RTMCR.MAC). This file supplies the
+; names the shared code takes from the PTY backend (RTPTY.MAC) and the one
+; keyboard entry, PTKEY.
+
+	.PSECT	XDATA,D,RW
+PTICK:	.WORD	0			; cursor blink divider
+PTEXIT::	.WORD	0		; (the VT backend never asks to exit here)
+UIPEND::	.WORD	0		; a key changed the echo line: the main loop draws (see PTKEY)
+PTDIRT::	.WORD	0		; (output arrival: the VT event loop redraws)
+PTSZCB::	.BLKB	8.		; (the TT size block: nothing to send)
+
+	.PSECT	XCODE,I,RO
+
+; PTSIZE has nothing to do without a real TT: the VT driver has no size to
+; set. Carry clear.
+	.ENABL	LSB
+PTSIZE:
+	CLC
+	RTS	PC
+
+; GINRD is the main loop's X read: R0 = buffer, R1 = length. The VT driver has
+; no graphics input to take first, so it is XRREAD itself.
+	.ENABL	LSB
+GINRD::
+	JMP	XRREAD
+
+; R1 = input byte from the keyboard handler. Edit the command line: Return
+; submits it, Ctrl-Z ends a pending read, Backspace or Delete removes a byte,
+; printable bytes are appended up to LINEMAX. Carry set reports a VT I/O
+; failure (VTERROR). Clobbers R0-R5.
+	.ENABL	LSB
+PTKEY::
+	BIC	#^C377,R1
+	TST	BOOTVT			; no input until the login is done
+	BNE	90$
+	MOV	#1,CURVIS
+	CMP	R1,#13.
+	BEQ	40$
+	CMP	R1,#26.
+	BEQ	50$
+	CMP	R1,#8.
+	BEQ	30$
+	CMP	R1,#127.
+	BEQ	30$
+	CMP	R1,#32.
+	BLO	90$
+	TST	CHILDRUN
+	BEQ	10$
+	TST	VTINPND
+	BEQ	90$
+10$:
+	CMP	ECHOCT,#LINEMAX
+	BHIS	90$
+	MOV	#ECHO,R0
+	ADD	ECHOCT,R0
+	MOVB	R1,(R0)
+	INC	ECHOCT
+	BR	60$
+30$:
+	TST	ECHOCT
+	BEQ	90$
+	DEC	ECHOCT
+	BR	60$
+40$:
+	JSR	PC,SUBMIT
+	BCS	95$
+	BR	60$
+50$:
+	JSR	PC,VTEOF
+	BCS	95$
+60$:
+	; Not DRAWUI here: PTKEY is called from the VT key and reply code (VTKEYS,
+	; VTSEG overlays), and a frame redraw can load the ReGIS segment over
+	; them (DRAWFR, REGBYT). The main loop draws before it waits.
+	MOV	#1,UIPEND
+	CLC
+	BR	95$
+90$:
+	CLC
+95$:
+	RTS	PC

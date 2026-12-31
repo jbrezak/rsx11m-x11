@@ -1,0 +1,47 @@
+XFV
+
+XFV is the X11 file viewer. It shows one file, read only, in its own window.
+XFB starts it when you open a file; it can also be run from MCR or DCL:
+
+  RUN LB:[X11]XFV/TASK=XFV/CMD="XFV dev:[ufd]name.typ"
+
+Text files are shown as text. Other files are shown as a dump in octal or
+hexadecimal. The View menu switches between them.
+
+Topics:
+
+  TEXT      the text view
+  DUMP      the dump view
+  KEYS      keyboard and mouse
+  RESOURCES X resources that change XFV
+
+For the file browser that starts XFV, type HELP /XFB.
+
+1 TEXT
+The text view shows the records of the file as lines. Lines longer than the
+window are scrolled sideways with Left and Right or the horizontal scroll
+bar. Tabs are shown to the next multiple of 8 columns.
+
+The status line shows the file name and the line number of the top row.
+A record that cannot be read switches the view to a dump and says so.
+
+1 DUMP
+The dump view shows the file as the offset, eight octal words (or sixteen
+hexadecimal bytes) and the same bytes as characters or as RAD-50. Choose
+the dump with View > Dump. Octal words and Hex bytes set how the words are
+shown, and ASCII and RAD-50 how the characters are.
+
+1 KEYS
+The arrow keys, Page Up and Page Down, Home and End scroll. The mouse
+wheel scrolls and the scroll bars drag. File > Reload reads the file again,
+which shows what has been added to a file that is being written.
+
+Q, Control-C or Control-Z closes the window.
+
+Help > XFV Help shows this help.
+
+1 RESOURCES
+XFV reads these X resources from the server (class Xfv):
+
+  xfv*textFont: name   the font of the text view
+  xfv*dumpFont: name   the font of the dump view

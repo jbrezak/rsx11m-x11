@@ -1,0 +1,456 @@
+; rtmain.mac -- startup and event dispatch.
+
+; Task entry. Open the display, build the frame window, start the VT, and
+; dispatch events. XWMAIN (XWLIB) creates the window and its ICCCM properties.
+; Tear down the VT and TCP connection on exit.
+	.ENABL	LSB
+START::
+	MOV	#BFONT,BFNPTR
+	CLR	BFNLEN
+	CLR	SYNBOLD
+	ALUN$S	#TILUN,#"TI
+	MOV	#1.,STAGE
+	CALL	MAPXBF
+	BCC	3$
+	.MSG	<"RSXTERM: buffer window mapping failed, DSW %D">,<$DSW>
+	JMP	90$
+3$:
+	DIR$	#MCL
+	BCS	30$
+	MOV	$DSW,R0
+	CMP	R0,#MCLMAX
+	BLOS	10$
+	JMP	450$
+10$:
+	CMP	R0,#MCLMAX
+	BLO	20$
+	MOV	R0,R1
+	ADD	#MCL+G.MCRB,R1
+	DEC	R1
+	CMPB	(R1),#55
+	BNE	20$
+	JMP	450$
+20$:
+	ADD	#MCL+G.MCRB,R0
+	CLRB	(R0)
+	MOV	#MCL+G.MCRB,R0
+	MOV	#OPTTAB,R1
+	CALL	X11CMD
+	BCS	25$
+	MOV	R2,CLIMSK
+	BR	30$
+25$:
+	MOV	R1,PERR
+	.MSG	<"RSXTERM: invalid option %D">,<PERR>
+	BR	87$
+30$:
+	ALUN$S	#TCPLUN,#"TC
+	MOV	#10.,STAGE
+	JSR	PC,CONNECT
+	BCS	87$
+40$:
+	MOV	#20.,STAGE
+	MOV	SETKEP,XWD+XWDSLN
+	MOV	#XWD,R0
+	CALL	XWNSET
+	BCC	41$
+	MOV	R0,STAGE
+	BR	87$
+41$:
+	MOV	#XWD,R0
+	MOV	#XWBLK,R1
+	CALL	XWMPIX			; the Motif shadow pixels for the scrollbar
+	BCS	87$
+42$:
+	MOV	XWD+XWDSWH,XWD+XWDWHT	; XWMPIX made the face the white pixel; the
+	MOV	XWD+XWDSWH+2,XWD+XWDWHT+2	; terminal keeps the server's white
+	MOV	#21.,STAGE
+	JSR	PC,ALLOCFN
+	BCS	87$
+50$:
+	MOV	#45.,STAGE
+	CALL	MAPSCR
+	BCC	55$
+	.MSG	<"RSXTERM: screen mapping failed, DSW %D">,<$DSW>
+	BR	87$
+55$:
+	MOV	#22.,STAGE
+	CALL	GETRES
+	BCC	57$
+	CMP	R0,#-2
+	BNE	87$
+57$:
+	MOV	#24.,STAGE
+	CALL	SELTINI
+	BCS	87$
+80$:
+	MOV	#25.,STAGE
+	JSR	PC,GETKEYS
+	BCS	87$
+60$:
+	MOV	#30.,STAGE
+	JSR	PC,DBLFN		; copy the font name (for the double-size fonts)
+	JSR	PC,OPENF
+	BCC	70$
+87$:	JMP	90$
+70$:
+	MOV	#35.,STAGE
+	CALL	SETCOL
+	BCC	130$
+	.MSG	<"RSXTERM: color allocation failed">
+	BR	87$
+130$:
+	CALL	PALINI			; before the window: no events precede the replies
+	CLR	R0			; measure the menu font, likewise
+	CALL	UIFONT
+	MOV	#40.,STAGE
+	JSR	PC,SIZEUP
+	BCS	87$
+140$:
+	MOV	#41.,STAGE
+	JSR	PC,INITSCREEN
+	BCS	87$
+145$:
+	MOV	#50.,STAGE
+	MOV	XOFF,XWD+XWDX
+	MOV	YOFF,XWD+XWDY
+	MOV	#XWD,R0
+	CALL	XWNWIN
+	BCC	149$
+	MOV	R0,STAGE
+	BR	87$
+149$:
+	MOV	#51.,STAGE
+	JSR	PC,ALLOCGC		; its five IDs must follow the frame GC
+	BCS	87$
+150$:
+	MOV	#XWD,R0
+	MOV	#XWBLK,R1
+	CALL	XWMGC			; the Motif GCs for the scrollbar
+	BCS	88$
+160$:
+	JSR	PC,MAKEGC
+	BCS	88$
+180$:
+	JSR	PC,DBLINI		; the double-size fonts, if the font allows
+	MOV	#54.,STAGE
+	JSR	PC,DRAWUI
+	BCS	88$
+190$:
+	MOV	#1,R0			; open the menu font: MENINI draws with it
+	CALL	UIFONT
+	MOV	#55.,STAGE
+	JSR	PC,SYNCX
+	BCS	88$
+200$:
+	CALL	MENINI			; the menu bar's first Expose
+	.MSG	<"RSXTERM: connected, %D columns x %D rows">,<COLS,ROWS>
+	MOV	#60.,STAGE
+	.IF DF RTPTY
+	JSR	PC,STARTP
+	.IFF
+	JSR	PC,STARTVT
+	.ENDC
+	BCS	88$
+210$:
+	CALL	XRSTRT
+	BCS	88$
+230$:
+	CALL	TICKARM			; the tick only when it has work
+	BCC	231$
+88$:	JMP	90$
+231$:
+	.IF NDF RTPTY
+	TST	UIPEND			; RSXVT: a key changed the echo line (PTKEY)
+	BEQ	2310$
+	CLR	UIPEND
+	JSR	PC,DRAWUI
+	BCC	2310$
+	JMP	90$
+2310$:
+	.ENDC
+	WTLO$S	0,#WTMASK
+	TST	BELLF			; a bell, or the flash to take down
+	BEQ	232$
+	CALL	BELL
+	JSR	PC,DRAWUI
+232$:
+	BIT	#100,SUREQ		; the set-up worker has something
+	BEQ	235$
+	CALL	SUEVT
+	JSR	PC,SBHIST
+	TST	VTCOUNT
+	BEQ	234$
+	CALL	PROCESSVT
+234$:
+	JSR	PC,DRAWUI		; a Set-Up change draws now, not at a tick
+235$:
+	DIR$	#DRCUR
+	CMP	$DSW,#IS.SET
+	BNE	310$
+	CLEF$S	#CURTEFN
+	ADD	TICKIV,PTICK
+	CMP	PTICK,#30.
+	BLO	290$
+	CLR	PTICK
+	CALL	DRBLKI
+	TST	CHILDRUN
+	BNE	270$
+	TST	CURBLK			; cursorBlink: off keeps it shown
+	BEQ	270$
+	TST	FOCUS			; the cursor blinks only with the focus
+	BNE	255$			; (unless blinkOnlyWithFocus is off)
+	TST	BLKFOC
+	BNE	270$
+255$:
+	TST	CURVIS
+	BEQ	260$
+	CLR	CURVIS
+	BR	280$
+260$:
+	MOV	#1,CURVIS
+	BR	280$
+270$:
+	MOV	#1,CURVIS
+280$:
+	JSR	PC,DRAWUI
+	BCS	88$
+290$:
+	TST	PTHOLD			; a redraw held back by jump scroll is due
+	BEQ	295$
+	JSR	PC,DRAWUI
+	BCS	89$
+295$:
+	CLR	TARMED			; the next pass arms it again if needed
+310$:
+	.IF DF RTPTY
+	JSR	PC,PTEVNT
+	BCC	320$
+	TST	PTEXIT
+	BEQ	315$
+	JMP	460$
+315$:	JMP	90$
+	.IFF
+	JSR	PC,VTEVNT
+	BCC	320$
+	BR	89$
+	.ENDC
+320$:
+	TST	R0
+	BEQ	330$
+	JSR	PC,DRAWUI
+	BCC	330$
+89$:	JMP	90$
+330$:
+	; XREFN stays set while packets remain: take one per pass.
+	DIR$	#DRXREAD
+	CMP	$DSW,#IS.SET
+	BEQ	340$
+262$:	JMP	230$
+340$:
+	CLEF$S	#XREFN
+	CALL	XRPEND
+	BCS	262$
+345$:
+	SETF$S	#XREFN
+	MOV	#REPLY,R0
+	MOV	#32.,R1
+	CALL	GINRD			; XRREAD, graphics input first
+	BCC	360$
+	CMP	XRSTS,#TCP.EOF
+	BNE	350$
+	JMP	460$
+350$:
+	BR	89$
+360$:
+	MOVB	REPLY,R0
+	BIC	#^C177,R0
+	MOV	#REPLY+12.,R1		; a bar event, or any event while a menu
+	CMP	R0,#XEVEXP		; is open, is the menu's (rtmenu.mac)
+	BNE	362$
+	MOV	#REPLY+4.,R1
+362$:
+	TST	POPL
+	BNE	363$
+	CMP	(R1),WINL
+	BEQ	364$
+363$:
+	CALL	MENEVT
+	BCC	364$
+	TST	SUREQ			; the Set-Up dialog (rtsetc.mac)
+	BEQ	361$
+	CALL	SUEVT
+361$:
+	TST	VTCOUNT
+	BEQ	375$
+	CALL	PROCESSVT
+	BR	375$
+364$:
+	CMP	R0,#XEVEXP
+	BEQ	370$
+	CMP	R0,#XEVGEX
+	BEQ	365$
+	CMP	R0,#XEVSCL
+	BEQ	500$
+	CMP	R0,#XEVSRQ
+	BEQ	510$
+	CMP	R0,#XEVSNT
+	BEQ	520$
+	CMP	R0,#XEVREP
+	BEQ	525$
+	BR	530$
+500$:
+	CALL	SELCLR
+	BR	405$
+510$:
+	CALL	SELREQ
+	BR	405$
+520$:
+	CALL	SELNOT
+	BR	405$
+525$:
+	TST	SELWAIT
+	BEQ	530$
+	CALL	SELVFY
+	BR	405$
+530$:
+	CMP	R0,#XEVCLM
+	BEQ	540$
+291$:
+	CMP	R0,#XEVCFG
+	BEQ	440$
+	CMP	R0,#XEVKPR
+	BEQ	380$
+	CMP	R0,#XEVBPR
+	BEQ	400$
+	CMP	R0,#XEVBRL
+	BEQ	410$
+	CMP	R0,#XEVPMO
+	BEQ	420$
+	BR	405$
+365$:
+	MOV	#1,DRALL
+	BR	375$
+370$:
+	JSR	PC,DREXPO
+	BCC	405$
+375$:
+	JSR	PC,DRAWUI
+	BCC	376$
+	JMP	90$
+376$:
+	BR	405$
+380$:
+	TST	SCRKEY			; scrollKey: a key goes to the live screen
+	BEQ	381$
+	CLR	VIEWBACK
+381$:
+	MOV	#1,CURVIS
+	MOVB	REPLY+1.,R0
+	BIC	#^C377,R0
+	JSR	PC,KEYIN
+	BCC	405$
+390$:
+	BR	90$
+400$:
+	JSR	PC,SELBTN
+	BCC	405$
+	JSR	PC,SBCLICK
+	BCS	90$
+	JSR	PC,DRAWUI
+	BR	405$
+405$:	JMP	230$
+410$:
+	JSR	PC,SELEND
+	CLR	SBDRAG
+	MOV	#XSBAR,R0
+	JSR	PC,XWSREL
+	TST	R0
+	BEQ	415$
+	MOV	#1,DRSBAR
+	JSR	PC,DRAWUI		; an arrow was held down: draw it raised
+	BCS	90$
+415$:
+	BR	405$
+420$:
+	TST	SDRAG
+	BEQ	425$
+	JSR	PC,SELMOVE
+	BR	405$
+425$:
+	TST	SBDRAG
+	BEQ	405$
+430$:
+	JSR	PC,SBMOVE
+	JSR	PC,DRAWUI
+	BR	405$
+440$:				; XWNEVT stores a new size in WINW, WINHGT
+	MOV	#XWD,R0
+	MOV	#REPLY,R1
+	CALL	TOPEVT
+	CMP	R0,#XWACFG
+	BNE	405$			; a move: Expose repaints any damage
+445$:
+	JSR	PC,RESIZE
+	JSR	PC,SNAP
+	CALL	PTSIZE
+	MOV	#1,DRALL
+	MOV	#1,DRCLR
+	MOV	#1,DRSBAR
+	JSR	PC,DRAWUI
+	BCS	90$
+	BR	405$
+540$:
+	MOV	#XWD,R0
+	MOV	#REPLY,R1
+	CALL	TOPEVT
+	CMP	R0,#XWACLS
+	BNE	405$
+550$:
+	CALL	TOPEND
+	BR	460$
+450$:
+	.MSG	<"RSXTERM: command line too long or continued">
+	BR	90$
+RTEXIT::
+90$:
+	CMP	STAGE,#20.		; a display stage is reported at 600$
+	BHIS	452$
+	JMP	600$			; out of line: BR 460$ above is near range
+452$:
+	.MSG	<"RSXTERM: stage %D IOSB %D %D/%D">,<STAGE,IOSB,IOSB+2.,RXUNITS>
+	CMP	STAGE,#41.
+	BNE	455$
+	.MSG	<"RSXTERM: VMM init status %D phase %D">,<VMERR,VMSTEP>
+455$:
+	CMP	STAGE,#60.
+	BLO	460$
+	.MSG	<"RSXTERM: VT status %D">,<VTERROR>
+460$:
+	TST	VMFATL
+	BEQ	470$
+	.MSG	<"RSXTERM: VMLIB fatal %D">,<VMERR>
+	BR	480$
+470$:
+	CALL	VMTERM
+480$:
+	TST	SUOPEN			; the set-up worker must be told
+	BLE	485$
+	MOV	#4,SUREQ
+	CLR	R0
+	CALL	SUEVT
+485$:
+	.IF DF RTPTY
+	JSR	PC,STOPPT
+	.IFF
+	TST	VTUNIT
+	BEQ	490$
+	ELVT$S	VTUNIT
+490$:
+	.ENDC
+	QIOW$S	#IO.CLN,#TCPLUN,#TCPEFN,,#IOSB
+	EXIT$S
+600$:
+	X11DER$	RSXTERM,460$
+	JMP	452$
+	.DSABL	LSB

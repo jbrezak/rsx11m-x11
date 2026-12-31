@@ -1,0 +1,149 @@
+; rgcurv.mac -- ReGIS circles and arcs
+;
+; C[x,y] and C(An): drawn by X as arcs. Shares a sub-overlay area with the
+; interpolated curves (RGSPL), so neither calls the other.
+;
+; State: RGARL the arc length, RGCTR set by (C); RGCX,RGCY centre and
+; RGDX,RGDY the start relative to it; RGARC the X arc to draw.
+
+	.TITLE	RGCURV
+	.SBTTL	RSXTERM ReGIS curves
+	.IDENT	/V0.02/
+	.LIBRARY	/LB:[1,1]BQTMAC/
+	.INCLUDE	/rgdef.mac/
+
+	.PSECT	VTCOD,I,RO
+
+; C[x,y], a circle or arc. Without (C) the current point is the centre, [x,y]
+; is where the arc starts, and the point does not move. With (C), [x,y] is
+; the centre, the arc starts at the current point and the point moves to the
+; end of the arc. A positive length runs anticlockwise (as xterm does).
+; In:  RGSEG = the point before the brackets, RGX,RGY the point in them.
+	.ENABL	LSB
+REGCUR::
+	MOV	RGSEG,R0		; centre R0,R1; start R2,R4
+	MOV	RGSEG+2.,R1
+	MOV	RGX,R2
+	MOV	RGY,R4
+	TST	RGCTR			; (C): swap them
+	BEQ	10$
+	MOV	RGX,R0
+	MOV	RGY,R1
+	MOV	RGSEG,R2
+	MOV	RGSEG+2.,R4
+10$:	MOV	R0,RGCX
+	MOV	R1,RGCY
+	SUB	R0,R2			; start relative to the centre
+	SUB	R1,R4
+	MOV	R2,RGDX
+	MOV	R4,RGDY
+	MOV	RGSEG,RGX	; the point stays put (REGEND may move it)
+	MOV	RGSEG+2.,RGY
+	JSR	PC,REGHYP		; R4 = radius
+	MOV	R4,R1
+	BEQ	90$			; a zero radius draws nothing
+	MOV	RGCX,R0			; X wants the bounding square:
+	SUB	R1,R0
+	ADD	#REGOFS,R0
+	MOV	R0,RGARC		; x
+	MOV	RGCY,R0
+	SUB	R1,R0
+	ADD	#REGOFS,R0
+	MOV	R0,RGARC+2.		; y
+	ASL	R1
+	MOV	R1,RGARC+4.		; width
+	MOV	R1,RGARC+6.		; height
+	MOV	RGDX,R2			; where the arc starts
+	MOV	RGDY,R3
+	NEG	R3			; y up, for the angle
+	JSR	PC,REGATN
+	MOV	R0,RGARC+8.		; angle 1, in 1/64 degree
+	MOV	RGARL,R0		; arc length in X's 1/64 degree
+	ASH	#6,R0
+	MOV	R0,RGARC+10.		; angle 2
+	TST	RGFILL			; inside F( ) the arc is part of
+	BEQ	12$			; the figure, not drawn
+	JMP	REGARV
+12$:	MOV	#1,RGARF		; draw RGARC as an outline,
+	TST	RGSHD
+	BEQ	16$
+15$:	MOV	#2,RGARF		; or filled inside F( ) and with shading
+16$:	JSR	PC,REGDRW
+	CLR	RGARF
+	TST	RGCTR			; (C): the point moves to the end
+	BEQ	90$
+	JSR	PC,REGEND
+90$:	RTS	PC
+
+; An arc inside F( ): add points along it, every ten degrees and at its end,
+; to the corners. As on the VT340, a centre given by the current point is not
+; a corner: draw a vector to it for a pie slice.
+; In:  RGCX,RGCY,RGDX,RGDY,RGARL set by REGCUR. RGX,RGY = the point to keep
+;      unless (C) moves it to the end of the arc.
+	.ENABL	LSB
+REGARV:
+	MOV	RGY,-(SP)
+	MOV	RGX,-(SP)
+	MOV	RGARL,-(SP)
+	CLR	-(SP)			; degrees so far; the length is 2(SP)
+20$:	MOV	(SP),RGARL
+	JSR	PC,REGEND		; RGX,RGY = that far along the arc
+	JSR	PC,REGVTX
+	CMP	(SP),2(SP)
+	BEQ	60$
+	TST	2(SP)
+	BMI	40$
+	ADD	#10.,(SP)
+	CMP	(SP),2(SP)
+	BLE	20$
+	BR	50$
+40$:	SUB	#10.,(SP)
+	CMP	(SP),2(SP)
+	BGE	20$
+50$:	MOV	2(SP),(SP)		; the last, shorter step
+	BR	20$
+60$:	TST	(SP)+
+	MOV	(SP)+,RGARL
+	TST	RGCTR
+	BEQ	70$
+	CMP	(SP)+,(SP)+		; (C): stay at the end of the arc
+	RTS	PC
+70$:	MOV	(SP)+,RGX
+	MOV	(SP)+,RGY
+	RTS	PC
+
+; C(C): move the current point to the end of the arc, that is, the start
+; vector (RGDX,RGDY) turned by RGARL about the centre (RGCX,RGCY).
+	.ENABL	LSB
+REGEND:
+	MOV	RGDX,R1			; x = cx + dx cos a + dy sin a
+	MOV	RGARL,R2
+	ADD	#90.,R2
+	JSR	PC,REGSIN		; dx cos
+	MOV	R1,-(SP)
+	MOV	RGDY,R1
+	MOV	RGARL,R2
+	JSR	PC,REGSIN		; dy sin
+	ADD	(SP)+,R1
+	ADD	RGCX,R1
+	MOV	R1,R2
+	MOV	#1,R1			; absolute
+	JSR	PC,REGAX
+	MOV	R3,RGX
+	MOV	RGDY,R1			; y = cy + dy cos a - dx sin a
+	MOV	RGARL,R2
+	ADD	#90.,R2
+	JSR	PC,REGSIN		; dy cos
+	MOV	R1,-(SP)
+	MOV	RGDX,R1
+	MOV	RGARL,R2
+	JSR	PC,REGSIN		; dx sin
+	MOV	(SP)+,R2
+	SUB	R1,R2
+	ADD	RGCY,R2
+	MOV	#1,R1
+	JSR	PC,REGAX
+	MOV	R3,RGY
+	RTS	PC
+
+	.END

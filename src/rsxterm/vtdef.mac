@@ -1,0 +1,36 @@
+; vtdef.mac -- definitions shared by the VT modules (VT*.MAC). Included by
+; each; it declares no storage and generates no code. The VT state is in
+; rtdata.mac.
+
+SCRSTR	= 80.
+CELSIZ	= 2
+ROWBYT	= SCRSTR*CELSIZ
+HISTROWS= 460.
+DRDIRT	= 1
+DRBLNK	= 2
+SCRMAX	= SCRSTR*45.
+XGCMASK	= ^X400C
+XOPOPF	= 45.
+
+; Parser states (VPST) and limits.
+VTESC	= 33
+VPGND	= 0
+VPESCP	= 1
+VPCSI	= 2
+VPCHAR	= 3
+VPESCI	= 4			; ESC, intermediates: await final
+VPSTR	= 5			; DCS/OSC/SOS/PM/APC string to ST
+VPDCS	= 6			; DCS: parameters and final
+VPRQS	= 7			; DCS $ q: DECRQSS text to ST
+VPREG	= 10			; DCS p: ReGIS, bytes go to REGPAR until ST
+VPTABS	= 11			; DCS 2 $ t: tab stop columns to ST
+VPMAXP	= 8.
+
+; A table row: go to RTN if R0 is VAL. The handler's RTS PC returns to the
+; table's caller.
+	.MACRO	ON	VAL,RTN,?L
+	CMP	R0,#VAL
+	BNE	L
+	JMP	RTN
+L:
+	.ENDM

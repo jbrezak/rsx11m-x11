@@ -1,0 +1,346 @@
+; XWPTST.MAC -- Self-checking test of the property sheet widgets' layout and
+; events: XWILAY and XWIEVT (items), XWVLAY, XWVKEY and XWVEVT (tab view) and
+; XWDLAY (dialog box).
+; Prints "XWPTST: PASS" or one line per failed check. The font is faked:
+; every character is 7 pixels wide, a line is 16 high.
+; Drawing and events need an X server (test/xwlib/xwmgtst).
+
+	.TITLE	XWPTST property sheet widgets test
+	.IDENT	/V0.01/
+	.LIBRARY	/LB:[1,1]BQTMAC/
+	.LIBRARY	/SY:[X11]X11.MLB/
+	.MCALL	XWP$, XWV$, XWK$, XWQ$
+	.MCALL	.MSG, EXIT$S
+	XWP$
+	XWV$
+	XWK$
+	XWQ$
+
+; CK actual,expected,number: compare two operands.
+	.MACRO	CK	ACT,EXP,N
+	MOV	ACT,R0
+	MOV	EXP,R1
+	MOV	#N'.,R2
+	JSR	PC,CHK
+	.ENDM
+
+; CKC number,flag: the carry from the last call must equal flag (1 set).
+	.MACRO	CKC	N,FLAG
+	JSR	PC,CSET
+	MOV	#FLAG,R1
+	MOV	#N'.,R2
+	JSR	PC,CHK
+	.ENDM
+
+	.PSECT	TSTDAT,D,RW
+FAILS:	.WORD	0
+TNUM:	.WORD	0
+GOT:	.WORD	0
+WANT:	.WORD	0
+SAVR1:	.WORD	0
+SAVR2:	.WORD	0
+; The page: count, items, size, focus, width routine, line height, ascent.
+PAGE:	.WORD	6,ITEMS,0,0,-1,TWID,16.,12.
+ITEMS:	.WORD	XPKLBL,10.,10.,0,0,T1,T1L,0
+	.WORD	XPKVAL,80.,8.,0,0,T2,T2L,0
+	.WORD	XPKCHK,10.,40.,0,0,T3,T3L,^X0500
+	.WORD	XPKGRP,5.,60.,200.,50.,T4,T4L,0
+	.WORD	XPKSEP,5.,120.,100.,0,0,0,0
+	.WORD	XPKCHK,10.,70.,0,0,T5,T5L,^X0602
+T1:	.ASCII	/Created/
+T1L	= .-T1
+T2:	.ASCII	/06-DEC-2026/
+T2L	= .-T2
+T3:	.ASCII	/Read/
+T3L	= .-T3
+T4:	.ASCII	/System/
+T4L	= .-T4
+T5:	.ASCII	/Write/
+T5L	= .-T5
+L1:	.ASCII	/Time/
+L2:	.ASCII	/Protection/
+L3:	.ASCII	/Attributes/
+	.EVEN
+LBLS:	.WORD	L1,4,L2,10.,L3,10.
+PGS:	.WORD	PAGE,PAGE,PAGE
+; The tab view: X, Y, page area W and H, tabs, labels, pages, selected, focus,
+; width routine, line height, ascent, then the computed words.
+TABB:	.WORD	4,6,200.,100.,3,LBLS,PGS,0,0,TWID,16.,12.
+	.BLKW	2+16.
+DLG:	.BLKB	XK.SIZ
+
+	.PSECT	TSTCOD,I,RO
+; R0 = actual, R1 = expected, R2 = check number.
+	.ENABL	LSB
+CHK:
+	CMP	R0,R1
+	BEQ	90$
+	MOV	R2,TNUM
+	MOV	R0,GOT
+	MOV	R1,WANT
+	INC	FAILS
+	.MSG	<"XWPTST: check %P got %P want %P">,<TNUM,GOT,WANT>
+90$:
+	RTS	PC
+
+; Return R0 = 1 if the carry is set, else 0, without changing it.
+	.ENABL	LSB
+CSET:
+	MOV	#0,R0
+	BCC	90$
+	INC	R0
+90$:
+	RTS	PC
+
+; The fake width routine: R2 = 7 * R1. Clobbers nothing it should not.
+	.ENABL	LSB
+TWID:
+	MOV	R1,R2
+	ASL	R2
+	ASL	R2
+	ASL	R2
+	SUB	R1,R2
+	RTS	PC
+
+; Fill the dialog block: R0 = buttons, R1 = body width. Font: line 16, ascent
+; 12,
+; widest label 42, character 7; body 100 high; no default.
+	.ENABL	LSB
+SETDLG:
+	CLR	R2
+	MOV	#DLG,R3
+10$:
+	CLR	(R3)+
+	INC	R2
+	CMP	R2,#XK.SIZ/2
+	BLO	10$
+	MOV	R0,DLG+XK.FLG
+	MOV	R1,DLG+XK.BDW
+	MOV	#100.,DLG+XK.BDH
+	MOV	#TWID,DLG+XK.WFN
+	MOV	#16.,DLG+XK.LH
+	MOV	#12.,DLG+XK.ASC
+	MOV	#42.,DLG+XK.BTW
+	MOV	#7,DLG+XK.CHW
+	MOV	#77.,DLG+XK.RS0
+	RTS	PC
+
+; Call XWIEVT: R1 = x, R2 = y, R3 = event on the page.
+	.ENABL	LSB
+PGEVT:
+	MOV	#PAGE,R0
+	JSR	PC,XWIEVT
+	RTS	PC
+
+; Call XWVEVT: R1 = x, R2 = y, press.
+	.ENABL	LSB
+TBEVT:
+	MOV	#TABB,R0
+	CLR	R3
+	JSR	PC,XWVEVT
+	RTS	PC
+
+	.ENABL	LSB
+START:
+; Items: XWILAY.
+	MOV	#11111,R1
+	MOV	#22222,R2
+	MOV	#33333,R3
+	MOV	#4444,R4
+	MOV	#5555,R5
+	MOV	#PAGE,R0
+	JSR	PC,XWILAY
+	MOV	R1,R0
+	MOV	R2,SAVR2
+	CK	R0,#11111,2
+	CK	SAVR2,#22222,3
+	CK	R3,#33333,4
+	CK	R4,#4444,5
+	CK	R5,#5555,6
+	CK	PAGE+XPG.W,#205.,7
+	CK	PAGE+XPG.H,#122.,8
+	CK	ITEMS+XPI.W,#49.,9
+	CK	ITEMS+XPI.H,#16.,10
+	CK	ITEMS+16.+XPI.W,#85.,11
+	CK	ITEMS+16.+XPI.H,#22.,12
+	CK	ITEMS+32.+XPI.W,#47.,13
+	CK	ITEMS+32.+XPI.H,#16.,14
+	CK	ITEMS+48.+XPI.W,#200.,15
+	CK	ITEMS+48.+XPI.H,#50.,16
+	CK	ITEMS+64.+XPI.H,#2,17
+	CK	ITEMS+80.+XPI.W,#54.,18
+; Items: XWIEVT. Check mark 2 is at (10,40) to (57,56), with action 5.
+	MOV	#12.,R1
+	MOV	#44.,R2
+	CLR	R3
+	JSR	PC,PGEVT
+	MOV	R1,R4
+	CK	R0,#5,19
+	CK	R4,#1,20
+	CK	ITEMS+32.+XPI.FLG,#^X0501,21
+	MOV	#12.,R1
+	MOV	#44.,R2
+	CLR	R3
+	JSR	PC,PGEVT
+	CK	ITEMS+32.+XPI.FLG,#^X0500,22
+	MOV	#12.,R1
+	MOV	#74.,R2
+	CLR	R3
+	JSR	PC,PGEVT			; the read-only one
+	MOV	R1,R4
+	CK	R0,#0,23
+	CK	R4,#0,24
+	CK	ITEMS+80.+XPI.FLG,#^X0602,25
+	MOV	#300.,R1
+	MOV	#300.,R2
+	CLR	R3
+	JSR	PC,PGEVT
+	CK	R0,#0,26
+	MOV	#12.,R1
+	MOV	#44.,R2
+	MOV	#XQEUP,R3
+	JSR	PC,PGEVT			; a release does nothing
+	CK	R1,#0,27
+	CK	ITEMS+32.+XPI.FLG,#^X0500,28
+; Tab view: XWVLAY.
+	MOV	#5,TABB+XTV.SEL
+	MOV	#11111,R1
+	MOV	#22222,R2
+	MOV	#33333,R3
+	MOV	#4444,R4
+	MOV	#5555,R5
+	MOV	#TABB,R0
+	JSR	PC,XWVLAY
+	MOV	R1,SAVR1
+	CK	SAVR1,#11111,30
+	CK	R3,#33333,31
+	CK	R5,#5555,32
+	CKC	29,0
+	CK	TABB+XTV.TH,#26.,33
+	CK	TABB+XTV.PY,#32.,34
+	CK	TABB+XTV.TX,#4,35
+	CK	TABB+XTV.TW,#48.,36
+	CK	TABB+XTV.TX+2,#54.,37
+	CK	TABB+XTV.TW+2,#90.,38
+	CK	TABB+XTV.TX+4,#146.,39
+	CK	TABB+XTV.TW+4,#90.,40
+	CK	TABB+XTV.SEL,#2,41
+; XWVKEY.
+	MOV	#TABB,R0
+	MOV	#XVKRGT,R1
+	JSR	PC,XWVKEY
+	CK	R0,#XVFCHG,42
+	CK	TABB+XTV.SEL,#0,43
+	MOV	#TABB,R0
+	MOV	#XVKLFT,R1
+	JSR	PC,XWVKEY
+	CK	TABB+XTV.SEL,#2,44
+	MOV	#TABB,R0
+	MOV	#XVKLFT,R1
+	JSR	PC,XWVKEY
+	CK	TABB+XTV.SEL,#1,45
+	MOV	#1,TABB+XTV.CNT
+	MOV	#TABB,R0
+	MOV	#XVKRGT,R1
+	JSR	PC,XWVKEY
+	CK	R0,#0,46
+	MOV	#3,TABB+XTV.CNT
+; XWVEVT.
+	CLR	TABB+XTV.SEL
+	MOV	#60.,R1
+	MOV	#10.,R2
+	JSR	PC,TBEVT
+	MOV	R1,R4
+	CK	R0,#XVFCHG,47
+	CK	R4,#0,48
+	CK	TABB+XTV.SEL,#1,49
+	MOV	#60.,R1
+	MOV	#10.,R2
+	JSR	PC,TBEVT
+	CK	R0,#0,50
+	MOV	#500.,R1
+	MOV	#10.,R2
+	JSR	PC,TBEVT
+	CK	R0,#0,51
+	MOV	#150.,R1
+	MOV	#10.,R2
+	JSR	PC,TBEVT
+	CK	TABB+XTV.SEL,#2,52
+	MOV	#240.,R1
+	MOV	#10.,R2
+	JSR	PC,TBEVT
+	CK	R0,#0,53
+	CK	TABB+XTV.SEL,#2,54
+	MOV	#30.,R1			; the page: item 2 is at (26,84) on the window
+	MOV	#88.,R2
+	JSR	PC,TBEVT
+	MOV	R1,R4
+	CK	R0,#XVFITM,55
+	CK	R4,#5,56
+	CK	ITEMS+32.+XPI.FLG,#^X0501,57
+; Dialog: XWDLAY.
+	MOV	#XKBOK!XKBCAN!XKBHLP,R0
+	MOV	#300.,R1
+	JSR	PC,SETDLG
+	MOV	#DLG,R0
+	JSR	PC,XWDLAY
+	CKC	58,0
+	CK	DLG+XK.RS0,#0,59
+	CK	DLG+XK.DEF,#XKBOK,60
+	CK	DLG+XK.BX,#10.,61
+	CK	DLG+XK.BY0,#10.,62
+	CK	DLG+XK.SPY,#120.,63
+	CK	DLG+XK.BY,#132.,64
+	CK	DLG+XK.BW,#62.,65
+	CK	DLG+XK.BHT,#26.,66
+	CK	DLG+XK.H,#168.,67
+	CK	DLG+XK.W,#320.,68
+	CK	DLG+XK.XOK,#57.,69
+	CK	DLG+XK.XCN,#129.,70
+	CK	DLG+XK.XHP,#201.,71
+	MOV	#XKBOK,R0
+	MOV	#300.,R1
+	JSR	PC,SETDLG
+	MOV	#DLG,R0
+	JSR	PC,XWDLAY
+	CK	DLG+XK.W,#320.,72
+	CK	DLG+XK.XOK,#129.,73
+	CK	DLG+XK.XCN,#0,74
+	CK	DLG+XK.XHP,#0,75
+	MOV	#XKBOK!XKBCAN,R0
+	MOV	#300.,R1
+	JSR	PC,SETDLG
+	MOV	#XKBCAN,DLG+XK.DEF
+	MOV	#DLG,R0
+	JSR	PC,XWDLAY
+	CK	DLG+XK.DEF,#XKBCAN,76
+	MOV	#XKBOK!XKBCAN,R0
+	MOV	#300.,R1
+	JSR	PC,SETDLG
+	MOV	#XKBHLP,DLG+XK.DEF		; not present: back to OK
+	MOV	#DLG,R0
+	JSR	PC,XWDLAY
+	CK	DLG+XK.DEF,#XKBOK,77
+	MOV	#XKBOK!XKBCAN!XKBHLP,R0
+	MOV	#50.,R1
+	JSR	PC,SETDLG
+	MOV	#DLG,R0
+	JSR	PC,XWDLAY
+	CK	DLG+XK.W,#226.,78
+	CK	DLG+XK.XOK,#10.,79
+	CLR	R0
+	MOV	#300.,R1
+	JSR	PC,SETDLG
+	CLR	DLG+XK.FLG
+	MOV	#DLG,R0
+	JSR	PC,XWDLAY
+	CKC	80,1
+	TST	FAILS
+	BNE	80$
+	.MSG	<"XWPTST: PASS">
+	EXIT$S
+80$:
+	.MSG	<"XWPTST: FAIL %P">,<FAILS>
+	EXIT$S
+
+	.END	START

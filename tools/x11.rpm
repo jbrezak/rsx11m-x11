@@ -1,0 +1,55 @@
+-NAME
+X11
+X11 runtime, control client and libraries for RSX-11M-Plus
+-VERSION
+V01.00
+-DESCR
+; X11 for RSX-11M-Plus: the X11RES supervisor-mode library that all X11
+; clients use, and the X11CTL control client.  HELP X11 describes them.
+; It also carries what a program needs to be built as an X11 client: the macro
+; library X11.MLB and the libraries X11LIB.OLB and XWLIB.OLB, which sit in
+; LB:[X11] with X11RES.STB (the supervisor library's symbol table, linked with
+; RESSUP=LB:[X11]X11RES/SV).  Library and symbol table come from one build, so
+; they always match the installed X11RES.
+; Install the XTERM, XCLOCK, XCALC, XHELP, XFILE or XRMD packages for
+; clients.  Run BOOT after the TCP/IP stack is up.  The X server is not
+; part of this package.
+-DEP
+-FILES
+LB:[X11]X11RES.TSK=SY:[X11]X11RES.TSK(RESTSK)
+LB:[X11]X11RES.STB=SY:[X11]X11RES.STB(RESSTB)
+LB:[X11]X11CTL.TSK=SY:[X11]X11CTL.TSK(CTLTSK)
+LB:[X11]X11.MLB=SY:[X11]X11.MLB(X11MLB)
+LB:[X11]X11LIB.OLB=SY:[X11]X11LIB.OLB(X11OLB)
+LB:[X11]XWLIB.OLB=SY:[X11]XWLIB.OLB(XWLOLB)
+'$HLP'=SY:[X11]X11.HLP(X11HLP)
+-PREI
+        .TESTFILE LB:[000000]X11.DIR
+        .IF <FILERR> = 1 .EXIT
+        UFD LB:[X11]
+        .IF <EXSTAT> > 1 .EXIT <ERROR>
+-BOOT
+.; Install the X11RES supervisor-mode library (a region with code, in GEN)
+        .TESTPARTITION X11RES
+        .PARSE <EXSTRI> "," JUNK JUNK JUNK LOC JUNK
+        .IF LOC <> "NSP" .GOTO RESOK
+        INS LB:[X11]X11RES/RON=YES
+        .IF <EXSTAT> <> 1 .GOTO BOOTER
+.RESOK:
+.; install the x11ctl client
+        .IFINS ...X11 .GOTO CTLOK
+        INS LB:[X11]X11CTL/TASK=...X11
+        .IF <EXSTAT> <> 1 .GOTO BOOTER
+.CTLOK:
+        .EXIT
+.BOOTER:
+        .DISABLE QUIET
+; X11 installation or startup failed.
+        .EXIT <ERROR>
+-SHUT
+.; a stale installed region makes clients fail to start after an update
+        .IFINS ...X11 REM ...X11
+        .TESTPARTITION X11RES
+        .PARSE <EXSTRI> "," JUNK JUNK JUNK LOC JUNK
+        .IF LOC = "NSP" .EXIT
+        REM X11RES/REG

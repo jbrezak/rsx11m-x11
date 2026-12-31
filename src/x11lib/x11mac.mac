@@ -1,0 +1,1020 @@
+; X11MAC.MAC -- X11 wire protocol constants for RSX-11M clients.
+; Include X11.MLB and invoke only the groups a module uses.
+
+	.MACRO	X11OP$
+XOPCRW = 1.
+XOPSEL = 2.
+XOPDSW = 4.
+XOPMAP = 8.
+XOPCWF = 12.
+XOPQTR = 15.
+XOPCHP = 18.
+XOPGPR = 20.
+XOPINT = 16.
+XOPGTP = 20.
+XOPSSO = 22.
+XOPGSO = 23.
+XOPCVS = 24.
+XOPSND = 25.
+XOPQFN = 47.
+XOPTRC = 40.		; TranslateCoordinates
+XOPSCR = 59.
+XOPGIF = 43.
+XOPOPF = 45.
+XOPCPM = 53.
+XOPPIM = 72.
+XOPCRG = 55.
+XOPCHG = 56.
+XOPCFG = 12.
+XOPCLR = 61.
+XOPCPA = 62.
+XOPSEG = 66.
+XOPPRC = 67.
+XOPFPL = 69.
+XOPPFR = 70.
+XOPPT8 = 74.
+XOPIT8 = 76.
+XOPIT16 = 77.
+XOPALC = 84.
+XOPANC = 85.
+XOPLEX = 99.
+XOPGKM = 101.
+	.ENDM
+
+	.MACRO	X11AT$
+XATSTR = 31.
+XATATM = 4.
+XATPRM = 1.
+XATRES = 23.
+XATWMC = 34.
+XATWCL = 36.
+XATWMN = 39.
+XATWCC = 67.			; WM_CLASS
+XATWNH = 40.
+XATWSH = 41.
+XATWIN = 33.			; WINDOW
+XATWTF = 68.			; WM_TRANSIENT_FOR
+	.ENDM
+
+	.MACRO	X11SU$
+XSNROOT = 28.
+XSSCW   = 20.
+XSSCH   = 22.
+XSSMMW  = 24.
+XSSMMH  = 26.
+XSSVIS  = 32.
+XSSDEP  = 38.
+XSSNDEP = 39.
+XSSLEN  = 40.
+XSDEPNV = 2.
+XSDEPLN = 8.
+XSVISLN = 24.
+XVISCL  = 4.
+XVISBP  = 5.
+XVISCE  = 6.
+XVISRM  = 8.
+XVISGM  = 12.
+XVISBM  = 16.
+	.ENDM
+
+	.MACRO	X11WM$
+XHPPOS = 1.
+XHPSIZ = 2.
+XHPMIN = 16.
+XHPMAX = 32.
+XHPRIN = 64.
+XHPASP = 128.
+XHPBAS = 256.
+XHPGRV = 512.
+XHPALL = 368.
+XGRNW  = 1.
+XGRNE  = 3.
+XGRSW  = 7.
+	.ENDM
+
+	.MACRO	X11GE$
+XGOWID = 0
+XGOHGT = 2
+XGOX   = 4
+XGOY   = 6
+XGOHNT = 8.
+XGOSGN = 10.
+XGXNEG = 1
+XGYNEG = 2
+XSBNON = 0
+XSBLFT = 1
+XSBRGT = 2
+	.ENDM
+
+	.MACRO	X11EV$
+XEVERR = 0.
+XEVREP = 1.
+XEVKPR = 2.
+XEVKRL = 3.
+XEVBPR = 4.
+XEVBRL = 5.
+XEVPMO = 6.
+XEVPRP = 28.
+XEVSCL = 29.
+XEVSRQ = 30.
+XEVSNT = 31.
+XEVCLM = 33.
+XEVEXP = 12.
+XEVTYP = 0.
+XEVDET = 1.
+XEVSEQ = 2.
+XEVTIM = 4.
+XEVROOT = 8.
+XEVEVENT = 12.
+XEVCHLD = 16.
+XEVRX = 20.
+XEVRY = 22.
+XEVX = 24.
+XEVY = 26.
+XEVSTATE = 28.
+XEVSAME = 30.
+XEVMSK = 127.
+XEVCLB = ^C177
+XBYTCL = ^C377
+XMODC = 4.
+XEXWIN = 4.
+XEXX   = 8.
+XEXY   = 10.
+XEXW   = 12.
+XEXH   = 14.
+XEXCNT = 16.
+XEOUWN = 0.
+XEOX   = 4.
+XEOY   = 6.
+XEOWID = 8.
+XEOHGT = 10.
+XEOCNT = 12.
+XCFEVW = 4.
+XCFWIN = 8.
+XCFX   = 16.			; the above-sibling window is at 12.
+XCFY   = 18.
+XCFW   = 20.
+XCFH   = 22.
+XCFBOR = 24.
+XCFOVR = 26.
+XCFOW  = 4.
+XCFOX  = 8.
+XCFOY  = 10.
+XCFOWD = 12.
+XCFOHG = 14.
+XCFBDR = 16.
+XCFOOV = 18.
+XEVGEX = 13.
+XEVCFG = 22.
+XMSKPR = 1.
+XMSKRL = 2.
+XMSKBR = 4.
+XMSKBL = 8.
+XMSKMO = 64.
+XMSKEX = ^X8000
+XMSKKEY = 1.
+XMSKBTN = 4.
+XMSCAL = ^X810D
+XMSVSL = 0.
+XMSVSH = 1.
+XMSSTL = 0.
+XMSSTH = 2.
+	.ENDM
+
+	.MACRO	X11GC$
+XWMBP = 2.
+XWMEV = ^X0800
+XWMMASK = ^X0802
+XGCFUN = 1.
+XGCPLN = 2.
+XGCFGR = 4.
+XGCBGR = 8.
+XGCFNT = ^X4000
+XGCMASK = ^X400C
+XGCFPM = 7.
+XGXCPY = 3.
+XGXOR = 6.
+XGXINV = 10.
+	.ENDM
+
+	.MACRO	X11QF$
+XQFMIN = 12.
+XQFMAX = 28.
+XQFASC = 52.
+XQFDES = 54.
+	.ENDM
+
+	.MACRO	X11KY$
+XK0 = '0
+XK9 = '9
+XKP0 = ^X0FFB0
+XKP9 = ^X0FFB9
+XKADD = ^X0FFAB
+XKSUB = ^X0FFAD
+XKMUL = ^X0FFAA
+XKDIV = ^X0FFAF
+XKDOT = ^X0FFAE
+XKEQL = ^X0FFBD
+XKBSP = ^X0FF08
+XKDEL = ^X0FFFF
+XKESC = ^X0FF1B
+XKCTRL = 4.
+XKUNK = ^X0FF
+XKRET = ^X0FF0D
+XKTAB = ^X0FF09
+XKLF = ^X0FF51
+XKUP = ^X0FF52
+XKRT = ^X0FF53
+XKDN = ^X0FF54
+XKHOME = ^X0FF50
+XKEND = ^X0FF57
+XKPGU = ^X0FF55
+XKPGD = ^X0FF56
+XKINS = ^X0FF63
+XKF1 = ^X0FFBE
+XKKPE = ^X0FF8D			; KP_Enter
+	.ENDM
+
+; XWN$ -- XWMAIN frame descriptor offsets (decimal byte offsets).
+; The layout is frozen as of Phase 2 (XCLOCK and XCALC): existing offsets do
+; not change; new fields are appended before XWDSIZ.
+; The descriptor is caller-owned. Bytes 0-15 are the XRMGET I/O block:
+; root long, write entry, read entry, reply buffer, reply capacity, and a
+; zero property-atom long. XWNINI fills the fields marked (out).
+; Entries use R0=buffer, R1=byte count and return C set on failure.
+; XWDKMN and XWDKMX receive the server keycode range (out). If XWDFNM
+; points to a font name (XWDFNL bytes), XWNINI opens it, stores its ID in
+; XWDFNT (out), and creates the GC with foreground, background, and font.
+; XWDHBP, if nonzero, points to a client size-hint block (the X11HNT input
+; layout, including position, size, and gravity words) that replaces the
+; XWDHFL fields. XWDSCW and XWDSCH receive the root width and height (out).
+; Flag XWNNRC makes XWNSET skip the resource colors. Flag XWNBGP uses the pixel at XWDBGP as the window background instead of
+; the white pixel. Flag XWNNGC leaves GC creation to the caller (the GC ID
+; is still allocated into XWDGC). Flag XWNDEL registers WM_DELETE_WINDOW. XWNEVT returns one of the
+; actions XWANON (consumed), XWAEXP (Expose, rectangle at XWDEXP: window
+; long, x, y, width, height, count), XWACLS (close request), XWACFG (new
+; size of the frame window, in XWDW and XWDH), or XWAOTH
+; (not the frame's: the caller handles the packet).
+	.MACRO	XWN$
+XWDROT = 0.
+XWDWR  = 4.
+XWDRD  = 6.
+XWDRBF = 8.
+XWDRCP = 10.
+XWDATM = 12.
+XWDCMP = 16.
+XWDBLK = 20.
+XWDWHT = 24.
+XWDWIN = 28.
+XWDGC  = 32.
+XWDIDB = 36.
+XWDIDM = 40.
+XWDIDN = 44.
+XWDOBF = 46.
+XWDOSZ = 48.
+XWDFLG = 50.
+XWDINS = 52.
+XWDCLS = 54.
+XWDTTL = 56.
+XWDTLN = 58.
+XWDCMD = 60.
+XWDCLN = 62.
+XWDHST = 64.
+XWDHLN = 66.
+XWDX   = 68.
+XWDY   = 70.
+XWDW   = 72.
+XWDH   = 74.
+XWDBRD = 76.
+XWDHFL = 78.
+XWDMNW = 80.
+XWDMNH = 82.
+XWDMXW = 84.
+XWDMXH = 86.
+XWDIW  = 88.
+XWDIH  = 90.
+XWDBW  = 92.
+XWDBH  = 94.
+XWDEMK = 96.
+XWDSET = 100.
+XWDSLN = 102.
+XWDQRY = 104.
+XWDCFG = 116.
+XWDEXP = 126.
+XWDPRO = 140.
+XWDDEL = 144.
+XWDKMN = 148.
+XWDKMX = 150.
+XWDFNM = 152.
+XWDFNL = 154.
+XWDFNT = 156.
+XWDBGP = 160.
+XWDHBP = 164.
+XWDSCW = 166.
+XWDSCH = 168.
+XWDRDP = 170.		; root depth (out)
+XWDSWH = 172.		; the server's white pixel, before any resource color (out, long)
+XWDSIZ = 176.
+XWNNRC = 8.
+XWNRBG = 16.		; out: XWNSET found a background resource (XWMPIX leaves it alone)
+XWNBGP = 2.
+XWNNGC = 4.
+XWNNMP = 32.		; do not map the window (XWPOPN maps it after WM_TRANSIENT_FOR)
+XWNDEL = 1.
+XWANON = 0.
+XWAEXP = 1.
+XWACLS = 2.
+XWAOTH = 3.
+XWACFG = 4.
+	.ENDM
+
+; Transport macros. Each emits a routine into the client's code PSECT
+; and uses these client-owned names, so the client keeps its TCP LUN, EFN,
+; IOSB, endpoint, and buffers: TCPLUN, TCPEFN (equates); IOSB (2 words);
+; STAGE, DPYLEN (words); ENDPT (6 bytes); DPYBUF (64 bytes); DPYNAM and
+; DPNML (logical name, length);
+; SETUP (request bytes); REPLY and REPLYL (buffer and size); OUTBUF (request
+; buffer); SENDREQ and EVHOOK routines for X11SYA$. The client
+; must .MCALL TLON$S, QIOW$S and .MSG, and X11END and the IO.* and PU.*
+; codes must resolve as they do in the client today.
+
+; X11OPN$ -- Emit a routine that resolves the display (X11END), connects, and
+; reads the X11 setup reply. SETUPL is the SETUP request length; SETLEN
+; is a word that receives the setup reply length. C clear on success;
+; C set on failure with STAGE = 10 display, 20 endpoint, 30 connect,
+; 40 setup write, 50 reply header, 60 reply header or body check.
+; Stage 10 is DECW$DISPLAY not set, 15 set but not usable (X11DER$).
+	.MACRO	X11OPN$	NAME,SETUPL,SETLEN
+	.ENABL	LSB
+NAME:
+	MOV	#10.,STAGE
+	TLON$S	,,,#DPYNAM,#DPNML,#DPYBUF,#64.,#DPYLEN
+	BCS	90$
+	MOV	#15.,STAGE
+	CMP	DPYLEN,#64.		; TLON$ gives the untruncated length
+	BHI	80$
+	MOV	#DPYBUF,R0
+	MOV	DPYLEN,R1
+	MOV	#ENDPT,R2
+	CALL	X11END
+	BCS	90$
+	MOV	#20.,STAGE
+	QIOW$S	#IO.CEP,#TCPLUN,#TCPEFN,,#IOSB
+	TSTB	IOSB
+	BMI	80$
+	BR	20$
+80$:
+	SEC
+90$:
+	RTS	PC
+20$:
+	MOV	#30.,STAGE
+    QIOW$S #IO.CON,#TCPLUN,#TCPEFN,,#IOSB,,<#ENDPT,#PU.RXP!PU.TXP!PU.KAF,#10.>
+	TSTB	IOSB
+	BMI	80$
+	MOV	#40.,STAGE
+	QIOW$S	#IO.WLB,#TCPLUN,#TCPEFN,,#IOSB,,<#SETUP,#SETUPL>
+	TSTB	IOSB
+	BMI	80$
+	MOV	#50.,STAGE
+	QIOW$S	#IO.RLB,#TCPLUN,#TCPEFN,,#IOSB,,<#REPLY,#8.,#0,#0>
+	TSTB	IOSB
+	BMI	85$
+	TSTB	REPLY
+	BEQ	85$
+	MOV	#60.,STAGE
+	MOV	#REPLY+6.,R0
+	CLR	R1
+	CALL	X11G16
+	CMP	R0,#<<REPLYL-8.>/4.>
+	BHI	85$
+	MOV	R0,R1
+	ASL	R1
+	ASL	R1
+	MOV	R1,SETLEN
+	ADD	#8.,SETLEN
+	MOV	#REPLY+8.,R0
+	QIOW$S	#IO.RLB,#TCPLUN,#TCPEFN,,#IOSB,,<R0,R1,#0,#0>
+	TSTB	IOSB
+	BMI	85$
+	CLC
+	RTS	PC
+85$:
+	SEC
+	RTS	PC
+	.ENDM
+
+; X11DER$ -- Report a display failure (STAGE 10 or 15) in the words every
+; client uses, then JMP to DONE. For any other stage it falls through, so
+; put it ahead of the client's own report. NAME is the client's name.
+	.MACRO	X11DER$	NAME,DONE,?L1,?L2
+	CMP	STAGE,#10.
+	BNE	L1
+	.MSG	<"NAME: DECW$DISPLAY is not set">
+	JMP	DONE
+L1:	CMP	STAGE,#15.
+	BNE	L2
+	.MSG	<"NAME: DECW$DISPLAY is not usable">
+	JMP	DONE
+L2:
+	.ENDM
+
+; X11SND$ -- Emit a routine that writes one request. R0=buffer, R1=byte
+; count; C set on a failed or short write. LENW is a scratch word; MSG is
+; the .MSG format for the failure report (IOSB, count, wanted).
+	.MACRO	X11SND$	NAME,LENW,MSG
+	.ENABL	LSB
+NAME:
+	MOV	R1,LENW
+	QIOW$S	#IO.WLB,#TCPLUN,#TCPEFN,,#IOSB,,<R0,R1>
+	TSTB	IOSB
+	BMI	10$
+	CMP	IOSB+2.,LENW
+	BNE	10$
+	CLC
+	BR	90$
+10$:
+	.MSG	<MSG>,<IOSB,IOSB+2,LENW>
+	SEC
+90$:
+	RTS	PC
+	.ENDM
+
+; X11SYA$ -- Emit a synchronizing routine. It sends GetInputFocus from
+; OUTBUF through the client's SENDREQ routine (R0=buffer, R1=count, C set
+; on failure), then takes 32-byte packets from XRECV into REPLY until the
+; reply arrives. Every other packet, X errors (type 0) and events alike,
+; goes to the client's EVHOOK routine with R0=packet address (it may
+; clobber R0-R5). C set on a failed send or receive, reported with MSGR.
+	.MACRO	X11SYA$	NAME,MSGR
+	.ENABL	LSB
+NAME:
+	MOV	#OUTBUF,R0
+	CLR	R1
+	CALL	XGFOCS
+	JSR	PC,SENDREQ
+	BCS	90$
+10$:
+	MOV	#REPLY,R0
+	MOV	#32.,R1
+	CALL	XRREAD
+	BCS	40$
+	MOVB	REPLY,R0
+	BIC	#^C377,R0
+	CMP	R0,#1
+	BEQ	30$
+	MOV	#REPLY,R0
+	JSR	PC,EVHOOK
+	BR	10$
+30$:
+	CLC
+	BR	90$
+40$:
+	.MSG	<MSGR>
+	SEC
+90$:
+	RTS	PC
+	.ENDM
+
+; X11POL$ -- Emit the routine that dispatches every waiting packet to
+; EVHOOK (R0=packet address) without blocking.  It clears XREFN first, so
+; the caller then tests what EVHOOK recorded and waits on XREFN.  C set if
+; the connection has failed.  The client must .MCALL CLEF$S.
+	.MACRO	X11POL$	NAME,MSGR
+	.ENABL	LSB
+NAME:
+	CLEF$S	#XREFN
+10$:
+	CALL	XRPEND
+	BCS	80$
+	MOV	#REPLY,R0
+	MOV	#32.,R1
+	CALL	XRREAD
+	BCS	70$
+	CMPB	REPLY,#1
+	BEQ	10$
+	MOV	#REPLY,R0
+	JSR	PC,EVHOOK
+	BR	10$
+70$:
+	.MSG	<MSGR>
+	SEC
+	BR	90$
+80$:
+	CLC
+90$:
+	RTS	PC
+	.ENDM
+
+; X11IC$ -- Offsets of the X11ICN parameter/state block (decimal byte offsets).
+	.MACRO	X11IC$
+XI.RES	= 0.		; resource image address (built by XICBLD)
+XI.TAB	= 2.		; address of 15 pixel values (CARD32 low,high) for colors 1..15
+XI.BG	= 4.		; pixel for transparent pixels in the color image (low,high)
+XI.BPP	= 8.		; bytes per pixel of the root depth: 1, 2 or 4
+XI.BO	= 10.		; byte order, 0 little
+XI.BIT	= 12.		; bitmap bit order, 0 least significant first
+XI.DRW	= 14.		; drawable the pixmaps are compatible with (low,high)
+XI.DEP	= 18.		; depth of the color pixmap
+XI.PMC	= 20.		; color pixmap ID to create (low,high)
+XI.PMM	= 24.		; mask pixmap ID to create (low,high)
+XI.GC	= 28.		; GC for color-image PutImage (low,high)
+XI.BUF	= 32.		; scratch buffer address
+XI.BSZ	= 34.		; scratch buffer size in bytes
+XI.CB	= 36.		; write callback pair address (word 0: R0 buffer, R1 length)
+XI.PTR	= 38.		; (state) next RLE byte
+XI.RUN	= 40.		; (state) pixels left in the current run
+XI.COL	= 42.		; (state) color of the current run
+XI.W	= 44.		; (state) image width
+XI.H	= 46.		; (state) image height
+XI.ROW	= 48.		; (state) rows left
+XI.CHK	= 50.		; (state) rows per PutImage
+XI.Y	= 52.		; (state) next destination row
+XI.RB	= 54.		; (state) bytes per image row
+XI.MOD	= 56.		; (state) 0 color image, nonzero mask
+XI.CUR	= 58.		; (state) rows in the PutImage being sent
+XI.GMD	= 60.		; GC ID (low,high) for mask uploads: PutImage into a depth-1
+			; pixmap needs a depth-1 GC; X11ICN creates it from the first
+			; mask pixmap. The caller allocates the ID and clears XI.GMF.
+XI.GMF	= 64.		; (state) nonzero once that GC exists
+XI.SIZ	= 66.
+	.ENDM
+
+; XWF$ -- Offsets of the XWFRM frame block (caller-owned, decimal byte offsets): a
+; Motif shadow border around a child area. The caller fills the first group;
+; XWFLAY computes the inner rectangle. XF.TYP holds one of the four Motif shadow
+; types in bits 0-1, plus XFFIL to fill the box with the face color first.
+	.MACRO	XWF$
+XF.X	= 0.		; outer box: left, top, width, height (window coordinates)
+XF.Y	= 2.
+XF.W	= 4.
+XF.H	= 6.
+XF.T	= 8.		; shadow thickness in pixels; 0 draws no border, 2 is the default
+XF.TYP	= 10.		; shadow type (bits 0-1) and XFFIL
+XF.MW	= 12.		; margin between the shadow and the child: width
+XF.MH	= 14.		; and height
+XF.IX	= 16.		; inner rectangle (computed by XWFLAY): left, top,
+XF.IY	= 18.
+XF.IW	= 20.		; width
+XF.IH	= 22.		; and height
+XF.SIZ	= 24.
+XFOUT	= 0.		; XmSHADOW_OUT: raised
+XFIN	= 1.		; XmSHADOW_IN: sunken
+XFEIN	= 2.		; XmSHADOW_ETCHED_IN: a groove
+XFEOUT	= 3.		; XmSHADOW_ETCHED_OUT: a ridge
+XFFIL	= 4.		; fill the box with the face color before the shadow
+	.ENDM
+
+; XWY$ -- Offsets of the XWGSYM symbol context (caller-owned): the palette
+; pixels (XWGSPX), the X11ICN block, the resource image and the row scratch.
+	.MACRO	XWY$
+XY.TAB	= 0.		; 5 pixels (long each) of the symbol palette, room for 15
+XY.IC	= 60.		; X11IC$ block (66 bytes)
+XY.IMG	= 126.		; resource image (XSYBMX bytes, at most 182)
+XY.SCR	= 308.		; scratch for image rows (256 bytes)
+XY.SIZ	= 564.
+	.ENDM
+
+; XWG$ -- Offsets of the XWMSG message dialog block (caller-owned, decimal byte
+; offsets): an error, warning or information dialog (doc/xwlib.md 11.1). The caller
+; fills the first group; XWGLAY computes the second (window coordinates, pixels).
+	.MACRO	XWG$
+XG.KND	= 0.		; XGERR, XGWRN or XGINF
+XG.FLG	= 2.		; buttons present: XGBOK, XGBCAN, XGBHLP
+XG.MSG	= 4.		; message text pointer (lines separated by LF)
+XG.MLN	= 6.		; message length in characters
+XG.WFN	= 8.		; width routine: R0 = text, R1 = length, R2 = width; may
+			; clobber R0, R1 and R3 only
+XG.LH	= 10.		; line height of the font
+XG.ASC	= 12.		; baseline offset in a line (the font ascent)
+XG.BTW	= 14.		; width of the widest button label
+XG.CHW	= 16.		; average character width (a button is 6 wide at least)
+XG.DEF	= 18.		; default button (XGBOK..), 0 = by kind; XWGLAY sets it
+XG.W	= 20.		; window width and height
+XG.H	= 22.
+XG.SX	= 24.		; symbol (32 x 32) left and top
+XG.SY	= 26.
+XG.MX	= 28.		; message left and top
+XG.MY	= 30.
+XG.MW	= 32.		; message width (widest line) and height
+XG.MH	= 34.
+XG.LNS	= 36.		; number of message lines
+XG.SPY	= 38.		; separator top (it spans XGMAR to XG.W - XGMAR, 2 high)
+XG.BY	= 40.		; button row top
+XG.BW	= 42.		; button width (all equal) and height
+XG.BHT	= 44.
+XG.XOK	= 46.		; left of the OK, Cancel and Help buttons, 0 if absent
+XG.XCN	= 48.
+XG.XHP	= 50.
+XG.TXO	= 52.		; label text pointer and length of the OK, Cancel and Help
+XG.LNO	= 54.		; buttons (three pairs, in that order)
+XG.TXC	= 56.
+XG.LNC	= 58.
+XG.TXH	= 60.
+XG.LNH	= 62.
+XG.FO	= 64.		; XQ.FLG state of each button (XQPRS while pressed)
+XG.FC	= 66.
+XG.FH	= 68.
+XG.PXM	= 70.		; symbol pixmap and its depth-1 mask (long each), 0 = none
+XG.MSK	= 74.
+XG.SGC	= 78.		; a GC of the caller's for the symbol (clip mask set by XWGDRW)
+XG.SIZ	= 82.
+XGERR	= 0.		; kinds: XmDialogError, XmDialogWarning,
+XGWRN	= 1.		; XmDialogInformation
+XGINF	= 2.
+XGBOK	= 1.		; button flags (also the results and XG.DEF values)
+XGBCAN	= 2.
+XGBHLP	= 4.
+XGKRET	= 0.		; key classes for XWGKEY: Return, Escape, F1
+XGKESC	= 1.
+XGKHLP	= 2.
+XGMAR	= 10.		; margin round the contents, and the gap between parts
+XGSYM	= 32.		; symbol size
+	.ENDM
+
+; XWK$ -- Offsets of the XWDLG dialog box block (caller-owned, decimal byte
+; offsets): a modal dialog with a caller-drawn body above a separator and a row
+; of buttons (doc/xwlib.md 11.2). The offsets of the button fields are those of
+; XWG$, so XWDDRW, XWDEVT and XWDKEY are the XWMSG routines; the words the message
+; dialog uses for its message and symbol are reserved here and kept zero by
+; XWDLAY. The caller fills the first group; XWDLAY computes the second.
+	.MACRO	XWK$
+XK.KND	= 0.		; reserved, zero
+XK.FLG	= 2.		; buttons present: XKBOK, XKBCAN, XKBHLP
+XK.RS0	= 4.		; reserved, zero (the message of XWG$)
+XK.RS1	= 6.		; reserved, zero
+XK.WFN	= 8.		; width routine: R0 = text, R1 = length, R2 = width; may
+			; clobber R0, R1 and R3 only
+XK.LH	= 10.		; line height of the font
+XK.ASC	= 12.		; baseline offset in a line (the font ascent)
+XK.BTW	= 14.		; width of the widest button label
+XK.CHW	= 16.		; average character width (a button is 6 wide at least)
+XK.DEF	= 18.		; default button, 0 = OK, else Cancel, else Help
+XK.W	= 20.		; window width and height (computed)
+XK.H	= 22.
+XK.BDW	= 24.		; body width and height (the caller's)
+XK.BDH	= 26.
+XK.BX	= 28.		; body left and top (computed)
+XK.BY0	= 30.
+XK.SPY	= 38.		; separator top (it spans XGMAR to XK.W - XGMAR, 2 high)
+XK.BY	= 40.		; button row top
+XK.BW	= 42.		; button width (all equal) and height
+XK.BHT	= 44.
+XK.XOK	= 46.		; left of the OK, Cancel and Help buttons, 0 if absent
+XK.XCN	= 48.
+XK.XHP	= 50.
+XK.TXO	= 52.		; label text pointer and length of the OK, Cancel and Help
+XK.LNO	= 54.		; buttons (three pairs, in that order)
+XK.TXC	= 56.
+XK.LNC	= 58.
+XK.TXH	= 60.
+XK.LNH	= 62.
+XK.FO	= 64.		; XQ.FLG state of each button (XQPRS while pressed)
+XK.FC	= 66.
+XK.FH	= 68.
+XK.SIZ	= 82.
+XKBOK	= 1.		; button flags (also the results and XK.DEF values)
+XKBCAN	= 2.
+XKBHLP	= 4.
+	.ENDM
+
+; XWP$ -- Offsets of the XWITM page block and its item records (caller-owned,
+; decimal byte offsets): a canvas of positioned items for a property sheet page.
+; The caller fills the page block and the item table; XWILAY fills in the item
+; sizes that are zero and the page size.
+	.MACRO	XWP$
+XPG.CNT	= 0.		; number of items
+XPG.TAB	= 2.		; address of the item table (16 bytes an item)
+XPG.W	= 4.		; page size (computed by XWILAY): the right and bottom
+XPG.H	= 6.		; edges of the items
+XPG.FOC	= 8.		; focus item or -1
+XPG.WFN	= 10.		; width routine: R0 = text, R1 = length, R2 = width; may
+			; clobber R0, R1 and R3 only
+XPG.LH	= 12.		; line height of the font
+XPG.ASC	= 14.		; baseline offset in a line (the font ascent)
+XPG.SIZ	= 16.
+XPI.KND	= 0.		; item: XPKLBL, XPKVAL, XPKCHK, XPKGRP or XPKSEP
+XPI.X	= 2.		; left and top inside the page
+XPI.Y	= 4.
+XPI.W	= 6.		; width and height; 0 = from the text (XWILAY)
+XPI.H	= 8.
+XPI.TXT	= 10.		; text pointer
+XPI.LEN	= 12.		; text length in characters
+XPI.FLG	= 14.		; low byte: XPFON, XPFRO, XPFDIS; high byte: action id
+XPI.SIZ	= 16.
+XPKLBL	= 0.		; a label
+XPKVAL	= 1.		; a value field: sunken, read-only text
+XPKCHK	= 2.		; a check mark with its label
+XPKGRP	= 3.		; a group frame with its title (the caller gives W and H)
+XPKSEP	= 4.		; a line
+XPKOPT	= 5.		; an option box: a raised button showing the current choice;
+			; the client opens the list (XWEPOP) when it is pressed
+XPFON	= 1.		; check mark set
+XPFRO	= 2.		; check mark that the pointer does not change
+XPFDIS	= 4.		; disabled: the text is drawn grey
+XPCHK	= 13.		; check mark size
+	.ENDM
+
+; XWV$ -- Offsets of the XWTAB tab view block (caller-owned, decimal byte
+; offsets): a row of tabs over a bordered page area, each tab selecting an
+; XWITM page. The caller fills the first group; XWVLAY computes the second.
+	.MACRO	XWV$
+XTV.X	= 0.		; left and top of the control (the tab row's top)
+XTV.Y	= 2.
+XTV.W	= 4.		; page area width and height (the tabs sit above it)
+XTV.H	= 6.
+XTV.CNT	= 8.		; number of tabs (at most 8)
+XTV.LBL	= 10.		; address of the labels: text pointer and length, 4 bytes a tab
+XTV.PGS	= 12.		; address of the pages: one XWP$ block address a tab
+XTV.SEL	= 14.		; the selected tab
+XTV.FOC	= 16.		; nonzero while the tab row has the keyboard focus
+XTV.WFN	= 18.		; width routine, as XPG.WFN
+XTV.LH	= 20.		; line height of the font
+XTV.ASC	= 22.		; baseline offset in a line (the font ascent)
+XTV.TH	= 24.		; tab height (computed)
+XTV.PY	= 26.		; page area top (computed)
+XTV.TX	= 28.		; tab left, 8 words (computed)
+XTV.TW	= 44.		; tab width, 8 words (computed)
+XTV.CLS	= 60.		; a bit for each tab that has a close button (bit 0: tab 0)
+XTV.SIZ	= 62.
+XVKLFT	= 0.		; XWVKEY actions: the previous tab, the next tab
+XVKRGT	= 1.
+XVFCHG	= 1.		; XWVEVT and XWVKEY result: the selected tab changed
+XVFITM	= 2.		; XWVEVT: a check mark on the page toggled
+XVFCLS	= 3.		; XWVEVT: a tab's close button, R1 = the tab
+XVCLW	= 16.		; width a close button adds to its tab
+XVMAR	= 10.		; margin between the page border and its items
+	.ENDM
+
+; XWS$ -- Offsets of the XWSBAR scrollbar block (caller-owned, decimal byte
+; offsets). The first nine words are the XWSCAL parameter block, so XWSLAY can
+; hand the block to XWSCAL as it stands. The caller sets the model (XS.VIS,
+; XS.TOT, XS.TOP) and the geometry; XWSLAY computes the thumb.
+	.MACRO	XWS$
+XS.TRK	= 0.		; track pixels (computed: XS.H less the two arrows)
+XS.VIS	= 2.		; visible entries
+XS.TOT	= 4.		; total entries
+XS.TOP	= 6.		; top entry (the scroll position)
+XS.MIN	= 8.		; minimum thumb pixels (0 = 16)
+XS.TH	= 10.		; thumb pixels (computed)
+XS.TOF	= 12.		; thumb offset in the track (computed)
+XS.MAX	= 14.		; maximum top (computed)
+XS.TRV	= 16.		; thumb travel (computed)
+XS.X	= 18.		; bar left (window coordinates)
+XS.Y	= 20.		; bar top, the top of the up arrow
+XS.W	= 22.		; bar width (14 for the Motif look)
+XS.H	= 24.		; bar height, both arrows included
+XS.AH	= 26.		; arrow button height (0 = 14)
+XS.AGC	= 28.		; GC (long) for the arrow triangles; 0 = the dark shadow
+XS.DRG	= 32.		; nonzero while the thumb is being dragged
+XS.GRB	= 34.		; pointer offset inside the thumb at the press
+XS.TRY	= 36.		; track top (computed: XS.Y plus the arrow height)
+XS.PRS	= 38.		; the arrow button held down (XSPUP or XSPDWN), else 0
+XS.SIZ	= 40.
+XSPNON	= 0.		; XWSHIT parts: nothing
+XSPUP	= 1.		; the up arrow
+XSPDWN	= 2.		; the down arrow
+XSPPGU	= 3.		; the trough above the thumb
+XSPPGD	= 4.		; the trough below the thumb
+XSPTHM	= 5.		; the thumb: a drag starts
+XSPWUP	= 6.		; XWSSTP only: one wheel click towards the top
+XSPWDN	= 7.		; XWSSTP only: one wheel click towards the end
+	.ENDM
+
+; XWE$ -- Offsets of the XWMENU block (caller-owned, decimal byte offsets): the
+; Motif menu bar and its pulldown menus. The caller fills the menu table and the
+; first group; XWELAY, XWEOPN and the other routines keep the rest.
+;
+; A menu record is four words (8 bytes): title text, title length, item table,
+; item count. An item record is eight words (16 bytes, the XEI.* offsets): label
+; text, label length, accelerator text, accelerator length, command, flags (XEFSEP
+; a separator, XEFCHK a selected radio mark, XEFDIS disabled) and a spare pair.
+	.MACRO	XWE$
+XE.TAB	= 0.		; menu table, one 4-word record per menu
+XE.CNT	= 2.		; number of menus (at most 8)
+XE.W	= 4.		; bar width in pixels (the window width)
+XE.H	= 6.		; bar height (22)
+XE.RGT	= 8.		; the menu drawn at the right edge, or -1
+XE.WFN	= 10.		; text width routine: R0 = text, R1 = length, returns R2 =
+			; pixels; may clobber R0, R1 and R3 only
+XE.HOK	= 12.		; routine called with R0 = menu index before the menu opens, to
+			; refresh a dynamic item table and its count (0 = none)
+XE.OPN	= 14.		; the open menu, or -1 (computed)
+XE.SEL	= 16.		; the armed item of the open menu, or -1 (computed)
+XE.DX	= 18.		; dropdown left (computed by XWEOPN)
+XE.DW	= 20.		; dropdown width
+XE.DH	= 22.		; dropdown height
+XE.MX	= 24.		; title left, 8 words (computed by XWELAY)
+XE.MW	= 40.		; title width, 8 words (computed by XWELAY)
+XE.DY	= 56.		; dropdown top (XWEOPN: the bar height; XWEPOP: the pointer)
+XE.SIZ	= 58.
+XEI.TXT	= 0.		; item record: label text
+XEI.LEN	= 2.		; label length
+XEI.ACC	= 4.		; accelerator text (0 = none)
+XEI.ALN	= 6.		; accelerator length
+XEI.CMD	= 8.		; command the client runs
+XEI.FLG	= 10.		; flags
+XEI.SIZ	= 16.
+XEFSEP	= 1.		; separator line
+XEFCHK	= 2.		; selected radio mark (a diamond)
+XEFDIS	= 4.		; disabled: cannot be armed or run
+XEPNON	= 0.		; XWEHIT parts: nothing (the client closes the menu)
+XEPBAR	= 1.		; a title on the bar: R1 = the menu
+XEPITM	= 2.		; an item that can run: R1 = the item
+XEPDIS	= 3.		; a separator or disabled item: R1 = the item; do nothing
+XEKUP	= 0.		; XWEKEY actions
+XEKDWN	= 1.
+XEKLFT	= 2.
+XEKRGT	= 3.
+XEKRET	= 4.
+XEKESC	= 5.
+XERNON	= 0.		; XWEKEY results: nothing more to do
+XERRUN	= 1.		; run the command in R1 (the menu is already closed)
+XERCLS	= 2.		; the menu was closed
+	.ENDM
+
+; XWC$ -- Offsets of the XWCANV descriptor (caller-owned, decimal byte offsets).
+; The caller fills the first group; XWCLAY computes the second.
+	.MACRO	XWC$
+XC.X	= 0.		; viewport left (window coordinates)
+XC.Y	= 2.		; viewport top
+XC.W	= 4.		; viewport width in pixels (excluding the scrollbar)
+XC.H	= 6.		; viewport height
+XC.CW	= 8.		; cell width
+XC.CH	= 10.		; cell height
+XC.CNT	= 12.		; item count
+XC.SEL	= 14.		; selected item, -1 for none
+XC.TOP	= 16.		; first visible row (the scroll position)
+XC.COL	= 18.		; columns (computed)
+XC.VIS	= 20.		; whole rows that fit (computed)
+XC.TOT	= 22.		; total rows (computed)
+XC.SIZ	= 24.
+XCKLFT	= 0.		; XWCKEY actions
+XCKRGT	= 1.
+XCKUP	= 2.
+XCKDWN	= 3.
+XCKHOM	= 4.
+XCKEND	= 5.
+XCKPGU	= 6.
+XCKPGD	= 7.
+XCFSEL	= 1.		; result flags: the selection changed
+XCFSCR	= 2.		; the view scrolled (redraw everything)
+	.ENDM
+
+; XWB$ -- Offsets of the XWMOT Motif block (caller-owned, decimal byte offsets),
+; and the box block XWMBEV draws from. XWMPIX fills the pixels, XWMGC the GCs.
+	.MACRO	XWB$
+XB.TSP	= 0.		; top-shadow pixel (long)
+XB.BSP	= 4.		; bottom-shadow pixel (long)
+XB.FCP	= 8.		; face pixel (long): the window background
+XB.TSG	= 12.		; GC ID with the top-shadow pixel as foreground (long)
+XB.BSG	= 16.		; bottom-shadow GC
+XB.FCG	= 20.		; face GC
+XB.TRP	= 24.		; scrollbar trough pixel (long)
+XB.TRG	= 28.		; trough GC
+XB.SIZ	= 32.
+XR.X	= 0.		; box block: left, top, width, height (window coordinates)
+XR.Y	= 2.
+XR.W	= 4.
+XR.H	= 6.
+XR.T	= 8.		; shadow thickness in pixels
+XR.TYP	= 10.		; XBIN for a sunken box, XBFIL to fill it with the face first
+XR.SIZ	= 12.
+XBIN	= 1.
+XBFIL	= 2.
+	.ENDM
+
+; XWU$ -- Offsets of the XWTTIP tooltip block (caller-owned, decimal byte offsets),
+; its states and the codes XWTTMV, XWTTPR, XWTTLV and XWTTTO return.
+	.MACRO	XWU$
+XU.ST	= 0.		; state (XUIDL, XUARM, XUSHN, XUGRC)
+XU.ID	= 2.		; target id under the pointer (0 for none)
+XU.SUP	= 4.		; suppressed target id (a press, or the duration ran out)
+XU.DLY	= 6.		; hover delay, ticks
+XU.DUR	= 8.		; how long a tip stays, ticks
+XU.GRC	= 10.		; quick re-show interval after a hide, ticks
+XU.PX	= 12.		; pointer, root coordinates (XWTTMV stores them)
+XU.PY	= 14.
+XU.X	= 16.		; tip position and size on the root (XWTTDR computes)
+XU.Y	= 18.
+XU.W	= 20.
+XU.H	= 22.
+XU.TXT	= 24.		; text pointer: lines split by LF, a TAB splits a line in two
+XU.LEN	= 26.		; text length
+XU.CW	= 28.		; character cell width, line height and ascent of the fixed font
+XU.LH	= 30.
+XU.ASC	= 32.
+XU.MAP	= 34.		; nonzero while the tip window exists (out)
+XU.WIN	= 36.		; tip window id (long, 0 until the first show)
+XU.BGP	= 40.		; face pixel (long): the tip window background
+XU.GCT	= 44.		; GC ids (longs): title and value text (face background),
+XU.GCD	= 48.		; label text, light shadow, dark shadow and border fills
+XU.GCL	= 52.
+XU.GCK	= 56.
+XU.GCB	= 60.
+XU.SIZ	= 64.
+XUIDL	= 0.
+XUARM	= 2.
+XUSHN	= 4.
+XUGRC	= 6.
+XUANON	= 0.		; action: nothing
+XUASHW	= 1.		; action: draw the tip (XWTTDR)
+XUAHID	= 2.		; action: remove it (XWTTHD)
+XUMKEP	= 0.		; timer: leave the mark time as it is
+XUMARM	= 1.		; timer: (re)start it with R1 ticks
+XUMCAN	= 2.		; timer: cancel it
+	.ENDM
+
+; XWQ$ -- Offsets of the XWBTN button block (caller-owned, decimal byte offsets).
+	.MACRO	XWQ$
+XQ.X	= 0.		; left, top, width, height (window coordinates)
+XQ.Y	= 2.
+XQ.W	= 4.
+XQ.H	= 6.
+XQ.TXT	= 8.		; label text pointer
+XQ.LEN	= 10.		; label length in characters
+XQ.TW	= 12.		; label width in pixels (the caller knows the font)
+XQ.TY	= 14.		; baseline offset from the top of the button
+XQ.FLG	= 16.		; XQPRS, XQFLT, XQARM
+XQ.TH	= 18.		; shadow thickness, zero for the default of two
+XQ.DGC	= 20.		; address of the GC ID for a disabled label, or 0
+XQ.WFN	= 22.		; width routine, or 0 to use XQ.TW as set
+XQ.SIZ	= 24.
+XQPRS	= 1.		; pressed: sunken, label nudged one pixel
+XQFLT	= 2.		; flat: no bevel unless armed or pressed (menu titles)
+XQARM	= 4.		; armed: raised even when flat
+XQTRK	= 32.		; (8 and 16 are XLBEG and XLEND) tracking a press
+XQDIS	= 64.		; disabled: ignores the pointer, label in XQ.DGC
+XQDEF	= 128.		; the default button: a sunken box 4 pixels outside
+XQEDN	= 0.		; XWBEVT events: press, motion, release
+XQEMV	= 1.
+XQEUP	= 2.
+XQFRDW	= 1.		; XWBEVT results: redraw, activated
+XQFACT	= 2.
+	.ENDM
+
+; XWL$ -- Offsets of the XWLABL label block (caller-owned, decimal byte
+; offsets). The XWQ$ button block begins with the same fields.
+	.MACRO	XWL$
+XL.X	= 0.		; left, top, width, height (window coordinates)
+XL.Y	= 2.
+XL.W	= 4.
+XL.H	= 6.
+XL.TXT	= 8.		; text pointer
+XL.LEN	= 10.		; length in characters
+XL.TW	= 12.		; text width in pixels (the caller knows the font)
+XL.TY	= 14.		; baseline offset from the top of the box
+XL.FLG	= 16.		; XLNUDG, XLBEG, XLEND
+XL.SIZ	= 18.
+XLNUDG	= 1.		; move the text one pixel right and down
+XLBEG	= 8.		; at the left edge (default: centred)
+XLEND	= 16.		; at the right edge
+	.ENDM
+
+; XWH$ -- Offsets of the XWBAR bar block (caller-owned, decimal byte offsets).
+; A GC field holds the address of a two-word GC ID, or 0 to leave that part out.
+	.MACRO	XWH$
+XH.X	= 0.		; left, top, width, height (window coordinates)
+XH.Y	= 2.
+XH.W	= 4.
+XH.H	= 6.
+XH.VAL	= 8.		; value (unsigned)
+XH.MAX	= 10.		; the value that fills the box (unsigned)
+XH.TGC	= 12.		; trough fill
+XH.FGC	= 14.		; value fill
+XH.OGC	= 16.		; outline
+XH.SIZ	= 18.
+	.ENDM
+
+; XWT$ -- Offsets of the XWTREE descriptor (caller-owned, decimal byte offsets)
+; and the row-flag byte and key/result codes.
+	.MACRO	XWT$
+XT.X	= 0.		; viewport left (window coordinates)
+XT.Y	= 2.		; viewport top
+XT.W	= 4.		; viewport width in pixels (excluding the scrollbar)
+XT.H	= 6.		; viewport height
+XT.RH	= 8.		; row height
+XT.CNT	= 10.		; visible rows (the client lists them, children included)
+XT.SEL	= 12.		; selected row, -1 for none
+XT.TOP	= 14.		; first visible row (the scroll position)
+XT.VIS	= 16.		; whole rows that fit (computed)
+XT.LVL	= 18.		; address of one flag byte per row: level in bits 0-3,
+			; XTLEXP if the row has children, XTLOPN if they are shown
+XT.IND	= 20.		; indent in pixels per level
+XT.TWD	= 22.		; width in pixels of the expand/collapse glyph
+XT.SIZ	= 24.
+XTLEXP	= 16.		; row flag: has children (bit 4)
+XTLOPN	= 32.		; row flag: children shown (bit 5)
+XTKUP	= 0.		; XWTKEY actions
+XTKDWN	= 1.
+XTKHOM	= 2.
+XTKEND	= 3.
+XTKPGU	= 4.
+XTKPGD	= 5.
+XTKLFT	= 6.
+XTKRGT	= 7.
+XTFSEL	= 1.		; result flags: the selection changed
+XTFSCR	= 2.		; the view scrolled
+XTFEXP	= 4.		; the client should expand row XT.SEL
+XTFCOL	= 8.		; the client should collapse row XT.SEL
+	.ENDM

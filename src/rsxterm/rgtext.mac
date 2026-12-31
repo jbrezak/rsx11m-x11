@@ -1,0 +1,73 @@
+; rgtext.mac -- ReGIS text: the T command
+;
+; Sizes, directions and offsets of VT330/VT340 manual chapter 7. The font is
+; the pen GC's, made by RGTFNT (a scalable server font with a matrix in its
+; name) just before this draws. The option setters are in RGTOPT.
+;
+; State: RGTW,RGTH the character cell; RGTDR the baseline, in 45 degree steps
+; anticlockwise; RGTSA what (B) saved.
+; A sub-overlay: it may call the core only, not the arcs or the curves.
+
+	.TITLE	RGTEXT
+	.SBTTL	RSXTERM ReGIS text
+	.IDENT	/V0.02/
+	.LIBRARY	/LB:[1,1]BQTMAC/
+	.INCLUDE	/rgdef.mac/
+
+	.PSECT	VTCOD,I,RO
+
+; Draw the RGTLEN characters in RGTXT with the top left of the first cell at
+; the current position, and move past them.
+	.ENABL	LSB
+REGTXD::
+	MOV	RGTCA,R0		; the baseline is 3/4 of the way down
+	ADD	#6,R0
+	BIC	#^C7,R0
+	MOV	RGTH,R1
+	MUL	#3,R1			; R1 = low word
+	ASR	R1
+	ASR	R1
+	JSR	PC,REGUVC
+	ADD	RGX,R2
+	ADD	#REGOFS,R2
+	ADD	RGY,R3
+	ADD	#REGOFS,R3
+	MOV	R2,RGTOX		; where the X text origin goes
+	MOV	R3,RGTOY
+	MOV	RGTDR,R0		; one character's advance
+	MOV	RGTW,R1
+	JSR	PC,REGUVC
+	MOV	R2,RGTAX
+	MOV	R3,RGTAY
+	MOV	RGTLEN,R1		; move past the whole string first
+	MUL	RGTAX,R1		; (odd register: the low word)
+	ADD	R1,RGX
+	MOV	RGTLEN,R3
+	MUL	RGTAY,R3
+	ADD	R3,RGY
+	MOV	#4,RGARF
+	MOV	RGTDR,R0		; level, upright: one request
+	BIS	RGTCA,R0
+	BNE	20$
+	JSR	PC,REGDRW		; level: one request
+	BR	70$
+20$:	MOV	RGTLEN,-(SP)		; turned: one character at a time, as
+	CLR	-(SP)			; X only advances along the x axis
+30$:	MOV	(SP),R1
+	CMP	R1,2(SP)
+	BHIS	40$
+	MOVB	RGTXT(R1),RGTXT
+	MOV	#1,RGTLEN
+	JSR	PC,REGDRW
+	ADD	RGTAX,RGTOX
+	ADD	RGTAY,RGTOY
+	INC	(SP)
+	BR	30$
+40$:	CMP	(SP)+,(SP)+
+70$:	CLR	RGARF
+80$:	CLR	RGTLEN
+	RTS	PC
+
+	.INCLUDE	/rguvc.mac/
+
+	.END

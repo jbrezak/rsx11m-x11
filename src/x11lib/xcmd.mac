@@ -1,0 +1,296 @@
+; xcmd.mac -- MCR switch scanning pieces and X11 option values.  Pure parsers,
+; in the supervisor library X11RES: no callbacks and no static data.  X11CMD,
+; which calls the option handlers, is in XCMDCB (linked into the task).
+	.TITLE	XCMD X11 client option parsers
+	.IDENT	/V0.02/
+	.LIBRARY	/SY:[X11]X11.MLB/
+	.MCALL	X11WM$, X11GE$
+	X11WM$
+	X11GE$
+	.PSECT	XCODE,I,RO
+
+; XCMSKP: skip the task name of the MCR command at R0 (the line may start with a
+; slash).  Returns R0 at the first option or at the terminating NUL.
+	.ENABL	LSB
+XCMSKP::
+	CMPB	(R0),#'/
+	BEQ	90$
+10$:
+	MOVB	(R0)+,R1
+	BEQ	20$
+	CMPB	R1,#40
+	BNE	10$
+	BR	90$
+20$:
+	DEC	R0
+90$:
+	RTS	PC
+
+; XCMNXT: the next option of the writable NUL-terminated command at R0.
+; R1 = the table of three-word entries (uppercase key, unique mask bit,
+; handler address), ending in a zero key; R2 = the option bits seen so far.
+; Return C clear with R2 = the bits seen, and either R3 = 0 (no more options)
+; or R0 = the value pointer, R1 = where to go on, R3 = the nonzero byte count
+; (a NUL replaces the separator) and R4 = the handler's address.  C set for a
+; syntax error, an unknown or repeated option or an empty value.
+	.ENABL	LSB
+XCMNXT::
+	MOV	R1,-(SP)		; the table
+	MOV	R2,-(SP)		; the bits seen
+20$:
+	CMPB	(R0),#40
+	BNE	30$
+	INC	R0
+	BR	20$
+30$:
+	TSTB	(R0)
+	BEQ	120$
+	CMPB	(R0)+,#'/
+	BNE	80$
+	MOVB	(R0)+,R1
+	BEQ	80$
+	CMPB	(R0),#'=
+	BEQ	40$
+	TSTB	(R0)
+	BEQ	80$
+	SWAB	R1
+	BISB	(R0)+,R1
+	SWAB	R1
+40$:
+	BIC	#^X2020,R1
+	CMPB	(R0)+,#'=
+	BNE	80$
+	MOV	2(SP),R2
+50$:
+	TST	(R2)
+	BEQ	80$
+	CMP	R1,(R2)+
+	BEQ	60$
+	ADD	#4,R2
+	BR	50$
+60$:
+	BIT	(R2)+,(SP)
+	BNE	80$
+	BIS	-2(R2),(SP)
+	MOV	(R2),R4
+	MOV	R0,R1
+70$:
+	TSTB	(R1)
+	BEQ	100$
+	CMPB	(R1),#40
+	BEQ	100$
+	INC	R1
+	BR	70$
+100$:
+	MOV	R1,R3
+	TSTB	(R1)
+	BEQ	110$
+	CLRB	(R1)+
+110$:
+	SUB	R0,R3
+	BEQ	80$
+	MOV	(SP),R2
+	ADD	#4,SP
+	CLC
+	RTS	PC
+120$:
+	CLR	R3
+	MOV	(SP),R2
+	ADD	#4,SP
+	CLC
+	RTS	PC
+80$:
+	ADD	#4,SP
+	SEC
+	RTS	PC
+
+; Parse X geometry at R0 through NUL into the X11GE$ block at R1.
+; Size and a signed offset pair can occur independently. Unspecified
+; fields retain their defaults. Initialize the flags to zero before calling.
+; A minus sign on a zero offset is retained.
+; Return carry set for bad syntax or magnitudes outside 0 through 32767.
+	.ENABL	LSB
+X11GEO::
+	MOV	R1,R4
+	CMPB	(R0),#'+
+	BEQ	20$
+	CMPB	(R0),#'-
+	BEQ	20$
+	CALL	GETNUM
+	BCS	80$
+	TST	R1
+	BEQ	80$
+	MOV	R1,XGOWID(R4)
+	MOVB	(R0)+,R2
+	BIC	#40,R2
+	CMP	R2,#'X
+	BNE	80$
+	CALL	GETNUM
+	BCS	80$
+	TST	R1
+	BEQ	80$
+	MOV	R1,XGOHGT(R4)
+	BIS	#XHPSIZ,XGOHNT(R4)
+	TSTB	(R0)
+	BEQ	70$
+20$:
+	MOV	#XGXNEG,R3
+	CALL	GETOFF
+	BCS	80$
+	MOV	R1,XGOX(R4)
+	MOV	#XGYNEG,R3
+	CALL	GETOFF
+	BCS	80$
+	MOV	R1,XGOY(R4)
+	TSTB	(R0)
+	BNE	80$
+	BIS	#XHPPOS!XHPGRV,XGOHNT(R4)
+70$:
+	CLC
+	BR	90$
+80$:
+	SEC
+90$:
+	RTS	PC
+
+; Parse one signed offset at R0. Set the R3 flag for a minus sign.
+	.ENABL	LSB
+GETOFF:
+	MOVB	(R0)+,R1
+	CMPB	R1,#'+
+	BEQ	10$
+	CMPB	R1,#'-
+	BNE	80$
+	BIS	R3,XGOSGN(R4)
+10$:
+	JMP	GETNUM
+80$:
+	SEC
+90$:
+	RTS	PC
+
+; Parse an unsigned decimal magnitude (0 through 32767) at R0.
+; Return its value in R1, with R0 left at the first non-digit.
+	.ENABL	LSB
+GETNUM:
+	MOV	R0,R5
+	CLR	R1
+10$:
+	MOVB	(R0),R2
+	SUB	#'0,R2
+	CMP	R2,#9.
+	BHI	30$
+	CMP	R1,#3276.
+	BHI	80$
+	BLO	20$
+	CMP	R2,#7
+	BHI	80$
+20$:
+	MUL	#10.,R1
+	ADD	R2,R1
+	INC	R0
+	BR	10$
+30$:
+	CMP	R0,R5
+	BEQ	80$
+	CLC
+	BR	90$
+80$:
+	SEC
+90$:
+	RTS	PC
+
+; Parse the complete scrollbar value at R0 (R3 bytes).
+; Return R1 = one of X11GE$'s XSB constants, or carry set.
+	.ENABL	LSB
+X11SB::
+	MOV	R0,R4
+	CMP	R3,#5
+	BEQ	40$
+	CMP	R3,#4
+	BNE	80$
+	MOVB	(R4)+,R2
+	BIC	#40,R2
+	CMPB	R2,#'N
+	BEQ	10$
+	CMPB	R2,#'L
+	BNE	80$
+	MOVB	(R4)+,R2
+	BIC	#40,R2
+	CMPB	R2,#'E
+	BNE	80$
+	MOVB	(R4)+,R2
+	BIC	#40,R2
+	CMPB	R2,#'F
+	BNE	80$
+	MOVB	(R4)+,R2
+	BIC	#40,R2
+	CMPB	R2,#'T
+	BNE	80$
+	MOV	#XSBLFT,R1
+	BR	50$
+10$:
+	MOVB	(R4)+,R2
+	BIC	#40,R2
+	CMPB	R2,#'O
+	BNE	80$
+	MOVB	(R4)+,R2
+	BIC	#40,R2
+	CMPB	R2,#'N
+	BNE	80$
+	MOVB	(R4)+,R2
+	BIC	#40,R2
+	CMPB	R2,#'E
+	BNE	80$
+	CLR	R1
+	BR	50$
+40$:
+	MOVB	(R4)+,R2
+	BIC	#40,R2
+	CMPB	R2,#'R
+	BNE	80$
+	MOVB	(R4)+,R2
+	BIC	#40,R2
+	CMPB	R2,#'I
+	BNE	80$
+	MOVB	(R4)+,R2
+	BIC	#40,R2
+	CMPB	R2,#'G
+	BNE	80$
+	MOVB	(R4)+,R2
+	BIC	#40,R2
+	CMPB	R2,#'H
+	BNE	80$
+	MOVB	(R4)+,R2
+	BIC	#40,R2
+	CMPB	R2,#'T
+	BNE	80$
+	MOV	#XSBRGT,R1
+50$:
+	CLC
+	RTS	PC
+80$:
+	SEC
+	RTS	PC
+
+; Fold an R3-byte font name at R0 to the server's lower-case aliases.
+; Return carry clear. Advances R0 through the name.
+	.ENABL	LSB
+X11FNM::
+	TST	R3
+	BEQ	80$
+10$:
+	CMPB	(R0),#'A
+	BLO	20$
+	CMPB	(R0),#'Z
+	BHI	20$
+	BISB	#40,(R0)
+20$:
+	INC	R0
+	SOB	R3,10$
+80$:
+	CLC
+90$:
+	RTS	PC
+
+	.END

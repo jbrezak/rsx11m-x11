@@ -1,0 +1,127 @@
+; rgmac.mac -- ReGIS macrographs
+;
+; State: RGAT how far into an @ sequence; RGMAC,RGMLEN the definitions
+; (letter, body, 0), cleared per connection by PALINI; RGMNEW where the one
+; being read began; RGNEST how deeply they are playing.
+
+	.TITLE	RGMAC
+	.SBTTL	RSXTERM ReGIS macrographs
+	.IDENT	/V0.02/
+	.LIBRARY	/LB:[1,1]BQTMAC/
+	.INCLUDE	/rgdef.mac/
+
+	.PSECT	VTCOD,I,RO
+
+; Macrographs: @:x ... @; defines x, @x plays it, @. forgets them all.
+; Strings have already been removed and spaces are not stored.
+; In:  R0 = the byte, upper case. Out: C set if it is used up.
+	.ENABL	LSB
+REGAT::
+	MOV	RGAT,R1			; state: 0 none, 1 '@', 2 name due,
+	BNE	10$
+	CMP	R0,#'@			; 3 in a body, 4 '@' in a body
+	BNE	80$
+	MOV	#1,RGAT
+	BR	90$
+10$:	CMP	R1,#2
+	BEQ	20$
+	BHI	30$
+	CLR	RGAT			; after '@'
+	CMP	R0,#':			; '@:' starts a definition
+	BNE	12$
+	MOV	#2,RGAT
+	BR	90$
+12$:	CMP	R0,#'.			; '@.' forgets them all
+	BNE	14$
+	CLR	RGMLEN
+	BR	90$
+14$:	JSR	PC,REGINV		; '@x' plays x
+	BR	90$
+20$:	MOV	#3,RGAT			; the name
+	MOV	RGMLEN,RGMNEW		; where to roll back to
+	JSR	PC,REGSTO
+	BR	90$
+30$:	CMP	R1,#4
+	BEQ	40$
+	CMP	R0,#'@			; in the body
+	BNE	35$
+	MOV	#4,RGAT
+	BR	90$
+35$:	CMP	R0,#40			; spaces are not stored
+	BEQ	90$
+	JSR	PC,REGSTO
+	BR	90$
+40$:	MOV	#3,RGAT			; '@' in the body
+	CMP	R0,#73			; semicolon: the end
+	BNE	50$
+	CLR	RGAT
+	CMP	RGMLEN,#RGMMX
+	BHIS	45$
+	CLR	R0			; a zero byte ends the definition
+	JSR	PC,REGSTO
+	BR	90$
+45$:	MOV	RGMNEW,RGMLEN		; it did not fit: not defined
+	BR	90$
+50$:	MOV	R0,-(SP)		; a nested @, part of the body
+	MOV	#'@,R0
+	JSR	PC,REGSTO
+	MOV	(SP)+,R0
+	BR	35$
+80$:	CLC				; not ours
+	RTS	PC
+90$:	SEC				; used up
+	RTS	PC
+
+; Append the byte in R0 to RGMAC while there is room.
+	.ENABL	LSB
+REGSTO:
+	CMP	RGMLEN,#RGMMX		; full: drop it
+	BHIS	90$
+	MOV	RGMLEN,R1
+	MOVB	R0,RGMAC(R1)
+	INC	RGMLEN
+90$:	RTS	PC
+
+; Find the newest macrograph named in R0. Out: R3 = the index of its body in
+; RGMAC, -1 if it is not defined. R0 kept, R2 changed.
+	.ENABL	LSB
+REGMFD::
+	CLR	R2			; walk the definitions,
+	MOV	#-1,R3			; remembering the last that matches
+10$:	CMP	R2,RGMLEN
+	BHIS	90$
+	CMPB	RGMAC(R2),R0
+	BNE	15$
+	MOV	R2,R3
+	INC	R3			; its body
+15$:	INC	R2
+20$:	TSTB	RGMAC(R2)		; skip to the zero that ends it
+	BEQ	25$
+	INC	R2
+	BR	20$
+25$:	INC	R2
+	BR	10$
+90$:	RTS	PC
+
+; Play the newest macrograph named in R0, byte by byte through the parser.
+; Calls nest to RGNMX; all registers may be changed.
+	.ENABL	LSB
+REGINV:
+	JSR	PC,REGMFD
+30$:	TST	R3			; not defined
+	BMI	90$
+	CMP	RGNEST,#RGNMX		; a macrograph calling itself stops here
+	BHIS	90$
+	INC	RGNEST
+40$:	CLR	R0			; play the body
+	BISB	RGMAC(R3),R0
+	BEQ	50$
+	INC	R3
+	MOV	R3,-(SP)
+	JSR	PC,REGBDY		; as if it had been received
+	MOV	(SP)+,R3
+	BR	40$
+50$:	DEC	RGNEST
+90$:	RTS	PC
+
+	.END

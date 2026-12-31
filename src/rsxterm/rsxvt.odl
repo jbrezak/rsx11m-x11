@@ -1,0 +1,82 @@
+; RSXVT: the VT-driver build. The overlay structure of RSXTERM.ODL with the
+; RSXVT root module (RTVT=1) in place of RSXTERM.
+; RSXTERM disk-resident overlays. VMLIB history (with the selection under it,
+; so selection code may call the VM layer: a segment calls only ancestors or
+; descendants on its own path), setup, close, and VT code are mutually
+; exclusive. SETSEG holds the startup code (window frame
+; init, X resources, colors, fonts); ENDSEG holds the close handler and option
+; parser. Siblings cannot call each other, so each set of modules that call
+; one another sits in one segment.
+	.ROOT	ROOTST-*(VMMSEG,SETSEG,ENDSEG,VTSEG,DBLSEG,REGSEG,GINSEG,MENSEG,SUPSEG)
+ROOTST:	.FCTR	RSXVT-RTSAST-VMDAT-VML2-VML3-RSLIB
+VMMSEG:	.FCTR	VMOVL-VMEMRT-(VMINI,SELSEG)
+VMINI:	.FCTR	VML1
+SETSEG:	.FCTR	XWLB1-XWLB2-PALI
+PALI:	.FCTR	PALINI
+XWLB1:	.FCTR	SY:[X11]XWLIB.OLB/LB:XWMAIN
+XWLB2:	.FCTR	SY:[X11]X11LIB.OLB/LB:XRDBCB:XCOLCB:XKMPCB:XKEYCB
+ENDSEG:	.FCTR	TOPE-XWLB3-XWLB4
+TOPE:	.FCTR	SY:[X11]RSXUI.OLB/LB:RTTOP:RTINIT
+XWLB3:	.FCTR	SY:[X11]XWLIB.OLB/LB:XWNEV
+XWLB4:	.FCTR	SY:[X11]X11LIB.OLB/LB:XCMDCB
+; VMLIB placement follows SMBACP (smbacp.odl): the steady-state modules and
+; VMDAT stay in the root; INIVM and INIDM, which run once from VMINIT, sit in
+; the overlay with their caller (VMMSEG).
+; VMLIB: the nonstatistical modules only (INIVM, GTCOR, CVRL, RDPAG, VMDAT).
+; Never the statistical ones (INIVS, GTCOS, CVRS, RDPAS, VMDAS). EXTSK is
+; kept because INIDM references it; the nonstatistical GTCOR never extends
+; the task at run time, so the pool is the fixed EXTTSK extension.
+VMDAT:	.FCTR	LB:[1,1]VMLIB/LB:VMDAT
+VML1:	.FCTR	LB:[1,1]VMLIB/LB:INIVM:INIDM
+VML2:	.FCTR	LB:[1,1]VMLIB/LB:ALBLK:ALVRT:CVRL:EXTSK:FNDPG:GTCOR
+VML3:	.FCTR	LB:[1,1]VMLIB/LB:MRKPG:RDPAG:RQVCB:VMUTL:ALSVB
+SELSEG:	.FCTR	SELOVL
+; The VT parser and its commands (VTLIB.OLB), then the rarely used parts as
+; sub-overlays.
+VTSEG:	.FCTR	VTS1-VTS2-(VTXSEG,VTSSEG,VTCSEG,VTLSEG,VTESEG,VTMSEG,VTKSEG,SBSEG)
+VTS1:	.FCTR	SY:[X11]VTLIB.OLB/LB:VTPARS:VTESC:VTCHAR:VTCSI
+VTS2:	.FCTR	SY:[X11]VTLIB.OLB/LB:VTSGR:VTMOVE:VTEDIT:VTREP
+VTXSEG:	.FCTR	VTX
+VTSSEG:	.FCTR	VTSTAT
+VTCSEG:	.FCTR	VTCOL
+VTLSEG:	.FCTR	VTCLR
+VTESEG:	.FCTR	SY:[X11]VTLIB.OLB/LB:VTXSEQ
+VTMSEG:	.FCTR	SY:[X11]VTLIB.OLB/LB:VTMODE
+VTKSEG:	.FCTR	SY:[X11]VTLIB.OLB/LB:VTKEYS
+; The scroll bar widget: only the root calls it, and it sits under the VT parser,
+; which is resident while output arrives and moves the thumb.
+SBSEG:	.FCTR	SY:[X11]XWLIB.OLB/LB:XWSCROL
+DBLSEG:	.FCTR	DBLINI
+; ReGIS: the parser and its tables, the commands, then drawing and maths.
+; The arcs and the curves are sub-overlays, loaded as needed; a module in one
+; must not call into the other.
+GINSEG:	.FCTR	SY:[X11]RGSLIB.OLB/LB:GINPUT
+; The menu bar and its widgets.
+MENSEG:	.FCTR	MENE-XWLB5
+MENE:	.FCTR	SY:[X11]RSXUI.OLB/LB:RTMENU
+XWLB5:	.FCTR	SY:[X11]XWLIB.OLB/LB:XWMENU:XWBTN:XWLABL
+; The Set-Up dialog runs in a worker task (RTSETW); this segment talks to it.
+SUPSEG:	.FCTR	SY:[X11]RTSETC
+REGSEG:	.FCTR	REGCOR-(REGARC,REGSPL,REGTXT,REGTXF,REGTXO,REGSCR,REGCMP,REGLDS,REGGLS)
+REGCOR:	.FCTR	REGS1-REGS2-REGS3
+REGARC:	.FCTR	SY:[X11]RGSLIB.OLB/LB:RGCURV:RGMATH
+REGSPL:	.FCTR	SY:[X11]RGSLIB.OLB/LB:RGSPL:RGTEMP
+REGTXT:	.FCTR	SY:[X11]RGSLIB.OLB/LB:RGTEXT:RGERA
+REGTXF:	.FCTR	SY:[X11]RGSLIB.OLB/LB:RGTFNT
+REGTXO:	.FCTR	SY:[X11]RGSLIB.OLB/LB:RGTOPT
+REGSCR:	.FCTR	SY:[X11]RGSLIB.OLB/LB:RGSCR
+REGCMP:	.FCTR	SY:[X11]RGSLIB.OLB/LB:RGCMAP
+REGLDS:	.FCTR	SY:[X11]RGSLIB.OLB/LB:RGLOAD
+REGGLS:	.FCTR	SY:[X11]RGSLIB.OLB/LB:RGGLY
+REGS1:	.FCTR	SY:[X11]RGSLIB.OLB/LB:RGPARS:RGTAB:RGOPT:RGSTR:RGMAC
+REGS2:	.FCTR	SY:[X11]RGSLIB.OLB/LB:RGPOS:RGFILL
+REGS3:	.FCTR	SY:[X11]RGSLIB.OLB/LB:RGDRAW:RGENC:RGPIX
+RSLIB:	.FCTR	LIB1-LIB2-LIBW-LIB3-LIB4-LIB5-LIB6
+LIB1:	.FCTR	LB:[3,54]RSXVEC.STB/SS
+LIB2:	.FCTR	SY:[X11]X11LIB.OLB/LB:XDPYCB:XRECV
+LIBW:	.FCTR	SY:[X11]XWLIB.OLB/LB:XWFRM:XWMOT
+LIB3:	.FCTR	LB:[1,1]IPLIB/LB
+LIB4:	.FCTR	LB:[1,1]SYSLIB.OLB/LB
+LIB5:	.FCTR	LB:[1,1]BQTLIB.OLB/LB
+LIB6:	.FCTR	LB:[1,1]EXELIB.OLB/LB
+	.END

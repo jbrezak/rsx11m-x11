@@ -1,0 +1,19 @@
+; POCDEF.MAC -- Context block offsets shared by the supervisor-library PoC
+; (POCRES.MAC, in the library) and its test task (X11POCT.MAC).  The block is
+; owned by the task; the library reads and writes it through the caller's
+; data mapping.
+
+PC.TRM	= 0		; address of the task's return trampoline (XUPTR)
+PC.CB	= 2		; address of the task callback
+PC.A0	= 4		; callback argument 0 (R0)
+PC.A1	= 6		; callback argument 1 (R1)
+PC.A2	= 10		; callback argument 2 (R2)
+PC.RES	= 12		; result written by the library
+PC.N	= 14		; repeat count (PUP5)
+PC.FLG	= 16		; set by the task's AST (PSPIN)
+PC.MAX	= 20		; PSPIN outer loop limit
+PC.ST	= 22		; PYLD step number
+PC.ACC	= 24		; PYLD accumulator
+PC.ARG	= 26		; PYLD argument for the task's operation
+PC.SPC	= 30		; the callback records its SP here
+PC.SZ	= 32		; block size in bytes

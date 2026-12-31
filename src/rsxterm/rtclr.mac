@@ -1,0 +1,151 @@
+; rtclr.mac -- ANSI color, drawing: split a row at its color changes and
+; set the color GCs. Included in vtcol.mac, a child of the VT overlay.
+
+	.PSECT	VTCOD,I,RO
+
+; Draw the row at ROWPTR (TEXTX, ROWY, RPRM set up by DRRUN): the pieces
+; between color changes each go through the root's run loop (DRRUNL) with
+; CLPC set to the piece's color. C set on failure.
+	.ENABL	LSB
+CLROW::
+	MOV	ROWIDX,R0		; the row's list: live, history or none
+	CMP	R0,ROWS
+	BHIS	5$			; the status line
+	SUB	VIEWBACK,R0
+	BGE	4$
+	MOV	#ROWCB,R5
+	BR	6$
+4$:	MUL	#CLRSLT,R0
+	ADD	#CLRTAB,R1
+	MOV	R1,R5
+	BR	6$
+5$:	JMP	DRRUN6
+6$:	MOV	ROWPTR,-(SP)		; base
+	CLR	R4
+	BISB	(R5)+,R4		; entries left
+	CLR	R3			; column
+	CLR	-(SP)			; the color word in effect
+10$:	CMP	R3,COLS
+	BHIS	80$
+20$:	TST	R4
+	BEQ	30$
+	CMPB	(R5),R3
+	BHI	30$
+	MOVB	1(R5),R0
+	SWAB	R0
+	BISB	2(R5),R0
+	MOV	R0,(SP)
+	ADD	#3,R5
+	DEC	R4
+	BR	20$
+30$:	MOV	COLS,R2			; the piece ends at the next entry or the margin
+	TST	R4
+	BEQ	40$
+	CLR	R2
+	BISB	(R5),R2
+	CMP	R2,COLS
+	BLOS	40$
+	MOV	COLS,R2
+40$:	MOV	(SP),CLPC
+	MOV	R2,-(SP)		; the piece's end column
+	MOV	R3,R0
+	ASL	R0
+	ADD	4(SP),R0
+	MOV	R0,ROWPTR
+	MOV	R2,R0
+	ASL	R0
+	ADD	4(SP),R0
+	MOV	R0,RUNEND
+	MOV	R3,R0
+	MUL	CELLW,R0
+	ADD	TEXTX,R1
+	MOV	R1,RPRM+8.
+	MOV	ROWY,RPRM+10.
+	MOV	R5,-(SP)
+	MOV	R4,-(SP)
+	JSR	PC,DRRUNL
+	MOV	(SP)+,R4
+	MOV	(SP)+,R5
+	MOV	(SP)+,R3		; the next piece starts at this column
+	BCC	10$
+	BR	85$
+80$:	CLC
+85$:	CLR	CLPC
+	TST	(SP)+
+	TST	(SP)+
+	RTS	PC
+
+; Called by the root's run loop for a color piece: R4 = the cell attribute
+; (inverse, bold), CLPC the color. Sets the color GC for the piece if it
+; differs from what the GC holds, and returns its XID in R0/R1. Keeps R2-R4.
+	.ENABL	LSB
+CLGC::
+	MOV	R5,-(SP)
+	MOV	R4,-(SP)
+	MOV	R3,-(SP)
+	MOV	R2,-(SP)
+	TST	CLMADE
+	BNE	5$
+	JSR	PC,CLMK
+5$:	MOV	CLPC,R3			; the cache key: color and inverse
+	BIT	#VPAINV,R4
+	BEQ	7$
+	BIS	#100000,R3
+7$:	CLR	R2			; 0: regular font GC, 1: bold
+	BIT	#VPABLD,R4
+	BEQ	10$
+	INC	R2
+10$:	MOV	R2,R5
+	ASL	R5
+	CMP	R3,CLLC(R5)
+	BEQ	80$
+	MOV	R3,CLLC(R5)
+	MOV	R5,R0
+	ASR	R0
+	ADD	#16.,R0
+	JSR	PC,GCRES		; R0/R1: the color GC's XID
+	MOV	R5,-(SP)		; CLSGC clobbers R5
+	JSR	PC,CLSGC		; give it this color
+	MOV	(SP)+,R5
+80$:	MOV	R5,R0
+	MOV	(SP)+,R2
+	MOV	(SP)+,R3
+	MOV	(SP)+,R4
+	ASR	R0
+	ADD	#16.,R0
+	MOV	(SP)+,R5
+	JMP	GCRES
+
+; Create the two color GCs (indices 16 and 17: the regular and the bold font)
+; with the default colors.
+	.ENABL	LSB
+CLMK:
+	MOV	#1,CLMADE
+	CLR	-(SP)
+10$:	MOV	(SP),R0
+	ADD	#16.,R0
+	JSR	PC,GCRES
+	MOV	R0,GPRM
+	MOV	R1,GPRM+2.
+	MOV	WINL,GPRM+4.
+	MOV	WINH,GPRM+6.
+	MOV	#XGCMASK,GPRM+8.
+	CLR	GPRM+10.
+	MOV	#GCVAL,GPRM+12.
+	MOV	#3,GPRM+14.
+	MOV	BLACKL,GCVAL
+	MOV	BLACKH,GCVAL+2.
+	MOV	WHITEL,GCVAL+4.
+	MOV	WHITEH,GCVAL+6.
+	MOV	#FONTL,R2
+	TST	(SP)
+	BEQ	20$
+	MOV	#BFONTL,R2
+20$:	MOV	(R2)+,GCVAL+8.
+	MOV	(R2),GCVAL+10.
+	CALL	SENDGC
+	INC	(SP)
+	CMP	(SP),#2
+	BLO	10$
+	TST	(SP)+
+	RTS	PC

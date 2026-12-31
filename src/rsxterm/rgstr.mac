@@ -1,0 +1,101 @@
+; rgstr.mac -- ReGIS quoted strings and T text
+;
+; State: RGQUO the open quote; RGTXT,RGTLEN the T string being collected.
+
+	.TITLE	RGSTR
+	.SBTTL	RSXTERM ReGIS strings
+	.IDENT	/V0.02/
+	.LIBRARY	/LB:[1,1]BQTMAC/
+	.INCLUDE	/rgdef.mac/
+
+	.PSECT	VTCOD,I,RO
+
+; Quoted strings, in either quote: a comment, or T's text. A quote inside
+; [ ] opens nothing (real samples have strays there).
+; In:  R0 = the byte, before case folding. Out: C set if it was part of a
+;      string. R0 kept.
+	.ENABL	LSB
+REGQT::
+	TST	RGQUO			; inside a string?
+	BEQ	10$
+	CMP	R0,RGQUO		; the matching quote ends it
+	BNE	5$
+	CLR	RGQUO
+	MOV	R0,RGQCL		; (two together are one quote in the text)
+	JSR	PC,REGTXE		; draw what T collected
+	BR	20$
+5$:	CMP	RGCMD,#'T		; T's text is kept, others are comments
+	BNE	20$
+	TST	RGDEP			; a string inside ( ) is an option's
+	BNE	20$
+	JSR	PC,REGTXC
+	BR	20$
+10$:	MOV	RGQCL,R1		; the quote that closed a string just now
+	CLR	RGQCL
+	TST	RGBRK			; a stray quote inside [ ] is ignored
+	BNE	90$
+	CMP	R0,#'"
+	BEQ	15$
+	CMP	R0,#47			; apostrophe
+	BNE	90$
+15$:	MOV	R0,RGQUO		; remember which quote
+	CMP	RGCMD,#'T		; T text: where the string began, or a
+	BNE	20$			; quote in it if the quote is doubled
+	TST	RGDEP
+	BNE	20$
+	CMP	R0,R1
+	BEQ	17$
+	MOV	RGX,RGTSX
+	BR	20$
+17$:	JSR	PC,REGTXC
+20$:	SEC
+	RTS	PC
+90$:	CLC
+	RTS	PC
+
+; A control character outside brackets: only in a T string does it mean
+; anything (CR, LF, BS, HT). The string so far is drawn first.
+; In:  R0 = the character.
+	.ENABL	LSB
+REGCTL::
+	TST	RGQUO
+	BEQ	90$
+	CMP	RGCMD,#'T
+	BNE	90$
+	TST	RGDEP
+	BNE	90$
+	MOV	R0,-(SP)
+	JSR	PC,REGTXE
+	MOV	(SP)+,R0
+	JMP	REGTXM
+90$:	RTS	PC
+
+; A character of a T string: collect it, drawing a full buffer first.
+; In:  R0 = the character. Out: R0 kept.
+	.ENABL	LSB
+REGTXC:
+	CMP	RGTLEN,#RGTMX		; full: draw what is there first
+	BLO	10$
+	MOV	R0,-(SP)
+	JSR	PC,REGTXE
+	MOV	(SP)+,R0
+10$:	MOV	RGTLEN,R1
+	MOVB	R0,RGTXT(R1)
+	INC	RGTLEN
+	RTS	PC
+
+; A string is complete (or the buffer full): have the text overlay draw it.
+	.ENABL	LSB
+REGTXE:
+	TST	RGTLEN
+	BEQ	90$
+	TST	RGALF			; a loaded set: drawn as graphics
+	BNE	80$
+	JSR	PC,REGTXF		; the font (its overlay), then the drawing
+	BCS	70$			; (the other): siblings never call each other
+	JMP	REGTXD
+70$:	CLR	RGTLEN
+90$:	RTS	PC
+80$:	JMP	REGGLY
+
+	.END

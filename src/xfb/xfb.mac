@@ -1,0 +1,5511 @@
+; XFB.MAC -- Files-11 browser with FCS MFD enumeration and X11 panes.
+
+	.TITLE	XFB Files-11 browser
+	.IDENT	/V0.02/
+	.LIBRARY	/LB:[1,1]BQTMAC/
+	.MCALL	.MSG, GMCR$, QIOW$S, ALUN$S, GTIM$S, EXIT$S, DIR$, GIN$
+	.MCALL	TLON$, TLON$S, SPWN$, RDEF$, GLUN$S
+	.MCALL	WTSE$S, MRKT$S, CMKT$S, WTLO$S, CLEF$S
+	.MCALL	FINIT$, FSRSZ$, FDOF$L
+
+	.LIBRARY	/SY:[X11]X11.MLB/
+	.MCALL	X11GE$, X11OP$, X11AT$, X11EV$, X11GC$, X11WM$, XWN$, X11IC$, XWC$, XWT$, XWB$, XWQ$, XWF$, XWS$, XWE$, XWG$, XWY$
+	.MCALL	XWK$, XWP$, XWV$
+	.MCALL	X11DER$
+	.MCALL	X11OPN$, X11SND$, X11SYA$, X11POL$
+	X11OP$
+	X11AT$
+	X11EV$
+	X11GE$
+	X11GC$
+	X11WM$
+	XWN$
+	X11IC$
+	XWC$
+	XWT$
+	XWB$
+	XWQ$
+	XWF$
+	XWS$
+	XWE$
+	XWG$
+	XWY$
+	XWK$
+	XWP$
+	XWV$
+
+TCPLUN	= 1
+TCPEFN	= 1
+WAITMK	= 1002		; event flags 2 (tick) and XREFN (10.)
+RATFEF	= 2
+RATLUN	= 6
+; .MSG writes to the global TILUN with event flag TIEFN (see bqtlib.doc, 5.4); a
+; local assignment is invisible to BQTLIB, which then uses its own default LUN.
+TILUN	== 3
+TIEFN	== 5.
+E$R4	== 4
+E$R73	== 73.
+E$R76	== 76.
+S$V2	== -76
+REPLYL	= 4096.
+OUTLEN	= 512.
+ROWMAX	= 16.
+ROWLEN	= 72.
+FILEMAX	= 256.
+GINLEN	= 18.
+TIMEOFF	= 20.
+SIZEOFF	= 38.
+ALLOCOF	= 45.
+PROTOFF	= 51.
+TIMELEN	= 18.
+HUFATO	= 16		; ODS-11 header H.UFAT starts at byte 14 decimal
+IENSF	= -26.		; FCS: no such file
+GI.MNT	= 000100
+GI.FOR	= 000040
+GI.NASW	= 100000
+DV.MSD	= 000100
+DV.F11	= 040000
+DV.MNT	= 100000
+; Default keycodes, used until GETKEYS replaces them from the server's keyboard
+; map: XQuartz keycodes are the Mac virtual key code plus 8.
+XKCCOD	= 16.
+XKZCOD	= 14.
+XKRET	= 44.
+XKTAB	= 56.
+XKBSP	= 59.
+XKESC	= 61.
+XKLFT	= 131.
+XKRGT	= 132.
+XKDWN	= 133.
+XKUP	= 134.
+XKHOM	= 123.
+XKEND	= 127.
+XKPGU	= 124.
+XKPGD	= 129.
+; Icon grid: 104x96 cells in a 688x528 viewport at 272,58; 64-pixel icons.
+ICCW	= 104.
+ICCH	= 96.
+ICVX	= 272.
+ICVY	= 58.
+ICVW	= 688.
+ICVH	= 528.
+; Navigation tree: 22-pixel rows in a 218x528 viewport at 14,58 inside the left
+; pane, with its own scrollbar at x = 238.
+TRX	= 14.
+TRY	= 58.
+TRW	= 218.
+TRH	= 528.
+TRRH	= 22.
+TRIND	= 14.
+TRTWD	= 18.
+TRSBX	= 234.
+GBX	= 970.
+BARW	= 14.		; scrollbar width
+ARW	= 14.		; arrow button height
+UFDMAX	= 256.
+LSTRH	= 20.		; list view row height
+ICNDEP	= 24.		; default root depth, replaced by the setup reply's (ROOTDEP)
+ICNBPP	= 4		; bytes per pixel for that depth
+; Menu bar: 22 pixels high, dropdown rows 20 (separators 8) below it.
+MBH	= 22.
+MIRH	= 20.
+MISEP	= 8.
+MIFSEP	= 1
+MIFCHK	= 2
+MIFDIS	= 4
+CMDOPN	= 1
+CMDPAR	= 2
+CMDREF	= 3
+CMDEXI	= 4
+CMDICO	= 5
+CMDLST	= 6
+CMDABT	= 7
+CMDPRP	= 8.
+CMDHLP	= 9.			; Help > XFB Help
+CTXMNU	= 4			; the context menu: a record past MNCNT, no title on the bar
+CMDVOL	= 16.
+MNCNT	= 4
+KMBAT	= 100.		; keycodes requested per GetKeyboardMapping
+ICBMAX	= 1408.		; room for the largest resource image (XICBMX)
+ICSCRSZ	= 1024.
+FDCRB	= 7		; F.RATT bits: FORTRAN, carriage return, print
+RTFIX	= 1		; F.RTYP record format: fixed length
+RTMSK	= 17		; record-format bits of F.RTYP
+RTORG	= 60		; organization bits of F.RTYP (relative, indexed)
+RTIDX	= 40
+
+FSRSZ$	1.
+FDOF$L
+
+	.PSECT	XDATA,D,RW
+DEVCOUNT:	.WORD	0
+SELDEV:	.WORD	0
+PATHLEN:	.WORD	0
+LISTBUF:	.BLKB	116.
+	.EVEN
+DIDTRY:	.WORD	0			; the directory ID has been looked up again
+DIDNAM:	.BLKB	9.
+	.EVEN
+CURDEPTH:	.WORD	0
+CURFID:	.BLKW	3
+CURNAME:	.BLKB	9.
+	.EVEN
+PATHBUF:	.BLKB	24.
+	.EVEN
+ROWPTR:	.WORD	0
+FNBPTR:	.WORD	0
+NUMBUF:	.BLKB	5.
+	.EVEN
+TYPEBUF:	.BLKB	3.
+	.EVEN
+SIZEVAL:	.WORD	0
+PROTVAL:	.WORD	0
+VERPTR:	.WORD	0
+DEVROWS:	.BLKB	512.
+DEVKEYS:	.BLKB	64.
+GINBUF:	.BLKW	GINLEN
+GINPB:	GIN$	GI.DEV,GINBUF,GINLEN,"AA,0
+DVPROB:	.ASCII	/AA/
+	.EVEN
+SCANUNT:	.WORD	0
+; Keycodes the client reacts to: current values, filled from the keyboard map.
+KCLFT:	.WORD	XKLFT
+KCRGT:	.WORD	XKRGT
+KCUP:	.WORD	XKUP
+KCDWN:	.WORD	XKDWN
+KCHOM:	.WORD	XKHOM
+KCEND:	.WORD	XKEND
+KCPGU:	.WORD	XKPGU
+KCPGD:	.WORD	XKPGD
+KCRET:	.WORD	XKRET
+KCTAB:	.WORD	XKTAB
+KCBSP:	.WORD	XKBSP
+KCESC:	.WORD	XKESC
+KCF1:	.WORD	0			; F1 (Help in a dialog), none if the map lacks it
+; Keycode variable and the grid/tree action for each navigation key.
+KEYTAB:	.WORD	KCLFT,XCKLFT,KCRGT,XCKRGT,KCUP,XCKUP,KCDWN,XCKDWN
+	.WORD	KCHOM,XCKHOM,KCEND,XCKEND,KCPGU,XCKPGU,KCPGD,XCKPGD,0
+; Keysym (low word, octal; the high word is zero) and the variable that receives
+; its keycode: Left Right Up Down, Home End Prior Next, Return Tab, c, z.
+KSYMTB:	.WORD	177521,KCLFT,177523,KCRGT,177522,KCUP,177524,KCDWN
+	.WORD	177520,KCHOM,177527,KCEND,177525,KCPGU,177526,KCPGD
+	.WORD	177415,KCRET,177411,KCTAB,177410,KCBSP,177433,KCESC
+	.WORD	177676,KCF1,143,CCODE,172,ZCODE,0
+; Variable and default keycode, for a key the keyboard map does not provide.
+KDEFTB:	.WORD	KCLFT,XKLFT,KCRGT,XKRGT,KCUP,XKUP,KCDWN,XKDWN,KCHOM,XKHOM
+	.WORD	KCEND,XKEND,KCPGU,XKPGU,KCPGD,XKPGD,KCRET,XKRET,KCTAB,XKTAB
+	.WORD	KCBSP,XKBSP,KCESC,XKESC,CCODE,XKCCOD,ZCODE,XKZCOD,0
+KGB:	.BLKB	2			; X11KGT block: first keycode, count, buffer, size
+	.WORD	0
+	.WORD	REPLY,REPLYL
+KMNEXT:	.WORD	0
+KMCNT:	.WORD	0
+ROOTDEP:	.WORD	ICNDEP
+; Menus. MNTAB: title, title length, items, item count. An item is eight words:
+; text, length, accelerator text, length, command, flags and a spare word pair
+; (16 bytes).
+MNTAB:	.WORD	TXFILE,4,MIFILE,5
+	.WORD	TXVIEW,4,MIVIEW,2
+	.WORD	TXVOL,6,VOLITM,0
+	.WORD	TXHELP,4,MIHELP,2
+	.WORD	0,0,MICTX,3		; the context menu (button 3 on a file)
+MIFILE:	.WORD	TXOPEN,4,ACRET,3,CMDOPN,0,0,0
+	.WORD	TXPAR,10.,ACBSP,4,CMDPAR,0,0,0
+	.WORD	TXREF,7,0,0,CMDREF,0,0,0
+	.WORD	0,0,0,0,0,MIFSEP,0,0
+	.WORD	TXEXIT,4,ACCTC,2,CMDEXI,0,0,0
+MIVIEW:	.WORD	TXICON,9.,0,0,CMDICO,MIFCHK,0,0
+	.WORD	TXLIST,9.,0,0,CMDLST,0,0,0
+MIHELP:	.WORD	TXXHP,8.,0,0,CMDHLP,0,0,0
+	.WORD	TXABT,10.,0,0,CMDABT,0,0,0
+MICTX:	.WORD	TXOPEN,4,ACRET,3,CMDOPN,0,0,0
+	.WORD	0,0,0,0,0,MIFSEP,0,0
+	.WORD	TXPROP,13.,0,0,CMDPRP,0,0,0
+VOLITM:	.BLKW	16.*8.
+; The menu bar and menus (XWMENU): the table above, a 1000-pixel bar, Help at the
+; right (menu 3), the text width routine and the open hook.
+XEB:	.WORD	MNTAB,MNCNT,1000.,MBH,3,STRWID,OPNHOK,-1,-1,0,0,0
+	.BLKW	17.
+VIEWMD:	.WORD	0
+; The message dialog (XWMSG): its popup descriptor, block, symbol context and
+; the per-kind symbol pixmaps already built (color, mask, GC: 12 bytes a kind).
+VER:	.WORD	0,0			; task version: RAD50, six characters
+ABTBUF:	.BLKB	120.			; the About text with the version
+DLGUP:	.WORD	0			; nonzero while a dialog is open
+POPD:	.BLKB	XWDSIZ
+XDLG:	.BLKB	XG.SIZ
+SYC:	.BLKB	XY.SIZ
+SYMC:	.BLKW	18.
+; The Properties dialog: an XWDLG shell (POPD) over an XWTAB tab view of three
+; XWITM pages (General, Protection, Attributes). It shows the selected list
+; entry, so it is read-only: the check marks are XPFRO.
+PRPUP:	.WORD	0			; nonzero while the Properties dialog is open
+PRDLG:	.BLKB	XK.SIZ
+PRTAB:	.BLKB	XTV.SIZ
+PRTW	= 340.			; page area
+PRTH	= 146.
+PRNAM:	.BLKB	20.			; value texts, filled from the list entry
+PRMOD:	.BLKB	18.
+PRCRE:	.BLKB	18.
+PREXP:	.BLKB	18.
+PRSIZ:	.BLKB	6.
+PRALC:	.BLKB	6.
+PRORG:	.BLKB	10.
+PRRFM:	.BLKB	40.			; "Variable length, maximum 32767 bytes" is 36
+	.EVEN
+	.MACRO	PCHK	X,Y,TXT,LEN,ON
+	.WORD	XPKCHK,X,Y,0,0,TXT,LEN,XPFRO!ON
+	.ENDM
+	.MACRO	PROW	Y,LT,LL,VB
+	.WORD	XPKLBL,0,Y+3,0,0,LT,LL,0
+	.WORD	XPKVAL,90.,Y,0,0,VB,0,0
+	.ENDM
+	.MACRO	PGRP	X,TXT,LEN
+	.WORD	XPKGRP,X,0,66.,84.,TXT,LEN,0
+	PCHK	X+8.,18.,PSRD,4,0
+	PCHK	X+8.,34.,PSWR,5,0
+	PCHK	X+8.,50.,PSEX,6,0
+	PCHK	X+8.,66.,PSDL,6,0
+	.ENDM
+PRPG1:	.WORD	12.,PRIT1,0,0,0,STRWID,14.,11.
+PRPG2:	.WORD	20.,PRIT2,0,0,0,STRWID,14.,11.
+PRPG3:	.WORD	8.,PRIT3,0,0,0,STRWID,14.,11.
+PRPGS:	.WORD	PRPG1,PRPG2,PRPG3
+PRLBL:	.WORD	PTB1,7.,PTB2,10.,PTB3,10.
+PRIT1:	PROW	0.,PL1,4,PRNAM
+	PROW	22.,PL7,7,PRCRE
+	PROW	44.,PL2,8.,PRMOD
+	PROW	66.,PL8,7,PREXP
+	PROW	88.,PL3,4,PRSIZ
+	PROW	110.,PL4,9.,PRALC
+PRIT2:	PGRP	0.,PGS,6
+	PGRP	70.,PGO,5
+	PGRP	140.,PGG,5
+	PGRP	210.,PGW,5
+PRIT3:	PROW	0.,PL9,12.,PRORG
+	PROW	22.,PL5,13.,PRRFM
+	PCHK	0.,52.,PC1,10.,0
+	PCHK	0.,68.,PC2,7,0
+	PCHK	0.,84.,PC3,5,0
+	PCHK	0.,100.,PC4,7,0
+PSRD:	.ASCII	/Read/
+PSWR:	.ASCII	/Write/
+PSEX:	.ASCII	/Extend/
+PSDL:	.ASCII	/Delete/
+PGS:	.ASCII	/System/
+PGO:	.ASCII	/Owner/
+PGG:	.ASCII	/Group/
+PGW:	.ASCII	/World/
+PL1:	.ASCII	/Name/
+PL2:	.ASCII	/Modified/
+PL3:	.ASCII	/Size/
+PL4:	.ASCII	/Allocated/
+PL5:	.ASCII	/Record format/
+PSFA:	.ASCII	/, maximum /
+PSFB:	.ASCII	/ bytes/
+PSFD:	.ASCII	/, /
+PL7:	.ASCII	/Created/
+PCLS:	.ASCII	/Close/
+PL9:	.ASCII	/Organization/
+OSEQ:	.ASCII	/Sequential/
+OREL:	.ASCII	/Relative/
+OIDX:	.ASCII	/Indexed/
+ODIR:	.ASCII	/Direct/
+PL8:	.ASCII	/Expires/
+PNOTS:	.ASCII	/Not set/
+PC1:	.ASCII	/Implied CR/
+PC2:	.ASCII	/FORTRAN/
+PC3:	.ASCII	/Print/
+PC4:	.ASCII	/No span/
+PTB1:	.ASCII	/General/
+PTB2:	.ASCII	/Protection/
+PTB3:	.ASCII	/Attributes/
+PTTL:	.ASCII	/Properties/
+PTTLL	=.-PTTL
+RFUND:	.ASCII	/Undefined/
+RFFIX:	.ASCII	/Fixed length/
+RFVAR:	.ASCII	/Variable length/
+RFVFC:	.ASCII	/VFC/
+RFSTM:	.ASCII	/Stream/
+	.EVEN
+ICBPPV:	.WORD	ICNBPP
+TRD:	.WORD	TRX,TRY,TRW,TRH,TRRH,0,-1,0,1,LVLBUF,TRIND,TRTWD	; XWT$ descriptor
+; Scrollbars (XWSCROL). Each bar has a widget block (XWS$: the model words are
+; filled from the descriptor before each use; x, y, width, height and the arrow
+; height are set here) and a record: the widget block, the addresses of the
+; visible-row, total-row and top-row fields, the scroll routine and its descriptor.
+GXS:	.WORD	0,0,0,0,0,0,0,0,0,GBX,ICVY,BARW,ICVH,ARW,0,0,0,0,0,0
+TXS:	.WORD	0,0,0,0,0,0,0,0,0,TRSBX,TRY,BARW,TRH,ARW,0,0,0,0,0,0
+GBAR:	.WORD	GXS,ICD+XC.VIS,ICD+XC.TOT,ICD+XC.TOP,XWCSCR,ICD
+TBAR:	.WORD	TXS,TRD+XT.VIS,TRD+XT.CNT,TRD+XT.TOP,XWTSCR,TRD
+; Pane frames (XWFRM): the tree pane and the canvas pane, sunken and 2 pixels by
+; default. The shadowType and shadowThickness resources set both. XFRM is the
+; scratch block for the scrollbar trough and the bevelled boxes.
+TFR:	.WORD	10.,54.,240.,536.,2,XFIN
+GFR:	.WORD	260.,54.,730.,536.,2,XFIN
+SBWHICH:	.WORD	0
+LVLBUF:	.BLKB	288.
+UFDLST:	.BLKB	UFDMAX*16.
+UFDCNT:	.WORD	0
+TREXP:	.WORD	1
+FOCUS:	.WORD	0
+TRROW:	.WORD	0
+TRPART:	.WORD	0
+TRKIND:	.WORD	0
+TRIDX:	.WORD	0
+ICSZ:	.WORD	0
+ICPS:	.BLKW	12.
+LBLBUF:	.BLKB	16.
+TRFLG:	.WORD	0
+TRXB:	.WORD	0
+UFLEN:	.WORD	0
+ICNX:	.WORD	0
+ICNY:	.WORD	0
+TKMAP:	.WORD	XTKLFT,XTKRGT,XTKUP,XTKDWN,XTKHOM,XTKEND,XTKPGU,XTKPGD
+ICD:	.WORD	ICVX,ICVY,ICVW,ICVH,ICCW,ICCH,0,-1,0,1,1,0	; XWC$ descriptor
+CELLX:	.WORD	0
+CELLY:	.WORD	0
+ITEMEND:	.WORD	0
+ICNNO:	.WORD	0
+MKSZ:	.WORD	0
+ICNPTR:	.WORD	0
+KINDVAL:	.WORD	0
+LBLLEN:	.WORD	0
+ICNIMG:	.BLKB	ICBMAX
+ICNSCR:	.BLKB	ICSCRSZ
+ICNBLK:	.BLKB	XI.SIZ
+ICPIX:	.BLKW	30.
+ICPM:	.BLKW	32.
+ICGC:	.BLKW	2
+FWID:	.BLKB	128.
+FNSLOT:	.BLKB	768.
+RESGET:	.WORD	0,0,SENDREQ,READX,REPLY,REPLYL,0,0
+RESQRY:	.WORD	0,0,RESNAM,RESCLS,0,0
+RESTAB:	.WORD	1,FNPRS,FNNAM,FNCLS
+	.WORD	2,SHTPRS,STNAM,STCLS
+	.WORD	4,SHDPRS,SDNAM,SDCLS
+	.WORD	10,MVPRS,MVNAM,MVCLS
+	.WORD	20,VWPRS,VWNAM,VWCLS
+	.WORD	40,HLPRS,HLNAM,HLCLS
+	.WORD	0
+SELGC:	.BLKW	2
+CHGPRM:	.BLKW	6.
+ICVAL:	.BLKW	6.
+CPYPRM:	.BLKW	12.
+SBDRAG:	.WORD	0
+SBTRAV:	.WORD	0
+SBRECT:	.BLKW	4
+SELREC:	.BLKW	4
+IOSB:	.BLKW	2
+SENDLEN:
+	.WORD	0
+ENDPT:	.BLKB	6
+	.EVEN
+DPYLEN:	.WORD	0
+DPYBUF:	.BLKB	64.
+	.EVEN
+REPLY:	.BLKB	REPLYL
+OUTBUF:	.BLKB	OUTLEN
+	.EVEN
+TIMEBUF:
+	.BLKW	8.
+STAGE:	.WORD	0
+STARTSP:	.WORD	0
+SPNOW:	.WORD	0
+EVLIVE:	.WORD	0
+SCNBSY:	.WORD	0			; a directory scan is draining events
+; XFV viewers started by this XFB (at most VWLIM, resource maxViewers).
+; A slot's exit status block word 0 is -1 while its viewer runs.
+VWSLOTS	= 4
+VWLIM:	.WORD	3
+VWTT:	.ASCII	/00/			; this terminal's unit, two octal digits
+GLBUF:	.BLKW	6.
+DBLMS	= 500.			; the double click interval, milliseconds
+RCITM:	.WORD	-1			; item of the last list press (DBLTST)
+RCBTN:	.WORD	0			; its button
+RCTL:	.WORD	0			; and its time
+RCTH:	.WORD	0
+DBLFL:	.WORD	0			; DBLTST: this press made a double click
+VWCLK:	.WORD	0			; OPENSEL called from a mouse click
+VWBUSY:	.BLKW	VWSLOTS
+VWE0:	.WORD	-1
+	.BLKW	7.
+VWE1:	.WORD	-1
+	.BLKW	7.
+VWE2:	.WORD	-1
+	.BLKW	7.
+VWE3:	.WORD	-1
+	.BLKW	7.
+VWESBS:	.WORD	VWE0,VWE1,VWE2,VWE3
+VWS0:	SPWN$	MCR...,,,,,,,VWE0,VWCMD,0
+VWS1:	SPWN$	MCR...,,,,,,,VWE1,VWCMD,0
+VWS2:	SPWN$	MCR...,,,,,,,VWE2,VWCMD,0
+VWS3:	SPWN$	MCR...,,,,,,,VWE3,VWCMD,0
+VWDPBS:	.WORD	VWS0,VWS1,VWS2,VWS3
+VWCMD:	.BLKB	120.
+VWMSG:	.WORD	0			; status message text, 0 = none
+VWMLEN:	.WORD	0
+VWMTIC:	.WORD	0			; seconds left to show it
+DRTICK:	RDEF$	2
+VWC1:	.ASCII	+RUN LB:[X11]+
+VWC1L	= .-VWC1
+VWC1B:	.ASCII	+/TASK=+
+VWC1BL	= .-VWC1B
+VWC2:	.ASCII	+/CMD="+
+VWC2L	= .-VWC2
+; The viewer programs: the xfb*viewer resource names the default (XFV), and
+; xfb*hlp.viewer the one for .HLP files (XHELP). A name is a pointer and a
+; length, into the resource buffer once a resource sets it.
+VWDNM:	.ASCIZ	/XFV/
+HLPNM:	.ASCIZ	/XHELP/
+	.EVEN
+VWDP:	.WORD	VWDNM
+VWDL:	.WORD	3
+HLPP:	.WORD	HLPNM
+HLPL:	.WORD	5
+HELPF:	.WORD	0			; VWLAUNCH: start the help (XHELP XFB), not a file
+HELPTX:	.ASCII	/XFB/
+HELPTL	= .-HELPTX
+	.EVEN
+VWNP:	.WORD	0			; the viewer chosen for the file
+VWNL:	.WORD	0
+VWC3:	.ASCII	" /G="
+VWC3L	= .-VWC3
+	.EVEN
+MCL:	GMCR$				; the MCR command line
+GEOBLK:	.BLKW	6			; X11GEO block (size, offsets, hint flags, signs)
+GEOBUF:	.BLKB	25.
+	.EVEN
+XGHB:	.BLKW	14.			; WM_NORMAL_HINTS input block for /G
+	.EVEN
+	.EVEN
+VWOFF	= 40.			; where the viewer's corner goes from XFB's
+VWGX:	.WORD	0			; XFB's window origin on the screen, for XFV's /G
+VWGY:	.WORD	0
+PWRTAB:	.WORD	10000.,1000.,100.,10.,1
+VWMS1:	.ASCII	/Viewer limit reached: close one first/
+VWMS1L	= .-VWMS1
+VWMS2:	.ASCII	/Cannot start the viewer/
+VWMS2L	= .-VWMS2
+SCNM1:	.ASCII	/The directory cannot be listed (FCS error /
+SCNM1L	= .-SCNM1
+	.EVEN
+SCNPWR:	.WORD	10000.,1000.,100.,10.,1
+SCNBUF:	.BLKB	64.
+	.EVEN
+	.EVEN
+
+; XWMAIN descriptor (offsets from XWN$). Fields marked (out) are filled by
+; XWNSET and XWNWIN. The first 16 bytes are also the X11PIX I/O block.
+XWD:	.WORD	0,0			; root window (out)
+	.WORD	SENDREQ,READX		; write and read entries
+	.WORD	REPLY,REPLYL		; reply buffer and capacity
+	.WORD	0,0			; property atom (RESOURCE_MANAGER)
+	.WORD	0,0			; colormap (out)
+	.WORD	0,0			; black pixel (out)
+	.WORD	0,0			; white pixel (out)
+	.WORD	0,0			; window ID (out)
+	.WORD	0,0			; GC ID (out)
+	.WORD	0,0,0,0,0		; ID base, ID mask, next index
+	.WORD	OUTBUF,OUTLEN		; request buffer and size
+	.WORD	XWNDEL			; flags: WM_DELETE_WINDOW
+	.WORD	RESNAM,RESCLS		; instance and class names
+	.WORD	TITLE,24.		; WM_NAME
+	.WORD	COMMAND,3.		; WM_COMMAND
+	.WORD	HOSTBUF,0		; WM_CLIENT_MACHINE (length at run time)
+	.WORD	50.,50.,1000.,600.,2.	; x, y, width, height, border
+	.WORD	XHPMIN!XHPMAX		; size-hint flags: fixed size, the layout does not resize
+	.WORD	1000.,600.,1000.,600.	; minimum and maximum size
+	.WORD	0,0,0,0			; resize increments and base size
+	.WORD	XMSKEX!XMSKKEY!XMSKBTN!XMSKBL!XMSKMO,0	; event mask
+	.WORD	REPLY,0			; setup reply (length out)
+	.BLKW	<XWDFNM-XWDQRY>/2	; frame internals, keycode range
+	.WORD	FONTNM,FONTNL		; font name
+	.BLKW	<XWDSIZ-XWDFNM-4>/2	; font ID (out)
+	.IF	NE,<.-XWD-XWDSIZ>
+	.ERROR	; XWD size does not match XWDSIZ
+	.ENDC
+ROOTL	= XWD+XWDROT
+ROOTH	= ROOTL+2
+CONNCB	= XWD+XWDWR
+CMAP	= XWD+XWDCMP
+WINL	= XWD+XWDWIN
+WINH	= WINL+2
+GCL	= XWD+XWDGC
+GCH	= GCL+2
+WHITEL	= XWD+XWDWHT
+WHITEH	= WHITEL+2
+BLACKL	= XWD+XWDBLK
+BLACKH	= BLACKL+2
+FONTL	= XWD+XWDFNT
+FONTH	= FONTL+2
+OUTPTR:	.WORD	0
+TICKIDX:
+	.WORD	0
+TICKMOD:
+	.WORD	0
+INNER:	.WORD	0
+COEFX:	.WORD	0
+COEFY:	.WORD	0
+HOURIDX:
+	.WORD	0
+MINIDX:	.WORD	0
+SECIDX:	.WORD	0
+MINSUB:	.WORD	0
+CCODE:	.WORD	XKCCOD
+ZCODE:	.WORD	XKZCOD
+XWBLK:	.BLKW	XB.SIZ/2
+XFRM:	.BLKW	XF.SIZ/2
+XQB:	.BLKW	XQ.SIZ/2
+BVSNK:	.WORD	0
+DISGC:	.BLKW	2
+; The Motif fill GCs and pixels live in the Motif block; the menu text GC is the
+; frame's own (black on the face color).
+BGGC	= XWBLK+XB.FCG
+TSGC	= XWBLK+XB.TSG
+BSGC	= XWBLK+XB.BSG
+MBG	= XWBLK+XB.FCP
+MBS	= XWBLK+XB.BSP
+MENGC	= XWD+XWDGC
+CRX:	.WORD	0
+CRTP:	.WORD	0
+CRTL:	.WORD	0
+CRIK:	.WORD	0
+CRSK:	.WORD	0
+CRD0:	.WORD	0
+CRD1:	.WORD	0
+BVX:	.WORD	0
+BVY:	.WORD	0
+BVW:	.WORD	0
+BVH:	.WORD	0
+BVT:	.WORD	0
+BVR:	.BLKW	8.
+LRGC:	.WORD	0
+MOUSEX:	.WORD	0
+MOUSEY:	.WORD	0
+MROW:	.WORD	0
+EXITFL:	.WORD	0
+HOSTLEN:
+	.WORD	0
+HOSTBUF:
+	.BLKB	64.
+	.EVEN
+GPRM:	.BLKW	8.
+CPRM:	.BLKW	7.
+SPRM:	.BLKW	6.
+TPRM:	.BLKW	8.
+ROWIDX:	.WORD	0
+ABSROW:	.WORD	0
+GCVAL:	.BLKW	6.
+RPRM:	.BLKW	6.
+GRAYL:	.WORD	0
+GRAYH:	.WORD	0
+GRAYGC:	.BLKW	2
+SEGADR:	.WORD	0
+SEGCNT:	.WORD	0
+SEGBUF:	.BLKW	252.
+RECTLST:	.WORD	10.,54.,240.,536.
+	.WORD	260.,54.,730.,536.
+	.EVEN
+
+	.PSECT	XTEXT,D,RO
+RESNAM:	.ASCIZ	/xfb/
+RESCLS:	.ASCIZ	/Xfb/
+TXFILE:	.ASCII	/File/
+TXVIEW:	.ASCII	/View/
+TXVOL:	.ASCII	/Volume/
+TXHELP:	.ASCII	/Help/
+TXOPEN:	.ASCII	/Open/
+TXPAR:	.ASCII	/Parent UFD/
+TXREF:	.ASCII	/Refresh/
+TXEXIT:	.ASCII	/Exit/
+TXICON:	.ASCII	/Icon View/
+TXLIST:	.ASCII	/List View/
+TXXHP:	.ASCII	/XFB Help/
+TXABT:	.ASCII	/About XFB.../
+TXPROP:	.ASCII	/Properties.../
+LBLTXT:	.ASCII	/Files-11 Path:/
+GTTXT:	.ASCII	/>/
+LHNAM:	.ASCII	/Name/
+LHMOD:	.ASCII	/Modified/
+LHSIZ:	.ASCII	/Size/
+LHPRO:	.ASCII	/Protection/
+ACRET:	.ASCII	/Ret/
+ACBSP:	.ASCII	/Bksp/
+ACCTC:	.ASCII	/^C/
+STAR:	.ASCII	/*/
+ABTMSG:	.ASCII	/XFB - Files-11 browser for RSX-11M-PLUS/
+ABTMSL	= .-ABTMSG
+ABTVER:	.ASCII	<12>/Version /
+ABTVEL	= .-ABTVER
+ABTTTL:	.ASCII	/About XFB/
+ABTTLL	= .-ABTTTL
+TTLWRN:	.ASCII	/Warning/
+TTLWRL	= .-TTLWRN
+TTLERR:	.ASCII	/Error/
+TTLERL	= .-TTLERR
+DLOK:	.ASCII	/OK/
+DLCAN:	.ASCII	/Cancel/
+DLHLP:	.ASCII	/Help/
+	.EVEN
+GLYPHP:	.ASCII	/[+]/
+GLYPHM:	.ASCII	/[-]/
+NAMECOL:	.ASCII	/Name/
+TIMECOL:	.ASCII	/Modified/
+SIZECOL:	.ASCII	/Blocks U-A/
+PROTCOL:	.ASCII	/Protection/
+; Extensions listed as text when a file has no record attributes.
+EXTTAB:	.ASCII	/MAPLSTTXTLOGMACC  H  CMDODLTKBMSGDOCHLPRNOMEM/
+NOEXT:	.ASCII	/   /
+ROOTROW:	.ASCII	/[0,0]   /
+FILROW:	.ASCII	/Loading Files-11 entries.../
+FNNAM:	.ASCIZ	/font/
+STNAM:	.ASCIZ	/shadowType/
+STCLS:	.ASCIZ	/ShadowType/
+SDNAM:	.ASCIZ	/shadowThickness/
+SDCLS:	.ASCIZ	/ShadowThickness/
+MVNAM:	.ASCIZ	/maxViewers/
+MVCLS:	.ASCIZ	/MaxViewers/
+VWNAM:	.ASCIZ	/viewer/
+VWCLS:	.ASCIZ	/Viewer/
+HLNAM:	.ASCIZ	/hlp.viewer/
+HLCLS:	.ASCIZ	/Hlp.Viewer/
+FNCLS:	.ASCIZ	/Font/
+FONTNM:	.ASCII	/variable/
+FONTNL	=.-FONTNM
+GRAYNM:	.ASCII	/#888888/
+GRAYNL	=.-GRAYNM
+	.EVEN
+	.EVEN
+	.EVEN
+DPYNAM:	.ASCII	/DECW$DISPLAY/
+DPNML	=.-DPYNAM
+SETUP:	.BYTE	'l,0,11.,0,0,0,0,0,0,0,0,0
+TITLE:	.ASCII	/RSX-11M FILES-11 BROWSER/
+COMMAND:
+	.ASCII	/XFB/
+	.BYTE	0
+HOSTNAM:
+	.ASCII	/HOSTNAME/
+HOSTNML	=.-HOSTNAM
+	.EVEN
+TRHOST:	TLON$	,IN.TSK!IN.SES!IN.GRP,,HOSTNAM,HOSTNML,HOSTBUF,64.,HOSTLEN
+	.EVEN
+
+; Retained vector table from the initial X11 window scaffold.
+	.PSECT	XVECT,D,RO
+VECT:
+	.WORD	0.,-1000.,105.,-995.,208.,-978.,309.,-951.,407.,-914.
+	.WORD	500.,-866.,588.,-809.,669.,-743.,743.,-669.,809.,-588.
+	.WORD	866.,-500.,914.,-407.,951.,-309.,978.,-208.,995.,-105.
+	.WORD	1000.,0.,995.,105.,978.,208.,951.,309.,914.,407.
+	.WORD	866.,500.,809.,588.,743.,669.,669.,743.,588.,809.
+	.WORD	500.,866.,407.,914.,309.,951.,208.,978.,105.,995.
+	.WORD	0.,1000.,-105.,995.,-208.,978.,-309.,951.,-407.,914.
+	.WORD	-500.,866.,-588.,809.,-669.,743.,-743.,669.,-809.,588.
+	.WORD	-866.,500.,-914.,407.,-951.,309.,-978.,208.,-995.,105.
+	.WORD	-1000.,0.,-995.,-105.,-978.,-208.,-951.,-309.,-914.,-407.
+	.WORD	-866.,-500.,-809.,-588.,-743.,-669.,-669.,-743.,-588.,-809.
+	.WORD	-500.,-866.,-407.,-914.,-309.,-951.,-208.,-978.,-105.,-995.
+	.EVEN
+
+	.PSECT	XCODE,I,RO
+; Open the configured display and draw the initial browser panes.
+; Close TCP on a transport or protocol failure.
+	.ENABL	LSB
+START::
+	MOV	R3,VER			; the task identification, two RAD50 words
+	MOV	R4,VER+2		; (from the first module's .IDENT or TKB)
+	MOV	SP,STARTSP
+	ALUN$S	#TILUN,#"TI
+	JSR	PC,VWNAME
+	ALUN$S	#TCPLUN,#"TC
+	ALUN$S	#4,#"SY
+	ALUN$S	#5,#"SY
+	CALL	XLINIT
+	BCC	4$
+	JMP	90$
+4$:
+	JSR	PC,OPENX
+	BCS	5$
+	CALL	XRSTRT
+	BCC	10$
+5$:
+	JMP	90$
+10$:
+	MOV	#70.,STAGE
+	MOV	#XWD,R0
+	CALL	XWNSET
+	BCC	53$
+	MOV	R0,STAGE
+	JMP	90$
+53$:
+	JSR	PC,CHKSTK
+	JSR	PC,GETDEPTH
+	JSR	PC,GETRES
+	MOV	#XWD,R0
+	MOV	#XWBLK,R1
+	CALL	XWMPIX
+	BCC	54$
+	JMP	90$
+54$:
+	MOV	#75.,STAGE
+	MOV	#CMAP,R0
+	MOV	#CONNCB,R1
+	MOV	#GRAYNM,R2
+	MOV	#GRAYNL,R3
+	CALL	X11PIX
+	BCC	70$
+	JMP	90$
+70$:
+	MOV	R0,GRAYL
+	MOV	R1,GRAYH
+	JSR	PC,CHKSTK
+	; The icon palette is allocated here, before the window exists: X11PIX
+	; reads the next 32-byte packet as its reply, so no events may be queued.
+	MOV	#77.,STAGE
+	MOV	#XICPAL,R0
+	MOV	#CMAP,R1
+	MOV	#CONNCB,R2
+	MOV	#ICPIX,R3
+	MOV	#15.,R4
+	CALL	XICNPX
+	BCC	71$
+	JMP	90$
+71$:
+	MOV	#XWD,R0
+	MOV	#SYC,R1
+	CALL	XWGSPX			; the dialog symbols' colors
+	BCC	73$
+	JMP	90$
+73$:
+	JSR	PC,GETKEYS
+	BCC	72$
+	JMP	90$
+72$:
+	JSR	PC,GETHOST
+	MOV	HOSTLEN,XWD+XWDHLN
+	JSR	PC,MAING		; /G=geometry: where the main window goes
+	MOV	#80.,STAGE
+	MOV	#XWD,R0
+	CALL	XWNWIN
+	BCC	75$
+	MOV	R0,STAGE
+	JMP	90$
+75$:
+	JSR	PC,CHKSTK
+	JSR	PC,MAKEGRAY
+	BCC	77$
+	JMP	90$
+77$:
+	MOV	#84.,STAGE
+	MOV	#XWD,R0			; widths of the window's proportional font
+	MOV	#FONTL,R1
+	MOV	#FWID,R2
+	CALL	XWFNTW			; on failure FWID is 7 pixels throughout
+	JSR	PC,INITMENU
+	JSR	PC,VIEWSET
+	MOV	#85.,STAGE
+	JSR	PC,ICONSETUP
+	BCC	80$
+	JMP	90$
+80$:
+	JSR	PC,CHKSTK
+	MOV	#90.,STAGE
+	JSR	PC,SYNCX
+	BCS	90$
+	JSR	PC,CHKSTK
+	MOV	#95.,STAGE
+	JSR	PC,DVSCRN
+	CLR	R1
+	JSR	PC,SETDEV
+	JSR	PC,SCANFCS
+	JSR	PC,TREESYNC
+	JSR	PC,CHKSTK
+	MOV	#100.,STAGE
+	; Draw immediately; MapWindow's Expose is intentionally not awaited.
+	JSR	PC,DRAWALL
+	BCS	90$
+	JSR	PC,CHKSTK
+	JSR	PC,SYNCX
+	BCS	90$
+	JSR	PC,CHKSTK
+	MOV	#1,EVLIVE
+60$:
+	JSR	PC,POLLX
+	BCS	90$
+	JSR	PC,CHKSTK
+	TST	EXITFL
+	BEQ	65$
+	MOV	#XWD,R0
+	CALL	XWNEND
+	QIOW$S	#IO.CLN,#TCPLUN,#TCPEFN,,#IOSB
+	EXIT$S
+65$:
+	MRKT$S	#2,#1.,#2
+	WTLO$S	0,#WAITMK		; the tick, or data from the server
+	DIR$	#DRTICK
+	CMP	$DSW,#IS.SET
+	BNE	66$
+	JSR	PC,VWPOLL
+66$:
+	CMKT$S	#2
+	BR	60$
+90$:
+	X11DER$	XFB,95$
+	.MSG	<"XFB: setup or connection failed, stage %D">,<STAGE>
+95$:
+	QIOW$S	#IO.CLN,#TCPLUN,#TCPEFN,,#IOSB
+	EXIT$S
+
+; Detect stack-pointer drift after major synchronous subsystem calls.
+	.ENABL	LSB
+CHKSTK:
+	MOV	SP,SPNOW
+	ADD	#2.,SPNOW
+	CMP	SPNOW,STARTSP
+	BEQ	10$
+	.MSG	<"XFB: stack drift SP %O start %O">,<SPNOW,STARTSP>
+	EXIT$S
+10$:
+	RTS	PC
+
+; Transport routines from the X11.MLB macros. SYNCX ignores events until the
+; main loop starts (EVLIVE); POLLX hands them to the browser.
+	X11OPN$	OPENX,12.,XWD+XWDSLN
+	X11SYA$	SYNCX,<"XFB: X connection read failed">
+
+	X11POL$	POLLX,<"XFB: X connection read failed">
+
+; Event hook for SYNCX and POLLX. R0=32-byte packet in REPLY. X errors are
+; reported. Once the main loop runs, every packet goes to XWNEVT first: a close
+; request ends the task, the last Expose of a series repaints, and other events go
+; to the browser.
+	.ENABL	LSB
+EVHOOK:
+	MOVB	(R0),R1
+	BIC	#^C177,R1
+	BEQ	20$
+	TST	SCNBSY
+	BEQ	2$
+	MOV	#XWD,R0
+	MOV	#REPLY,R1
+	CALL	XWNEVT
+	CMP	R0,#XWACLS
+	BNE	90$
+	MOV	#1,EXITFL
+	BR	90$
+2$:
+	TST	EVLIVE
+	BEQ	90$
+	TST	DLGUP
+	BEQ	3$
+	JSR	PC,DLGEV
+	BCS	90$			; the dialog took it
+3$:
+	MOV	#XWD,R0			; every packet goes to the frame first
+	MOV	#REPLY,R1
+	CALL	XWNEVT
+	CMP	R0,#XWAEXP
+	BNE	5$
+	TST	XWD+XWDEXP+12.		; the Expose count: repaint on the last of a series
+	BNE	90$
+	JMP	DRAWALL
+5$:
+	CMP	R0,#XWACLS
+	BNE	10$
+	MOV	#1,EXITFL
+	RTS	PC
+10$:
+	JSR	PC,HNDEVT		; not the frame's: the browser handles it
+	RTS	PC
+20$:
+	MOVB	REPLY+1.,R0
+	BIC	#^C377,R0
+	.MSG	<"XFB: X error %O opcode %O">,<R0,REPLY+10>
+90$:
+	RTS	PC
+
+; Dispatch X events received ahead of the focus reply.
+	.ENABL	LSB
+HNDEVT:
+	MOVB	REPLY,R0
+	BIC	#^C177,R0
+	CMP	R0,#XEVBPR
+	BEQ	10$
+	CMP	R0,#XEVBRL
+	BEQ	25$
+	CMP	R0,#XEVPMO
+	BEQ	28$
+	CMP	R0,#XEVKPR
+	BEQ	20$
+	CMP	R0,#XEVEXP
+	BEQ	30$
+	CLC
+	BR	90$
+10$:
+	JSR	PC,HNDBTN
+	BR	90$
+20$:
+	JSR	PC,HNDKEY
+	BR	90$
+25$:
+	JSR	PC,BRREL
+	BEQ	90$
+	JSR	PC,DRAWALL
+	BR	90$
+28$:
+	TST	SBDRAG
+	BEQ	90$
+	MOV	#REPLY+XEVY,R0
+	CLR	R1
+	CALL	X11G16
+	MOV	R0,MOUSEY
+	JSR	PC,BRDRAG
+	JSR	PC,DRAWALL
+	BR	90$
+30$:
+	JSR	PC,DRAWALL
+90$:
+	RTS	PC
+
+; Take the root depth from the descriptor (XWNSET keeps it) and derive the pixel
+; size the icon uploads need: 1, 2 or 4 bytes.
+	.ENABL	LSB
+GETDEPTH:
+	MOV	XWD+XWDRDP,R0
+	BEQ	90$
+	MOV	R0,ROOTDEP
+	MOV	#1,ICBPPV
+	CMP	R0,#8.
+	BLOS	90$
+	MOV	#2,ICBPPV
+	CMP	R0,#16.
+	BLOS	90$
+	MOV	#4,ICBPPV
+90$:
+	RTS	PC
+
+; Find the keycodes of the keys the client uses from the server's keyboard map,
+; KMBAT keycodes per request; the first keycode that has a keysym wins. A key that
+; is not found gets its default. C set
+; on a transport failure. Runs before the window exists, so no events are queued.
+	.ENABL	LSB
+GETKEYS:
+	MOV	#KSYMTB,R3
+5$:
+	TST	(R3)+
+	BEQ	6$
+	CLR	@(R3)+
+	BR	5$
+6$:
+	JSR	PC,KMLOOP
+	BCS	8$
+	JSR	PC,KDEFS
+	CLC
+	RTS	PC
+8$:
+	JSR	PC,KDEFS
+	SEC
+	RTS	PC
+
+; Default every keycode the map did not provide.
+	.ENABL	LSB
+KDEFS:
+	MOV	#KDEFTB,R3
+10$:
+	MOV	(R3)+,R4
+	BEQ	90$
+	MOV	(R3)+,R0
+	TST	(R4)
+	BNE	10$
+	MOV	R0,(R4)
+	BR	10$
+90$:
+	RTS	PC
+
+	.ENABL	LSB
+KMLOOP:
+	MOV	XWD+XWDKMN,KMNEXT
+10$:
+	CMP	KMNEXT,XWD+XWDKMX
+	BHI	80$
+	MOV	XWD+XWDKMX,R0
+	SUB	KMNEXT,R0
+	INC	R0
+	CMP	R0,#KMBAT
+	BLOS	20$
+	MOV	#KMBAT,R0
+20$:
+	MOV	R0,KMCNT
+	MOVB	KMNEXT,KGB
+	MOVB	R0,KGB+1.
+	MOV	#KGB,R0			; X11KGT: request, reply, walk (events that come first are skipped)
+	MOV	#XWD+XWDWR,R1
+	MOV	#KMCB,R3
+	CALL	X11KGT
+	BCC	70$
+	DEC	R0			; 1: the connection failed; 2: an unusable reply stops the search
+	BEQ	85$
+	BR	80$
+70$:
+	ADD	KMCNT,KMNEXT
+	BR	10$
+80$:
+	CLC
+	RTS	PC
+85$:
+	SEC
+	RTS	PC
+
+; X11KMP callback: R0:R1 first keysym, R2 index in the batch. Store the keycode
+; when the keysym is one of KSYMTB's.
+	.ENABL	LSB
+KMCB:
+	TST	R1
+	BNE	90$
+	MOV	#KSYMTB,R3
+10$:
+	MOV	(R3)+,R4
+	BEQ	90$
+	CMP	R4,R0
+	BEQ	20$
+	TST	(R3)+
+	BR	10$
+20$:
+	MOV	(R3),R4
+	TST	(R4)
+	BNE	90$
+	ADD	KMNEXT,R2
+	MOV	R2,(R4)
+90$:
+	CLC
+	RTS	PC
+
+; Tab moves the keyboard focus between the tree and the grid. Arrow keys, Home,
+; End, Page Up/Down move the selection in the focused pane and Enter opens it.
+; CTRL-C and CTRL-Z request a clean client exit.
+	.ENABL	LSB
+HNDKEY:
+	MOVB	REPLY+1.,R0
+	BIC	#^C377,R0
+	TST	XEB+XE.OPN
+	BPL	1$
+	CMP	R0,KCBSP
+	BNE	2$
+	JSR	PC,GOMFD
+	JMP	DRAWALL
+1$:
+	JSR	PC,MNKEY
+	BCS	7$
+	JMP	DRAWALL
+7$:
+	RTS	PC
+2$:
+	CMP	R0,KCTAB
+	BNE	5$
+	TST	FOCUS
+	BEQ	3$
+	CLR	FOCUS
+	BR	4$
+3$:
+	MOV	#1,FOCUS
+4$:
+	JMP	DRAWALL
+5$:
+	MOV	#KEYTAB,R1
+10$:
+	MOV	(R1)+,R2
+	BEQ	30$
+	CMP	(R2),R0
+	BEQ	20$
+	TST	(R1)+
+	BR	10$
+20$:
+	MOV	(R1),R1
+	TST	FOCUS
+	BNE	25$
+	MOV	#ICD,R0
+	CALL	XWCKEY
+	BCS	90$
+	TST	R0
+	BEQ	90$
+	JMP	DRAWALL
+25$:
+	ASL	R1
+	MOV	TKMAP(R1),R1
+	MOV	#TRD,R0
+	CALL	XWTKEY
+	BCS	90$
+	JSR	PC,TRKEYACT
+	JMP	DRAWALL
+30$:
+	CMP	R0,KCRET
+	BNE	35$
+	TST	FOCUS
+	BEQ	32$
+	MOV	TRD+XT.SEL,TRROW
+	BMI	90$
+	CLR	TRPART
+	JSR	PC,TRACT
+	JMP	DRAWALL
+32$:
+	JSR	PC,OPENSEL
+	JSR	PC,TREESYNC
+	JMP	DRAWALL
+35$:
+	TST	CCODE
+	BEQ	90$
+	MOV	#REPLY+28.,R0
+	CLR	R1
+	CALL	X11G16
+	BIT	#XMODC,R0
+	BEQ	90$
+	MOVB	REPLY+1.,R0
+	BIC	#^C377,R0
+	CMP	R0,CCODE
+	BEQ	40$
+	CMP	R0,ZCODE
+	BNE	90$
+40$:
+	MOV	#1,EXITFL
+90$:
+	CLC
+	RTS	PC
+
+; Create the muted text GC for visible, non-navigable directory files.
+	.ENABL	LSB
+MAKEGRAY:
+	MOV	#XWD+XWDIDB,R0
+	CALL	XIDALC
+	BCS	90$
+	MOV	R0,GRAYGC
+	MOV	R1,GRAYGC+2.
+	MOV	GRAYGC,GPRM
+	MOV	GRAYGC+2.,GPRM+2.
+	MOV	WINL,GPRM+4.
+	MOV	WINH,GPRM+6.
+	MOV	#XGCMASK,GPRM+8.
+	CLR	GPRM+10.
+	MOV	GRAYL,GCVAL
+	MOV	GRAYH,GCVAL+2.
+	MOV	WHITEL,GCVAL+4.
+	MOV	WHITEH,GCVAL+6.
+	MOV	FONTL,GCVAL+8.
+	MOV	FONTH,GCVAL+10.
+	MOV	#GCVAL,GPRM+12.
+	MOV	#3.,GPRM+14.
+	MOV	#OUTBUF,R0
+	MOV	#GPRM,R1
+	CLR	R2
+	CALL	XCRGC
+	JMP	SENDREQ
+90$:
+	RTS	PC
+
+; Read HOSTNAME for WM_CLIENT_MACHINE. HOSTLEN is zero if unavailable.
+	.ENABL	LSB
+GETHOST:
+	CLR	HOSTLEN
+	DIR$	#TRHOST
+	BCS	90$
+	TST	HOSTLEN
+	BEQ	90$
+	CMP	HOSTLEN,#64.
+	BLOS	90$
+	CLR	HOSTLEN
+90$:
+	RTS	PC
+
+; The Motif frames around the tree and the canvas panes, drawn by XWFRM (the
+; shadowType and shadowThickness resources; no face fill).
+	.ENABL	LSB
+FRMDRAW:
+	MOV	#XWD,R0
+	MOV	#XWBLK,R1
+	MOV	#TFR,R2
+	CALL	XWFDRW
+	BCS	90$
+	MOV	#XWD,R0
+	MOV	#XWBLK,R1
+	MOV	#GFR,R2
+	CALL	XWFDRW
+90$:
+	RTS	PC
+
+
+; Draw the breadcrumb strip, navigation pane, and file view.
+	.ENABL	LSB
+DRAWALL:
+	MOV	WINL,CPRM
+	MOV	WINH,CPRM+2
+	CLR	CPRM+4
+	CLR	CPRM+6
+	MOV	XWD+XWDW,CPRM+8.
+	MOV	XWD+XWDH,CPRM+10.
+	CLR	CPRM+12.
+	MOV	#OUTBUF,R0
+	MOV	#CPRM,R1
+	CLR	R2
+	CALL	XCLRAR
+	JSR	PC,SENDREQ
+	BCC	10$
+	JMP	90$
+10$:
+	JSR	PC,FRMDRAW
+	BCS	90$
+	JSR	PC,BUILDP
+	JSR	PC,DRAWCRUMB
+	BCS	90$
+	JSR	PC,TRDRAW
+	BCS	90$
+	JSR	PC,DRAWGRID
+	BCS	90$
+	JSR	PC,DRAWMENU
+	BCS	90$
+	CLC
+	BR	90$
+90$:	RTS	PC
+
+; Build a device/root or device/UFD breadcrumb.
+	.ENABL	LSB
+BUILDP:
+	MOV	#PATHBUF,R0
+	MOV	#DEVNAM,R1
+	MOV	#4.,R2
+10$:
+	MOVB	(R1)+,(R0)+
+	SOB	R2,10$
+	TST	CURDEPTH
+	BNE	30$
+	MOV	#ROOTROW,R1
+	MOV	#8.,R2
+20$:
+	MOVB	(R1)+,(R0)+
+	SOB	R2,20$
+	BR	60$
+30$:
+	MOV	R0,-(SP)
+	MOV	#CURNAME,R0
+	JSR	PC,FMTUFD
+	MOV	(SP)+,R0
+	MOV	#LBLBUF,R2
+	MOV	UFLEN,R3
+50$:
+	MOVB	(R2)+,(R0)+
+	SOB	R3,50$
+60$:
+	MOV	R0,R1
+	SUB	#PATHBUF,R1
+	MOV	R1,PATHLEN
+	RTS	PC
+
+; Select device row R1 and reset the current path to its MFD root.
+	.ENABL	LSB
+SETDEV:
+	MOV	R1,SELDEV
+	MOV	R1,R0
+	ASL	R0
+	ASL	R0
+	ASL	R0
+	ASL	R0
+	ASL	R0
+	ADD	#DEVROWS,R0
+	MOV	#DEVNAM,R2
+	MOV	#4.,R3
+10$:
+	MOVB	(R0)+,(R2)+
+	SOB	R3,10$
+	CLR	CURDEPTH
+	CLR	CURFID
+	CLR	CURFID+2.
+	CLR	CURFID+4.
+	RTS	PC
+
+; Draw one byte string using the shared PolyText8 encoder.
+	.ENABL	LSB
+DRAWTXT:
+	MOV	R0,TPRM+14.
+	MOV	R1,TPRM+12.
+	MOV	R2,TPRM+8.
+	MOV	R3,TPRM+10.
+	MOV	WINL,TPRM
+	MOV	WINH,TPRM+2.
+	MOV	GCL,TPRM+4.
+	MOV	GCH,TPRM+6.
+	MOV	#OUTBUF,R0
+	MOV	#TPRM,R1
+	CLR	R2
+	CALL	XIMTXT
+	JMP	SENDREQ
+
+; Discover the canonical DU0 name first, then brute-force other devices.
+	.ENABL	LSB
+DVSCRN:
+	CLR	DEVCOUNT
+	MOVB	#'D,DVPROB
+	MOVB	#'U,DVPROB+1.
+	CLR	SCANUNT
+	JSR	PC,PROBEDEV
+	MOVB	#'A,DVPROB
+	MOVB	#'A,DVPROB+1.
+	CLR	SCANUNT
+10$:
+	JSR	PC,PROBEDEV
+	INC	SCANUNT
+	CMP	SCANUNT,#77
+	BLOS	10$
+	CLR	SCANUNT
+	INCB	DVPROB+1.
+	CMPB	DVPROB+1.,#'Z
+	BLOS	10$
+	MOVB	#'A,DVPROB+1.
+	INCB	DVPROB
+	CMPB	DVPROB,#'Z
+	BLOS	10$
+	RTS	PC
+
+; Query one device/unit and apply the mounted-volume filters.
+	.ENABL	LSB
+PROBEDEV:
+	MOV	DVPROB,GINPB+10
+	MOV	SCANUNT,R0
+	BIS	#GI.NASW,R0
+	MOV	R0,GINPB+12
+	DIR$	#GINPB
+	BCS	90$
+	BIT	#GI.MNT!GI.FOR,GINBUF
+	BNE	90$
+	MOV	#DV.MSD!DV.F11!DV.MNT,R0
+	BIC	GINBUF+2.,R0
+	BNE	90$
+	CMP	DVPROB,GINBUF+10
+	BNE	90$
+	JSR	PC,ADDDEV
+90$:	RTS	PC
+
+; Store a canonical device/unit row and append its trimmed volume label.
+	.ENABL	LSB
+ADDDEV:
+	MOV	DEVCOUNT,R2
+	BEQ	20$
+	MOV	#DEVKEYS,R3
+10$:
+	MOV	GINBUF+10,R1
+	CMP	R1,(R3)
+	BNE	15$
+	MOV	GINBUF+12,R1
+	BIC	#177400,R1
+	CMP	R1,2(R3)
+	BEQ	90$
+15$:
+	ADD	#4.,R3
+	SOB	R2,10$
+20$:
+	CMP	DEVCOUNT,#ROWMAX
+	BHIS	90$
+	MOV	DEVCOUNT,R0
+	ASL	R0
+	ASL	R0
+	ADD	#DEVKEYS,R0
+	MOV	GINBUF+10,(R0)+
+	MOV	GINBUF+12,R1
+	BIC	#177400,R1
+	MOV	R1,(R0)
+	MOV	DEVCOUNT,R0
+	ASL	R0
+	ASL	R0
+	ASL	R0
+	ASL	R0
+	ASL	R0
+	ADD	#DEVROWS,R0
+	MOV	R0,R2
+	MOV	#32.,R3
+30$:
+	MOVB	#40,(R2)+
+	SOB	R3,30$
+	MOV	R0,R2
+	MOV	DVPROB,R1
+	MOVB	R1,(R2)+
+	SWAB	R1
+	MOVB	R1,(R2)+
+	MOV	SCANUNT,R1
+	MOV	R1,R3
+	ASR	R3
+	ASR	R3
+	ASR	R3
+	BIC	#^C7,R3
+	BEQ	35$
+	ADD	#'0,R3
+	MOVB	R3,(R2)+
+	BIC	#^C7,R1
+	ADD	#'0,R1
+	MOVB	R1,(R2)+
+	BR	40$
+35$:
+	BIC	#^C7,R1
+	ADD	#'0,R1
+	MOVB	R1,(R2)+
+40$:
+	MOVB	#':,(R2)+
+	MOVB	#40,(R2)+
+	MOV	#12.,R3
+	MOV	#GINBUF+43,R1
+50$:
+	TSTB	(R1)
+	BEQ	60$
+	CMPB	#40,(R1)
+	BNE	70$
+60$:
+	DEC	R1
+	DEC	R3
+	BNE	50$
+	BR	80$
+70$:
+	MOV	#GINBUF+30,R1
+75$:
+	MOVB	(R1)+,(R2)+
+	SOB	R3,75$
+80$:
+	INC	DEVCOUNT
+90$:	RTS	PC
+
+; Reset the FCS search and enumerate the MFD root.
+	.ENABL	LSB
+SCANFCS:
+	FINIT$
+	CLR	CURDEPTH
+	CLR	CURFID
+	CLR	CURFID+2.
+	CLR	CURFID+4.
+	BR	SCANFILES
+
+; Enumerate the current MFD/UFD leaf into the file list.
+	.ENABL	LSB
+SCANFILES:
+	CALL	XLCLEAR
+	BCS	90$
+	TST	CURDEPTH
+	BNE	6$
+	CLR	UFDCNT
+6$:
+	CLR	ICD+XC.TOP
+	MOV	#-1,ICD+XC.SEL
+	MOV	#FILFDB,R0
+	MOV	#FILFDB+F.FNB,R1
+	MOV	#FILDSP,R2
+	CLR	R3
+	CALL	.PARSE
+	BCC	8$
+	JSR	PC,SCNERR		; tell the user, then fail as before
+	SEC
+	JMP	90$
+8$:
+	TST	CURDEPTH
+	BEQ	20$
+	MOV	CURFID,FILFDB+F.FNB+N.DID
+	MOV	CURFID+2.,FILFDB+F.FNB+N.DID+2.
+	MOV	CURFID+4.,FILFDB+F.FNB+N.DID+4.
+20$:
+	CLR	FILFDB+F.FNB+N.NEXT
+30$:
+	CMP	XLCNT,#FILEMAX
+	BHIS	40$
+	MOV	#FILFDB,R0
+	MOV	#FILFDB+F.FNB,R1
+	CALL	.FIND
+	BCC	31$
+	JMP	37$
+31$:
+	CLR	LISTBUF
+	CMP	FILFDB+F.FNB+N.FTYP,#^RDIR
+	BNE	35$
+	MOV	#1,LISTBUF
+	TST	CURDEPTH
+	BEQ	35$
+35$:
+	TST	CURDEPTH
+	BEQ	36$
+	CMP	LISTBUF,#1
+	BNE	36$
+	MOV	#2,LISTBUF
+36$:
+	MOV	FILFDB+F.FNB+N.FID,LISTBUF+2
+	MOV	FILFDB+F.FNB+N.FID+2.,LISTBUF+4
+	MOV	FILFDB+F.FNB+N.FID+4.,LISTBUF+6
+	MOV	#FILFDB+F.FNB,R0
+	JSR	PC,STOROW
+	BCS	90$
+	JSR	PC,UFDADD
+	JSR	PC,SCNDRN
+	JMP	30$
+37$:					; .FIND failed: only "no more files" is normal
+	CMPB	FILFDB+F.ERR,#IENSF
+	BEQ	40$
+	JSR	PC,SCNERR
+40$:
+	; A directory ID may not outlive a relist of its parent (SMBACP
+	; volumes).  If nothing was found by ID, look the name up again, once.
+	TST	CURDEPTH
+	BEQ	45$
+	TST	XLCNT
+	BNE	45$
+	TST	DIDTRY
+	BNE	45$
+	CMPB	FILFDB+F.ERR,#IENSF
+	BNE	45$
+	CALL	FNDDID
+	BCS	45$
+	INC	DIDTRY
+	JMP	SCANFILES
+45$:
+	CLR	DIDTRY
+	CLC
+90$:
+	RTS	PC
+
+; Tell the user a directory could not be listed: a modal error dialog with the
+; FCS error (F.ERR of FILFDB). Keeps R0-R5; C is set on return.
+	.ENABL	LSB
+SCNERR:
+	MOV	R0,-(SP)
+	MOV	R1,-(SP)
+	MOV	R2,-(SP)
+	MOV	R3,-(SP)
+	MOV	R4,-(SP)
+	MOV	R5,-(SP)
+	MOV	#SCNBUF,R1
+	MOV	#SCNM1,R2
+	MOV	#SCNM1L,R3
+10$:
+	MOVB	(R2)+,(R1)+
+	SOB	R3,10$
+	MOVB	FILFDB+F.ERR,R0		; the signed FCS code
+	BPL	20$
+	MOVB	#'-,(R1)+
+	NEG	R0
+20$:
+	MOV	#SCNPWR,R2
+	CLR	R4			; digits seen
+30$:
+	MOV	(R2)+,R3
+	MOV	#'0,R5
+40$:
+	CMP	R0,R3
+	BLO	50$
+	SUB	R3,R0
+	INC	R5
+	BR	40$
+50$:
+	CMP	R5,#'0			; no leading zeros, but always the last digit
+	BNE	55$
+	TST	R4
+	BNE	55$
+	CMP	R3,#1
+	BNE	60$
+55$:
+	MOVB	R5,(R1)+
+	INC	R4
+60$:
+	CMP	R3,#1
+	BNE	30$
+	MOVB	#'),(R1)+
+	SUB	#SCNBUF,R1
+	MOV	R1,R3
+	MOV	#XGERR,R0
+	MOV	#XGBOK,R1
+	MOV	#SCNBUF,R2
+	MOV	#TTLERR,R4
+	MOV	#TTLERL,R5
+	JSR	PC,DLGOPN
+	MOV	(SP)+,R5
+	MOV	(SP)+,R4
+	MOV	(SP)+,R3
+	MOV	(SP)+,R2
+	MOV	(SP)+,R1
+	MOV	(SP)+,R0
+	SEC
+	RTS	PC
+
+; Find the current directory CURNAME in [0,0] and refresh CURFID.  C set if it
+; is not there.  Clobbers R0-R5.
+	.ENABL	LSB
+FNDDID:
+	MOV	#FILFDB,R0
+	MOV	#FILFDB+F.FNB,R1
+	MOV	#FILDSP,R2
+	CLR	R3
+	CALL	.PARSE
+	BCS	90$
+	CLR	FILFDB+F.FNB+N.NEXT
+10$:
+	JSR	PC,SCNDRN
+	MOV	#FILFDB,R0
+	MOV	#FILFDB+F.FNB,R1
+	CALL	.FIND
+	BCS	90$
+	CMP	FILFDB+F.FNB+N.FTYP,#^RDIR
+	BNE	10$
+	MOV	#DIDNAM,R0
+	MOV	FILFDB+F.FNB+N.FNAM,R1
+	CALL	$C5TA
+	MOV	FILFDB+F.FNB+N.FNAM+2,R1
+	CALL	$C5TA
+	MOV	FILFDB+F.FNB+N.FNAM+4,R1
+	CALL	$C5TA
+	; CURNAME holds the name, then "." and the start of the type
+	MOV	#DIDNAM,R0
+	MOV	#CURNAME,R1
+	MOV	#9.,R2
+20$:
+	CMPB	(R0),#40
+	BEQ	30$
+	CMPB	(R0)+,(R1)+
+	BNE	10$
+	SOB	R2,20$
+	BR	40$
+30$:
+	CMPB	(R1),#'.
+	BNE	10$
+40$:
+	MOV	FILFDB+F.FNB+N.FID,CURFID
+	MOV	FILFDB+F.FNB+N.FID+2,CURFID+2
+	MOV	FILFDB+F.FNB+N.FID+4,CURFID+4
+	; the tree finds its selected row by FID: update that entry too
+	MOV	#UFDLST,R0
+	MOV	UFDCNT,R3
+	BEQ	70$
+50$:
+	MOV	R0,R1
+	ADD	#6,R1
+	MOV	#CURNAME,R2
+	MOV	#9.,R4
+60$:
+	CMPB	(R1)+,(R2)+
+	BNE	65$
+	SOB	R4,60$
+	MOV	CURFID,(R0)
+	MOV	CURFID+2,2(R0)
+	MOV	CURFID+4,4(R0)
+65$:
+	ADD	#16.,R0
+	SOB	R3,50$
+70$:
+	CLC
+90$:
+	RTS	PC
+
+; Empty the socket between directory entries, so a slow scan does not leave
+; server data in pool.  Events are discarded (the caller repaints after the
+; scan), except a window close request.  Clobbers R0-R5 and REPLY.
+	.ENABL	LSB
+SCNDRN:
+	INC	SCNBSY
+	CALL	POLLX
+	DEC	SCNBSY
+	RTS	PC
+
+; Format FNB filename/type into the staging record's display row.
+; Input R0=FNB; LISTBUF contains the kind and FID fields.
+	.ENABL	LSB
+STOROW:
+	MOV	R0,FNBPTR
+	MOV	#LISTBUF+8.,ROWPTR
+	MOV	ROWPTR,R0
+	MOV	#ROWLEN/2,R1
+5$:
+	MOV	#020040,(R0)+
+	SOB	R1,5$
+	MOV	ROWPTR,R2
+	MOV	R2,R0
+	MOV	FNBPTR,R5
+	MOV	N.FNAM(R5),R1
+	CALL	$C5TA
+	MOV	N.FNAM+2(R5),R1
+	CALL	$C5TA
+	MOV	N.FNAM+4(R5),R1
+	CALL	$C5TA
+	MOV	R0,R2
+10$:
+	CMP	R2,ROWPTR
+	BEQ	20$
+	CMPB	-(R2),#40
+	BEQ	10$
+	INC	R2
+20$:
+	MOV	FNBPTR,R5
+	MOV	R2,VERPTR
+	MOV	#TYPEBUF,R0
+	MOV	N.FTYP(R5),R1
+	CALL	$C5TA
+	MOV	R0,R3
+30$:
+	CMP	R3,#TYPEBUF
+	BEQ	40$
+	CMPB	-(R3),#40
+	BEQ	30$
+	INC	R3
+40$:
+	MOV	VERPTR,R0
+	CMP	R3,#TYPEBUF
+	BEQ	50$
+	MOVB	#'.,(R0)+
+	MOV	#TYPEBUF,R1
+45$:
+	CMP	R1,R3
+	BHIS	50$
+	MOVB	(R1)+,(R0)+
+	BR	45$
+50$:
+	MOVB	#';,(R0)+
+	MOV	R0,R4
+	MOV	R4,VERPTR
+	MOV	N.FVER(R5),R0
+	MOV	#NUMBUF,R1
+	JSR	PC,FMTDEC
+	MOV	VERPTR,R4
+	MOV	#NUMBUF,R1
+55$:
+	CMPB	(R1),#40
+	BNE	60$
+	INC	R1
+	BR	55$
+60$:
+	CMP	R1,#NUMBUF+5.
+	BHIS	70$
+	MOVB	(R1)+,(R4)+
+	BR	60$
+70$:
+	MOV	ROWPTR,R0
+	ADD	#20.,R0
+	MOV	#44.,R3
+85$:
+	MOVB	#40,(R0)+
+	SOB	R3,85$
+	JSR	PC,GETATTR
+	MOV	#UFATBUF,R0
+	MOV	#LISTBUF+80.,R1
+	MOV	#16.,R2
+15$:
+	MOV	(R0)+,(R1)+
+	SOB	R2,15$
+	MOV	PROTBUF,LISTBUF+112.
+	MOV	PROTBUF+2.,LISTBUF+114.
+	MOV	#LISTBUF,R0
+	CALL	XLADD
+	90$:
+	RTS	PC
+
+; Read Files-11 protection and user attributes for the current FID.
+	.ENABL	LSB
+GETATTR:
+	MOV	#UFATBUF,R0
+	MOV	#16.,R1
+10$:
+	CLR	(R0)+
+	SOB	R1,10$
+	MOV	#PROTBUF,R0
+	MOV	#2.,R1
+20$:
+	CLR	(R0)+
+	SOB	R1,20$
+	MOV	#MODBUF,R0
+	MOV	#35.,R1
+30$:
+	MOVB	#40,(R0)+
+	SOB	R1,30$
+	CLR	IOSB
+	CLR	IOSB+2.
+	CLR	RATSTG
+	CLR	RATSTS
+	CLR	RATCNT
+	ALUN$S	#RATLUN,FILFDB+F.FNB+N.DVNM,FILFDB+F.FNB+N.UNIT
+	BCC	40$
+	MOV	@#$DSW,RATSTS
+	MOV	#1,RATSTG
+	JMP	90$
+40$:
+	CLR	IOSB
+	CLR	IOSB+2.
+	QIOW$S	#IO.RAT,#RATLUN,#RATFEF,,#IOSB,,<#FILFDB+F.FNB+N.FID,#ATTRLST>
+	BCC	50$
+	MOV	@#$DSW,RATSTS
+	MOV	#2,RATSTG
+	JMP	90$
+50$:
+	MOV	IOSB,RATSTS
+	MOV	IOSB+2.,RATCNT
+	CMPB	IOSB,#1
+	BEQ	60$
+	MOV	#3,RATSTG
+	JMP	90$
+60$:
+	TST	UFATBUF+F.HIBK
+	BNE	65$
+	TST	UFATBUF+F.HIBK+2.
+	BNE	65$
+	TST	UFATBUF+F.EFBK
+	BNE	65$
+	TST	UFATBUF+F.EFBK+2.
+	BNE	65$
+	CLR	IOSB
+	CLR	IOSB+2.
+	QIOW$S	#IO.RAT,#RATLUN,#RATFEF,,#IOSB,,<#FILFDB+F.FNB+N.FID,#HDRLST>
+	BCS	62$
+	MOV	IOSB,RATSTS
+	MOV	IOSB+2.,RATCNT
+	CMPB	IOSB,#1
+	BNE	67$
+	MOV	#7,RATSTG
+	MOV	HDRBUF+HUFATO+F.HIBK,R0
+	MOV	R0,UFATBUF+F.HIBK
+	MOV	HDRBUF+HUFATO+F.HIBK+2.,R0
+	MOV	R0,UFATBUF+F.HIBK+2.
+	MOV	HDRBUF+HUFATO+F.EFBK,R0
+	MOV	R0,UFATBUF+F.EFBK
+	MOV	HDRBUF+HUFATO+F.EFBK+2.,R0
+	MOV	R0,UFATBUF+F.EFBK+2.
+	MOV	HDRBUF+HUFATO+F.FFBY,R0
+	MOV	R0,UFATBUF+F.FFBY
+	BR	65$
+67$:
+	MOV	#8.,RATSTG
+	BR	65$
+62$:
+	MOV	@#$DSW,RATSTS
+	MOV	#6,RATSTG
+65$:
+	CLR	IOSB
+	CLR	IOSB+2.
+	QIOW$S	#IO.RAT,#RATLUN,#RATFEF,,#IOSB,,<#FILFDB+F.FNB+N.FID,#DATLST>
+	BCC	70$
+	MOV	@#$DSW,RATSTS
+	MOV	#4,RATSTG
+	BR	80$
+70$:
+	MOV	IOSB,RATSTS
+	MOV	IOSB+2.,RATCNT
+	CMPB	IOSB,#1
+	BEQ	85$
+	MOV	#5,RATSTG
+80$:
+	MOV	#MODBUF,R0
+	MOV	#35.,R1
+81$:
+	MOVB	#40,(R0)+
+	SOB	R1,81$
+85$:
+	JSR	PC,FMTMOD
+	MOV	UFATBUF+F.EFBK,R0
+	BNE	87$
+	MOV	UFATBUF+F.EFBK+2.,R0
+	TST	R0
+	BEQ	86$
+	TST	UFATBUF+F.FFBY
+	BNE	86$
+	DEC	R0
+86$:
+	MOV	R0,SIZEVAL
+	MOV	ROWPTR,R1
+	ADD	#SIZEOFF,R1
+	JSR	PC,FMTDEC
+	BR	91$
+87$:
+	MOV	ROWPTR,R0
+	ADD	#SIZEOFF,R0
+	MOVB	#'>,(R0)+
+	MOV	#OVERSZ,R1
+88$:
+	CMP	R1,#OVERSZ+5.
+	BHIS	89$
+	MOVB	(R1)+,(R0)+
+	BR	88$
+89$:
+91$:
+	MOV	ROWPTR,R0
+	ADD	#SIZEOFF+6.,R0
+	MOVB	#'/,(R0)
+	MOV	UFATBUF+F.HIBK,R0
+	BNE	92$
+	MOV	UFATBUF+F.HIBK+2.,R0
+	MOV	ROWPTR,R1
+	ADD	#ALLOCOF,R1
+	JSR	PC,FMTDEC
+	BR	93$
+92$:
+	MOV	ROWPTR,R0
+	ADD	#ALLOCOF,R0
+	MOVB	#'>,(R0)+
+	MOV	#OVERSZ,R1
+94$:
+	CMP	R1,#OVERSZ+5.
+	BHIS	93$
+	MOVB	(R1)+,(R0)+
+	BR	94$
+93$:
+	MOV	ROWPTR,R1
+	ADD	#PROTOFF,R1
+	MOV	PROTBUF,R0
+	MOV	R0,PROTVAL
+	JSR	PC,FMTROT
+	CLC
+	RTS	PC
+90$:
+	MOV	ROWPTR,R1
+	ADD	#TIMEOFF,R1
+	MOV	#TIMELEN,R2
+56$:
+	MOVB	#40,(R1)+
+	SOB	R2,56$
+	MOV	ROWPTR,R1
+	ADD	#TIMEOFF,R1
+	MOVB	#'E,(R1)+
+	MOVB	RATSTG,R0
+	ADD	#'0,R0
+	MOVB	R0,(R1)
+	MOV	ROWPTR,R1
+	ADD	#SIZEOFF,R1
+	MOV	RATSTS,R0
+	BPL	57$
+	MOVB	#'-,(R1)+
+	NEG	R0
+	BR	58$
+57$:
+	MOVB	#40,(R1)+
+58$:
+	JSR	PC,FMTDEC
+	MOV	ROWPTR,R1
+	ADD	#PROTOFF,R1
+	MOVB	#'?,(R1)+
+	MOV	#18.,R2
+95$:
+	MOVB	#40,(R1)+
+	SOB	R2,95$
+	RTS	PC
+
+; Format the Files-11 revision date/time as DD-MMM-YY HH:MM:SS.
+	.ENABL	LSB
+FMTMOD:
+	MOV	ROWPTR,R1
+	ADD	#TIMEOFF,R1
+	TST	MODBUF
+	BNE	20$
+	MOV	#CREDAT,R0
+	MOV	#MODDAT,R4
+	MOV	#13.,R2
+10$:
+	MOVB	(R0)+,(R4)+
+	SOB	R2,10$
+20$:
+	MOV	#MODDAT,R0
+	TSTB	(R0)
+	BEQ	50$
+	CMPB	(R0),#40
+	BEQ	50$
+	MOVB	(R0)+,(R1)+
+	MOVB	(R0)+,(R1)+
+	MOVB	#'-,(R1)+
+	MOVB	(R0)+,(R1)+
+	MOVB	(R0)+,(R1)+
+	MOVB	(R0)+,(R1)+
+	MOVB	#'-,(R1)+
+	MOVB	(R0)+,R3
+	; The target encodes the first 21st-century year digit as ':' through 'C'.
+	CMPB	R3,#':
+	BLO	30$
+	CMPB	R3,#'C
+	BHI	30$
+	SUB	#12,R3
+30$:
+	MOVB	R3,(R1)+
+	MOVB	(R0)+,(R1)+
+	MOVB	#40,(R1)+
+	MOV	#MODTIM,R0
+	MOVB	(R0)+,(R1)+
+	MOVB	(R0)+,(R1)+
+	MOVB	#':,(R1)+
+	MOVB	(R0)+,(R1)+
+	MOVB	(R0)+,(R1)+
+	MOVB	#':,(R1)+
+	MOVB	(R0)+,(R1)+
+	MOVB	(R0)+,(R1)+
+	RTS	PC
+50$:
+	MOVB	#'-,(R1)+
+	MOVB	#'-,(R1)+
+	MOV	#TIMELEN-2.,R2
+60$:
+	MOVB	#40,(R1)+
+	SOB	R2,60$
+	RTS	PC
+
+; Clobbers R0-R5; callers preserving state must save R4/R5.
+	.ENABL	LSB
+FMTDEC:
+	MOV	R1,R2
+	ADD	#5.,R2
+	MOV	#5.,R3
+10$:
+	MOVB	#40,-(R2)
+	SOB	R3,10$
+	ADD	#5.,R1
+	TST	R0
+	BNE	20$
+	MOVB	#'0,-(R1)
+	RTS	PC
+20$:
+	MOV	R0,R5
+	CLR	R4
+	DIV	#10.,R4
+	ADD	#'0,R5
+	MOVB	R5,-(R1)
+	MOV	R4,R0
+	BNE	20$
+	RTS	PC
+
+; Render system/owner/group/world access bits as RWED or '-' characters.
+	.ENABL	LSB
+FMTROT:
+	MOV	#4.,R2
+10$:
+	MOV	R0,R3
+	BIC	#177760,R3
+	BIT	#1,R3
+	BNE	20$
+	MOVB	#'R,(R1)+
+	BR	25$
+20$:
+	MOVB	#'-,(R1)+
+25$:
+	BIT	#2,R3
+	BNE	30$
+	MOVB	#'W,(R1)+
+	BR	35$
+30$:
+	MOVB	#'-,(R1)+
+35$:
+	BIT	#4,R3
+	BNE	40$
+	MOVB	#'E,(R1)+
+	BR	45$
+40$:
+	MOVB	#'-,(R1)+
+45$:
+	BIT	#10,R3
+	BNE	50$
+	MOVB	#'D,(R1)+
+	BR	55$
+50$:
+	MOVB	#'-,(R1)+
+55$:
+	DEC	R2
+	BEQ	60$
+	MOVB	#'/,(R1)+
+	CLC
+	ROR	R0
+	CLC
+	ROR	R0
+	CLC
+	ROR	R0
+	CLC
+	ROR	R0
+	BR	10$
+60$:
+	RTS	PC
+
+OVERSZ:
+	.ASCII	/65535/
+	.EVEN
+
+
+; Look up the application resources (xfb*font) as RSXTERM does: XRMAPP reads
+; RESOURCE_MANAGER and calls FNPRS for each one found. This runs before the
+; window exists so the font name is in the descriptor when XWNWIN opens it.
+; A missing property or a failed read leaves the built-in default.
+	.ENABL	LSB
+GETRES:
+	MOV	ROOTL,RESGET
+	MOV	ROOTH,RESGET+2.
+	MOV	#RESGET,R0
+	MOV	#RESQRY,R1
+	MOV	#RESTAB,R2
+	CLR	R3
+	MOV	#FNSLOT,R4
+	CALL	XRMAPP
+	CLC
+	RTS	PC
+
+; Font resource callback: R0 = ASCIIZ value, R3 = its length. Use it as the
+; window font, folded to the server's lower-case aliases.
+	.ENABL	LSB
+FNPRS:
+	MOV	R0,XWD+XWDFNM
+	MOV	R3,XWD+XWDFNL
+	JMP	X11FNM
+
+; shadowType resource callback: the four Motif types, with or without the
+; "shadow_" prefix and in any case: in (the default, sunken), out (raised),
+; etched_in (a groove) and etched_out (a ridge). Sets both pane frames.
+; R0 = ASCIIZ value.
+	.ENABL	LSB
+SHTPRS:
+	MOVB	(R0),R1
+	BIC	#40,R1
+	CMPB	R1,#'S
+	BNE	10$
+	ADD	#7.,R0			; skip "shadow_"
+	MOVB	(R0),R1
+	BIC	#40,R1
+10$:
+	CMPB	R1,#'I
+	BNE	20$
+	MOV	#XFIN,R2
+	BR	50$
+20$:
+	CMPB	R1,#'O
+	BNE	30$
+	MOV	#XFOUT,R2
+	BR	50$
+30$:
+	CMPB	R1,#'E
+	BNE	90$
+35$:
+	TSTB	(R0)+			; to the end: etched_in or etched_out
+	BNE	35$
+	MOVB	-2(R0),R1
+	BIC	#40,R1
+	MOV	#XFEIN,R2
+	CMPB	R1,#'N
+	BEQ	50$
+	MOV	#XFEOUT,R2
+	CMPB	R1,#'T
+	BNE	90$
+50$:
+	MOV	R2,TFR+XF.TYP
+	MOV	R2,GFR+XF.TYP
+90$:
+	CLC
+	RTS	PC
+
+; shadowThickness resource callback: a decimal number of pixels, 0 to 2. Sets
+; both pane frames. The panes' contents are at fixed positions, so a thicker
+; frame would overlap them: a larger value is ignored.
+	.ENABL	LSB
+SHDPRS:
+	CLR	R2
+10$:
+	CLR	R1
+	BISB	(R0)+,R1
+	SUB	#'0,R1
+	CMP	R1,#9.
+	BHI	20$
+	ASL	R2
+	MOV	R2,R4
+	ASL	R2
+	ASL	R2
+	ADD	R4,R2
+	ADD	R1,R2
+	DEC	R3
+	BGT	10$
+20$:
+	CMP	R2,#2
+	BHI	90$
+	MOV	R2,TFR+XF.T
+	MOV	R2,GFR+XF.T
+90$:
+	CLC
+	RTS	PC
+
+; Pixel width of the first LBLLEN characters of the record's name, in R2.
+; Clobbers R0 and R1.
+	.ENABL	LSB
+LBLWID:
+	MOV	#LISTBUF+8.,R0
+	MOV	LBLLEN,R1
+	MOV	#FWID,R2
+	CALL	XWLWID
+	MOV	R0,R2
+	RTS	PC
+
+; Append the record in LISTBUF to the UFD table when it is a directory listed in
+; the MFD: FID (3 words), the 9-character name, a pad byte. 000000.DIR is the
+; MFD itself and is left out.
+	.ENABL	LSB
+UFDADD:
+	TST	CURDEPTH
+	BNE	90$
+	CMP	LISTBUF,#1
+	BNE	90$
+	CMP	UFDCNT,#UFDMAX
+	BHIS	90$
+	CMP	LISTBUF+8.,#"00
+	BNE	5$
+	CMP	LISTBUF+10.,#"00
+	BNE	5$
+	CMP	LISTBUF+12.,#"00
+	BEQ	90$
+5$:
+	MOV	UFDCNT,R0
+	ASL	R0
+	ASL	R0
+	ASL	R0
+	ASL	R0
+	ADD	#UFDLST,R0
+	MOV	LISTBUF+2.,(R0)+
+	MOV	LISTBUF+4.,(R0)+
+	MOV	LISTBUF+6.,(R0)+
+	MOV	#LISTBUF+8.,R1
+	MOV	#9.,R2
+10$:
+	MOVB	(R1)+,(R0)+
+	SOB	R2,10$
+	INC	UFDCNT
+90$:
+	RTS	PC
+
+; Format the 9-character directory name at R0 as [g,m] (six octal digits) or
+; [NAME] into LBLBUF; the length is returned in UFLEN.
+	.ENABL	LSB
+FMTUFD:
+	MOV	#LBLBUF,R1
+	MOVB	#'[,(R1)+
+	MOV	R0,R2
+	MOV	#6.,R3
+10$:
+	CMPB	(R2),#'0
+	BLO	40$
+	CMPB	(R2)+,#'7
+	BHI	40$
+	SOB	R3,10$
+	MOV	R0,R2
+	MOV	#3.,R3
+	JSR	PC,STRIP0
+	MOVB	#',,(R1)+
+	MOV	#3.,R3
+	JSR	PC,STRIP0
+	BR	60$
+40$:
+	MOV	R0,R2
+	MOV	#9.,R3
+45$:
+	MOVB	(R2)+,R4
+	CMPB	R4,#40
+	BEQ	60$
+	CMPB	R4,#'.
+	BEQ	60$
+	MOVB	R4,(R1)+
+	SOB	R3,45$
+60$:
+	MOVB	#'],(R1)+
+	SUB	#LBLBUF,R1
+	MOV	R1,UFLEN
+	RTS	PC
+
+; Copy the R3 digits at (R2)+ to (R1)+, dropping leading zeros but keeping one digit.
+	.ENABL	LSB
+STRIP0:
+10$:
+	CMP	R3,#1
+	BEQ	20$
+	CMPB	(R2),#'0
+	BNE	20$
+	INC	R2
+	DEC	R3
+	BR	10$
+20$:
+	MOVB	(R2)+,(R1)+
+	DEC	R3
+	BNE	20$
+	RTS	PC
+
+; Create the two GCs the grid needs: ICGC copies icons through a clip mask
+; and SELGC draws the label of the selected cell (black on gray).
+	.ENABL	LSB
+MAKEICG:
+	MOV	#XWD+XWDIDB,R0
+	CALL	XIDALC
+	BCS	90$
+	MOV	R0,ICGC
+	MOV	R1,ICGC+2.
+	MOV	R0,GPRM
+	MOV	R1,GPRM+2.
+	MOV	WINL,GPRM+4.
+	MOV	WINH,GPRM+6.
+	CLR	GPRM+8.
+	MOV	#1,GPRM+10.
+	CLR	GCVAL
+	CLR	GCVAL+2.
+	MOV	#GCVAL,GPRM+12.
+	MOV	#1,GPRM+14.
+	MOV	#OUTBUF,R0
+	MOV	#GPRM,R1
+	CLR	R2
+	CALL	XCRGC
+	JSR	PC,SENDREQ
+	BCS	90$
+	MOV	#XWD+XWDIDB,R0
+	CALL	XIDALC
+	BCS	90$
+	MOV	R0,SELGC
+	MOV	R1,SELGC+2.
+	MOV	R0,GPRM
+	MOV	R1,GPRM+2.
+	MOV	WINL,GPRM+4.
+	MOV	WINH,GPRM+6.
+	MOV	#XGCMASK,GPRM+8.
+	CLR	GPRM+10.
+	MOV	BLACKL,GCVAL
+	MOV	BLACKH,GCVAL+2.
+	MOV	GRAYL,GCVAL+4.
+	MOV	GRAYH,GCVAL+6.
+	MOV	FONTL,GCVAL+8.
+	MOV	FONTH,GCVAL+10.
+	MOV	#GCVAL,GPRM+12.
+	MOV	#3.,GPRM+14.
+	MOV	#OUTBUF,R0
+	MOV	#GPRM,R1
+	CLR	R2
+	CALL	XCRGC
+	JMP	SENDREQ
+90$:
+	RTS	PC
+
+; Build and send the icons as pixmaps (color image plus clip mask): the eight
+; 64x64 icons for the grid, then the folder, disk and share at 16x16 for the
+; tree, after creating the GCs. The palette was allocated before the window.
+; Each builder is an overlay segment; ICNIMG is the buffer it writes the
+; resource image into. Only requests are written here, no replies are read.
+	.ENABL	LSB
+ICONSETUP:
+	JSR	PC,MAKEICG
+	BCS	90$
+	JSR	PC,MAKEMGC
+	BCS	90$
+	CLR	ICNBLK+XI.GMF
+	MOV	#XWD+XWDIDB,R0
+	CALL	XIDALC
+	BCS	90$
+	MOV	R0,ICNBLK+XI.GMD
+	MOV	R1,ICNBLK+XI.GMD+2.
+	CLR	ICNNO
+10$:
+	MOV	#64.,MKSZ
+	JSR	PC,MKICON
+	BCS	90$
+	MOV	ICNNO,R2
+	ASL	R2
+	ASL	R2
+	ASL	R2
+	ADD	#ICPM,R2
+	JSR	PC,SAVEIDS
+	INC	ICNNO
+	CMP	ICNNO,#8.
+	BLO	10$
+	MOV	#3.,ICNNO
+20$:
+	MOV	#16.,MKSZ
+	JSR	PC,MKICON
+	BCS	90$
+	MOV	ICNNO,R2
+	SUB	#3.,R2
+	ASL	R2
+	ASL	R2
+	ASL	R2
+	ADD	#ICPS,R2
+	JSR	PC,SAVEIDS
+	INC	ICNNO
+	CMP	ICNNO,#6.
+	BLO	20$
+	CLC
+90$:
+	RTS	PC
+
+; Copy the pixmap IDs just created (color, mask) to the table entry at R2.
+	.ENABL	LSB
+SAVEIDS:
+	MOV	ICNBLK+XI.PMC,(R2)+
+	MOV	ICNBLK+XI.PMC+2.,(R2)+
+	MOV	ICNBLK+XI.PMM,(R2)+
+	MOV	ICNBLK+XI.PMM+2.,(R2)+
+	RTS	PC
+
+; Build icon ICNNO at MKSZ pixels and send its two pixmaps. C set on failure.
+	.ENABL	LSB
+MKICON:
+	MOV	#XWD+XWDIDB,R0
+	CALL	XIDALC
+	BCS	90$
+	MOV	R0,ICNBLK+XI.PMC
+	MOV	R1,ICNBLK+XI.PMC+2.
+	MOV	#XWD+XWDIDB,R0
+	CALL	XIDALC
+	BCS	90$
+	MOV	R0,ICNBLK+XI.PMM
+	MOV	R1,ICNBLK+XI.PMM+2.
+	MOV	#ICNIMG,R0
+	MOV	ICNNO,R1
+	MOV	MKSZ,R2
+	CALL	XICBLD
+	BCS	90$
+	MOV	#ICNIMG,ICNBLK+XI.RES
+	MOV	#ICPIX,ICNBLK+XI.TAB
+	MOV	WHITEL,ICNBLK+XI.BG
+	MOV	WHITEH,ICNBLK+XI.BG+2.
+	MOV	ICBPPV,ICNBLK+XI.BPP
+	CLR	ICNBLK+XI.BO
+	CLR	ICNBLK+XI.BIT
+	MOV	WINL,ICNBLK+XI.DRW
+	MOV	WINH,ICNBLK+XI.DRW+2.
+	MOV	ROOTDEP,ICNBLK+XI.DEP
+	MOV	ICGC,ICNBLK+XI.GC
+	MOV	ICGC+2.,ICNBLK+XI.GC+2.
+	MOV	#ICNSCR,ICNBLK+XI.BUF
+	MOV	#ICSCRSZ,ICNBLK+XI.BSZ
+	MOV	#CONNCB,ICNBLK+XI.CB
+	MOV	#ICNBLK,R0
+	CALL	X11ICN
+90$:
+	RTS	PC
+
+EXTCNT	= 15.
+
+; Choose the icon number for the record in LISTBUF (text 0, binary 1, raw 2,
+; directory 3, indexed 6, system 7), from the Files-11 attributes first and
+; the extension only for variable records with no attributes. Returns R0.
+	.ENABL	LSB
+ICNKIND:
+	TST	LISTBUF
+	BEQ	10$
+	MOV	#3.,R0
+	RTS	PC
+10$:
+	MOV	#LISTBUF+8.,R1
+20$:
+	CMPB	(R1),#';
+	BEQ	30$
+	CMPB	(R1),#40
+	BEQ	30$
+	CMPB	(R1)+,#'.
+	BNE	20$
+	BR	40$
+30$:
+	MOV	#NOEXT,R1
+40$:
+	MOV	R1,KINDVAL
+	TST	CURDEPTH
+	BNE	50$
+	CMPB	(R1),#'S
+	BNE	50$
+	CMPB	1(R1),#'Y
+	BNE	50$
+	CMPB	2(R1),#'S
+	BNE	50$
+	MOV	#7.,R0
+	RTS	PC
+50$:
+	MOVB	LISTBUF+80.+F.RTYP,R2
+	BIC	#^C377,R2
+	MOV	R2,R3
+	BIC	#^C<RTMSK>,R3
+	BNE	55$
+	MOV	#2.,R0
+	RTS	PC
+55$:
+	BIT	#RTIDX,R2
+	BEQ	56$
+	MOV	#6.,R0
+	RTS	PC
+56$:
+	BIT	#RTORG,R2
+	BEQ	57$
+	MOV	#2.,R0
+	RTS	PC
+57$:
+	BITB	#FDCRB,LISTBUF+80.+F.RATT
+	BEQ	58$
+	CLR	R0
+	RTS	PC
+58$:
+	CMP	R3,#RTFIX
+	BNE	60$
+	TSTB	LISTBUF+80.+F.RATT
+	BNE	60$
+	CMP	LISTBUF+80.+F.RSIZ,#512.
+	BNE	60$
+	MOV	#1,R0
+	RTS	PC
+60$:
+	MOV	#EXTTAB,R3
+	MOV	#EXTCNT,R4
+70$:
+	MOV	KINDVAL,R1
+	CMPB	(R1)+,(R3)+
+	BNE	75$
+	CMPB	(R1)+,(R3)+
+	BNE	76$
+	CMPB	(R1)+,(R3)+
+	BEQ	80$
+	BR	77$
+75$:
+	ADD	#2,R3
+	BR	77$
+76$:
+	INC	R3
+77$:
+	DEC	R4
+	BNE	70$
+	MOV	#1,R0
+	RTS	PC
+80$:
+	CLR	R0
+	RTS	PC
+
+; Draw the icon whose pixmap IDs are at (R3) -- color low, high, mask low, high --
+; with its top left at R0,R1, R2 pixels square: set the clip origin and mask,
+; then copy. C set on a transport failure.
+	.ENABL	LSB
+DRAWICON:
+	MOV	R0,ICNX
+	MOV	R1,ICNY
+	MOV	R2,ICSZ
+	MOV	R3,ICNPTR
+	MOV	ICNX,ICVAL
+	MOV	ICNX,CPYPRM+16.
+	CLR	ICVAL+2.
+	MOV	ICNY,ICVAL+4.
+	MOV	ICNY,CPYPRM+18.
+	CLR	ICVAL+6.
+	MOV	4.(R3),ICVAL+8.
+	MOV	6.(R3),ICVAL+10.
+	MOV	ICGC,CHGPRM
+	MOV	ICGC+2.,CHGPRM+2.
+	CLR	CHGPRM+4.
+	MOV	#^X000E,CHGPRM+6.
+	MOV	#ICVAL,CHGPRM+8.
+	MOV	#3.,CHGPRM+10.
+	MOV	#OUTBUF,R0
+	MOV	#CHGPRM,R1
+	CLR	R2
+	CALL	XCHGC
+	JSR	PC,SENDREQ
+	BCS	90$
+	MOV	ICNPTR,R3
+	MOV	(R3),CPYPRM
+	MOV	2.(R3),CPYPRM+2.
+	MOV	WINL,CPYPRM+4.
+	MOV	WINH,CPYPRM+6.
+	MOV	ICGC,CPYPRM+8.
+	MOV	ICGC+2.,CPYPRM+10.
+	CLR	CPYPRM+12.
+	CLR	CPYPRM+14.
+	MOV	ICSZ,CPYPRM+20.
+	MOV	ICSZ,CPYPRM+22.
+	MOV	#OUTBUF,R0
+	MOV	#CPYPRM,R1
+	CLR	R2
+	CALL	XCPYAR
+	JSR	PC,SENDREQ
+90$:
+	RTS	PC
+
+; Draw the cell at CELLX,CELLY for the record in LISTBUF (item ABSROW): the
+; selection highlight, the masked icon and the file name below it.
+	.ENABL	LSB
+DRAWCELL:
+	CMP	ABSROW,ICD+XC.SEL
+	BNE	10$
+	MOV	CELLX,SBRECT
+	ADD	#2.,SBRECT
+	MOV	CELLY,SBRECT+2.
+	ADD	#2.,SBRECT+2.
+	MOV	#ICCW-4.,SBRECT+4.
+	MOV	#ICCH-4.,SBRECT+6.
+	MOV	WINL,RPRM
+	MOV	WINH,RPRM+2.
+	MOV	GRAYGC,RPRM+4.
+	MOV	GRAYGC+2.,RPRM+6.
+	MOV	#SBRECT,RPRM+8.
+	MOV	#1,RPRM+10.
+	MOV	#OUTBUF,R0
+	MOV	#RPRM,R1
+	CLR	R2
+	CALL	XPFREC
+	JSR	PC,SENDREQ
+	BCC	10$
+	RTS	PC
+10$:
+	JSR	PC,ICNKIND
+	ASL	R0
+	ASL	R0
+	ASL	R0
+	ADD	#ICPM,R0
+	MOV	R0,R3
+	MOV	CELLX,R0
+	ADD	#20.,R0
+	MOV	CELLY,R1
+	ADD	#4.,R1
+	MOV	#64.,R2
+	JSR	PC,DRAWICON
+	BCC	20$
+	RTS	PC
+20$:
+	CLR	R1
+	MOV	#LISTBUF+8.,R0
+25$:
+	CMPB	(R0),#';
+	BEQ	30$
+	CMPB	(R0)+,#40
+	BEQ	30$
+	INC	R1
+	CMP	R1,#13.
+	BLO	25$
+30$:
+	MOV	R1,LBLLEN
+	BEQ	90$
+31$:
+	JSR	PC,LBLWID
+	CMP	R2,#ICCW-6.
+	BLOS	32$
+	DEC	LBLLEN
+	BNE	31$
+	BR	90$
+32$:
+	MOV	#ICCW,R0
+	SUB	R2,R0
+	ASR	R0
+	ADD	CELLX,R0
+	MOV	R0,TPRM+8.
+	MOV	CELLY,R0
+	ADD	#82.,R0
+	MOV	R0,TPRM+10.
+	MOV	LBLLEN,TPRM+12.
+	MOV	#LISTBUF+8.,TPRM+14.
+	MOV	GCL,TPRM+4.
+	MOV	GCH,TPRM+6.
+	CMP	LISTBUF,#2
+	BNE	40$
+	MOV	GRAYGC,TPRM+4.
+	MOV	GRAYGC+2.,TPRM+6.
+40$:
+	CMP	ABSROW,ICD+XC.SEL
+	BNE	50$
+	MOV	SELGC,TPRM+4.
+	MOV	SELGC+2.,TPRM+6.
+50$:
+	JSR	PC,TEXTREQ
+	RTS	PC
+90$:
+	CLC
+	RTS	PC
+
+; Draw the visible cells of the item grid and the scrollbar.
+	.ENABL	LSB
+DRAWGRID:
+	TST	VIEWMD
+	BEQ	3$
+	JSR	PC,DRAWLHD
+	BCS	90$
+3$:
+	MOV	XLCNT,ICD+XC.CNT
+	MOV	#ICD,R0
+	CALL	XWCLAY
+	BCC	4$
+	RTS	PC
+4$:
+	MOV	ICD+XC.TOP,R1
+	MUL	ICD+XC.COL,R1
+	MOV	R1,ABSROW
+	MOV	ICD+XC.VIS,R1
+	MUL	ICD+XC.COL,R1
+	ADD	ABSROW,R1
+	CMP	R1,XLCNT
+	BLOS	5$
+	MOV	XLCNT,R1
+5$:
+	MOV	R1,ITEMEND
+10$:
+	CMP	ABSROW,ITEMEND
+	BHIS	80$
+	MOV	#ICD,R0
+	MOV	ABSROW,R1
+	CALL	XWCCEL
+	BCS	70$
+	MOV	R0,CELLX
+	MOV	R1,CELLY
+	MOV	ABSROW,R0
+	MOV	#LISTBUF,R1
+	CALL	XLCOPY
+	BCS	90$
+	TST	VIEWMD
+	BNE	45$
+	JSR	PC,DRAWCELL
+	BR	46$
+45$:
+	JSR	PC,DRAWROW
+46$:
+	BCS	90$
+70$:
+	INC	ABSROW
+	BR	10$
+80$:
+	MOV	#GBAR,R5
+	JSR	PC,BRDRAW
+90$:
+	RTS	PC
+
+; Scrollbars. R5 = a bar record (GBAR for the grid, TBAR for the tree). BRSYNC
+; copies the model into the widget block and lays the thumb out (XWSLAY); it
+; returns R4 = the widget block and keeps R5.
+	.ENABL	LSB
+BRSYNC:
+	MOV	(R5),R4
+	MOV	@2.(R5),XS.VIS(R4)
+	MOV	@4.(R5),XS.TOT(R4)
+	MOV	@6.(R5),XS.TOP(R4)
+	MOV	GCL,XS.AGC(R4)		; the arrows are black, like the frame text
+	MOV	GCH,XS.AGC+2.(R4)
+	MOV	R4,R0
+	JSR	PC,XWSLAY
+	RTS	PC
+
+; Draw the Motif bar of record R5 (XWSDRW).
+	.ENABL	LSB
+BRDRAW:
+	JSR	PC,BRSYNC
+	MOV	#XWD,R0
+	MOV	#XWBLK,R1
+	MOV	R4,R2
+	CALL	XWSDRW
+	RTS	PC
+
+; A press on the bar of record R5 at MOUSEX, MOUSEY: an arrow scrolls one row, the
+; trough pages, the thumb starts a drag.
+	.ENABL	LSB
+BARCLICK:
+	JSR	PC,BRSYNC
+	MOV	R4,R0
+	MOV	MOUSEX,R1
+	MOV	MOUSEY,R2
+	JSR	PC,XWSHIT
+	BCS	90$
+	TST	R0
+	BEQ	90$
+	CMP	R0,#XSPTHM
+	BNE	10$
+	MOV	#1,SBDRAG
+	MOV	R5,SBWHICH
+	BR	90$
+10$:
+	MOV	R0,R1
+	MOV	R4,R0
+	JSR	PC,XWSSTP
+	MOV	R0,R1
+	MOV	10.(R5),R0
+	CALL	@8.(R5)
+90$:
+	CLC
+	RTS	PC
+
+; Map pointer motion during a thumb drag to the bar's top row (XWSMOV).
+	.ENABL	LSB
+BRDRAG:
+	MOV	SBWHICH,R5
+	BEQ	90$
+	JSR	PC,BRSYNC
+	MOV	R4,R0
+	MOV	MOUSEY,R1
+	JSR	PC,XWSMOV
+	BCS	90$
+	MOV	R0,@6.(R5)
+90$:
+	CLC
+	RTS	PC
+
+; Let go of the bars (XWSREL). R0 = 1 on return when one was held down, so the
+; caller redraws it raised.
+	.ENABL	LSB
+BRREL:
+	CLR	SBDRAG
+	CLR	SBWHICH
+	MOV	#TXS,R0
+	JSR	PC,XWSREL
+	MOV	R0,-(SP)
+	MOV	#GXS,R0
+	JSR	PC,XWSREL
+	BIS	(SP)+,R0
+	RTS	PC
+
+; Fill SBRECT (x, y, w, h) with the gray pixel.
+	.ENABL	LSB
+FILLGRAY:
+	MOV	GRAYGC,RPRM+4.
+	MOV	GRAYGC+2.,RPRM+6.
+	BR	FILLRCT
+FILLRCT:
+	MOV	WINL,RPRM
+	MOV	WINH,RPRM+2.
+	MOV	#SBRECT,RPRM+8.
+	MOV	#1,RPRM+10.
+	MOV	#OUTBUF,R0
+	MOV	#RPRM,R1
+	CLR	R2
+	CALL	XPFREC
+	JMP	SENDREQ
+
+; Rebuild the tree rows: each device is a level-0 row, expandable; the selected
+; device is open when TREXP is set and is followed by its UFDs at level 1.
+	.ENABL	LSB
+BUILDTREE:
+	MOV	#LVLBUF,R4
+	CLR	R3
+10$:
+	CMP	R3,DEVCOUNT
+	BHIS	50$
+	MOV	#XTLEXP,R0
+	CMP	R3,SELDEV
+	BNE	15$
+	TST	TREXP
+	BEQ	15$
+	BIS	#XTLOPN,R0
+15$:
+	MOVB	R0,(R4)+
+	CMP	R3,SELDEV
+	BNE	40$
+	TST	TREXP
+	BEQ	40$
+	MOV	UFDCNT,R2
+	BEQ	40$
+20$:
+	MOVB	#1,(R4)+
+	SOB	R2,20$
+40$:
+	INC	R3
+	BR	10$
+50$:
+	SUB	#LVLBUF,R4
+	MOV	R4,TRD+XT.CNT
+	RTS	PC
+
+; Row R0 to its node: R0 = 0 for a device or 1 for a UFD, R1 = its index.
+	.ENABL	LSB
+ROWNODE:
+	TST	TREXP
+	BEQ	20$
+	MOV	SELDEV,R2
+	CMP	R0,R2
+	BLOS	20$
+	MOV	R0,R3
+	SUB	R2,R3
+	DEC	R3
+	CMP	R3,UFDCNT
+	BHIS	15$
+	MOV	R3,R1
+	MOV	#1,R0
+	RTS	PC
+15$:
+	SUB	UFDCNT,R0
+20$:
+	MOV	R0,R1
+	CLR	R0
+	RTS	PC
+
+; The row that shows where the browser is: the current UFD when one is open,
+; otherwise the current device. Returned in R1.
+	.ENABL	LSB
+TRSELROW:
+	MOV	SELDEV,R1
+	TST	TREXP
+	BEQ	90$
+	TST	CURDEPTH
+	BEQ	90$
+	CLR	R2
+10$:
+	CMP	R2,UFDCNT
+	BHIS	90$
+	MOV	R2,R3
+	ASL	R3
+	ASL	R3
+	ASL	R3
+	ASL	R3
+	ADD	#UFDLST,R3
+	CMP	(R3)+,CURFID
+	BNE	20$
+	CMP	(R3)+,CURFID+2.
+	BNE	20$
+	CMP	(R3),CURFID+4.
+	BNE	20$
+	MOV	SELDEV,R1
+	ADD	R2,R1
+	INC	R1
+	BR	90$
+20$:
+	INC	R2
+	BR	10$
+90$:
+	RTS	PC
+
+; Rebuild the rows and select the one for the current location.
+	.ENABL	LSB
+TREESYNC:
+	JSR	PC,BUILDTREE
+	MOV	#TRD,R0
+	CALL	XWTLAY
+	BCC	8$
+	RTS	PC
+8$:
+	JSR	PC,TRSELROW
+	MOV	#TRD,R0
+	CALL	XWTSEL
+	CLC
+	RTS	PC
+
+; Set the text GC for the row ROWIDX: black on gray when it is selected.
+	.ENABL	LSB
+TRGC:
+	MOV	GCL,TPRM+4.
+	MOV	GCH,TPRM+6.
+	CMP	ROWIDX,TRD+XT.SEL
+	BNE	90$
+	MOV	SELGC,TPRM+4.
+	MOV	SELGC+2.,TPRM+6.
+90$:
+	RTS	PC
+
+; Draw row ROWIDX with its top at CELLY: highlight, glyph, 16x16 icon, label.
+	.ENABL	LSB
+TRDROW:
+	MOV	ROWIDX,R0
+	MOVB	LVLBUF(R0),R3
+	BIC	#^C377,R3
+	MOV	R3,TRFLG
+	CMP	ROWIDX,TRD+XT.SEL
+	BNE	10$
+	MOV	#TRX,SBRECT
+	MOV	CELLY,SBRECT+2.
+	MOV	#TRW,SBRECT+4.
+	MOV	#TRRH,SBRECT+6.
+	JSR	PC,FILLGRAY
+	BCC	10$
+	RTS	PC
+10$:
+	MOV	TRFLG,R2
+	BIC	#^C17,R2
+	MUL	#TRIND,R2
+	ADD	#TRX+2.,R3
+	MOV	R3,TRXB
+	BIT	#XTLEXP,TRFLG
+	BEQ	20$
+	MOV	#GLYPHM,TPRM+14.
+	BIT	#XTLOPN,TRFLG
+	BNE	12$
+	MOV	#GLYPHP,TPRM+14.
+12$:
+	MOV	#3.,TPRM+12.
+	MOV	TRXB,TPRM+8.
+	MOV	CELLY,R0
+	ADD	#16.,R0
+	MOV	R0,TPRM+10.
+	JSR	PC,TRGC
+	JSR	PC,TEXTREQ
+	BCS	90$
+20$:
+	MOV	ROWIDX,R0
+	JSR	PC,ROWNODE
+	MOV	R0,TRKIND
+	MOV	R1,TRIDX
+	TST	R0
+	BNE	25$
+	MOV	R1,R0
+	ASL	R0
+	ASL	R0
+	ASL	R0
+	ASL	R0
+	ASL	R0
+	ADD	#DEVROWS,R0
+	MOV	#4.,R3
+	CMPB	(R0),#'S
+	BNE	28$
+	CMPB	1.(R0),#'M
+	BNE	28$
+	MOV	#5.,R3
+	BR	28$
+25$:
+	MOV	#3.,R3
+28$:
+	SUB	#3.,R3
+	ASL	R3
+	ASL	R3
+	ASL	R3
+	ADD	#ICPS,R3
+	MOV	TRXB,R0
+	ADD	#20.,R0
+	MOV	CELLY,R1
+	ADD	#3.,R1
+	MOV	#16.,R2
+	JSR	PC,DRAWICON
+	BCS	90$
+	TST	TRKIND
+	BNE	35$
+	MOV	TRIDX,R0
+	ASL	R0
+	ASL	R0
+	ASL	R0
+	ASL	R0
+	ASL	R0
+	ADD	#DEVROWS,R0
+	MOV	R0,TPRM+14.
+	MOV	#20.,TPRM+12.
+	BR	38$
+35$:
+	MOV	TRIDX,R0
+	ASL	R0
+	ASL	R0
+	ASL	R0
+	ASL	R0
+	ADD	#UFDLST+6.,R0
+	JSR	PC,FMTUFD
+	MOV	#LBLBUF,TPRM+14.
+	MOV	UFLEN,TPRM+12.
+38$:
+	MOV	TRXB,R0
+	ADD	#40.,R0
+	MOV	R0,TPRM+8.
+	MOV	CELLY,R0
+	ADD	#16.,R0
+	MOV	R0,TPRM+10.
+	JSR	PC,TRGC
+	JSR	PC,TEXTREQ
+90$:
+	RTS	PC
+
+; Draw the visible tree rows and the tree's scrollbar.
+	.ENABL	LSB
+TRDRAW:
+	MOV	#TRD,R0
+	CALL	XWTLAY
+	BCC	8$
+	RTS	PC
+8$:
+	MOV	TRD+XT.TOP,ROWIDX
+10$:
+	MOV	ROWIDX,R0
+	CMP	R0,TRD+XT.CNT
+	BHIS	70$
+	MOV	#TRD,R0
+	MOV	ROWIDX,R1
+	CALL	XWTROW
+	BCS	70$
+	MOV	R0,CELLY
+	JSR	PC,TRDROW
+	BCS	90$
+	INC	ROWIDX
+	BR	10$
+70$:
+	MOV	#TBAR,R5
+	JSR	PC,BRDRAW
+90$:
+	RTS	PC
+
+; Make UFD R1 of the table the current directory and scan it.
+	.ENABL	LSB
+NAVUFD:
+	ASL	R1
+	ASL	R1
+	ASL	R1
+	ASL	R1
+	ADD	#UFDLST,R1
+	MOV	(R1)+,CURFID
+	MOV	(R1)+,CURFID+2.
+	MOV	(R1)+,CURFID+4.
+	MOV	#CURNAME,R2
+	MOV	#9.,R3
+10$:
+	MOVB	(R1)+,(R2)+
+	SOB	R3,10$
+	MOV	#1,CURDEPTH
+	JMP	SCANFILES
+
+; Activate row TRROW: a glyph click toggles the device's UFDs; a device row
+; selects the device and lists its MFD; a UFD row opens that directory.
+	.ENABL	LSB
+TRACT:
+	MOV	TRROW,R0
+	JSR	PC,ROWNODE
+	MOV	R0,TRKIND
+	MOV	R1,TRIDX
+	TST	R0
+	BNE	50$
+	CMP	R1,SELDEV
+	BNE	20$
+	TST	TRPART
+	BEQ	10$
+	TST	TREXP
+	BEQ	5$
+	CLR	TREXP
+	BR	80$
+5$:
+	MOV	#1,TREXP
+	BR	80$
+10$:
+	TST	CURDEPTH
+	BEQ	80$
+	CLR	CURDEPTH
+	CLR	CURFID
+	CLR	CURFID+2.
+	CLR	CURFID+4.
+	JSR	PC,SCANFILES
+	BR	80$
+20$:
+	JSR	PC,SETDEV
+	MOV	#1,TREXP
+	JSR	PC,SCANFCS
+	BR	80$
+50$:
+	MOV	TRIDX,R1
+	JSR	PC,NAVUFD
+80$:
+	JMP	TREESYNC
+
+; A click in the tree viewport or on its scrollbar.
+	.ENABL	LSB
+TRCLICK:
+	MOV	#1,FOCUS
+	CMP	MOUSEX,#TRSBX
+	BLO	10$
+	CMP	MOUSEX,#TRSBX+BARW
+	BHIS	90$
+	MOV	#TBAR,R5
+	JMP	BARCLICK
+10$:
+	MOV	#TRD,R0
+	MOV	MOUSEX,R1
+	MOV	MOUSEY,R2
+	CALL	XWTHIT
+	BCS	90$
+	MOV	R0,TRROW
+	MOV	R1,TRPART
+	MOV	R0,R1
+	MOV	#TRD,R0
+	CALL	XWTSEL
+	JMP	TRACT
+90$:
+	SEC
+	RTS	PC
+
+; Expand and collapse requests from a tree key (R0 = XWTKEY flags).
+	.ENABL	LSB
+TRKEYACT:
+	MOV	R0,TRFLG
+	BIT	#XTFEXP,TRFLG
+	BEQ	10$
+	MOV	TRD+XT.SEL,R0
+	JSR	PC,ROWNODE
+	TST	R0
+	BNE	90$
+	CMP	R1,SELDEV
+	BEQ	5$
+	JSR	PC,SETDEV
+	JSR	PC,SCANFCS
+5$:
+	MOV	#1,TREXP
+	JMP	TREESYNC
+10$:
+	BIT	#XTFCOL,TRFLG
+	BEQ	90$
+	CLR	TREXP
+	JMP	TREESYNC
+90$:
+	RTS	PC
+
+; Width in pixels of the R1 characters at R0, in R2. Clobbers R0, R1, R3.
+	.ENABL	LSB
+STRWID:
+	MOV	#FWID,R2
+	CALL	XWLWID
+	MOV	R0,R2
+	RTS	PC
+
+; Lay out the menu bar titles (XWELAY): File, View and Volume run from the left,
+; Help sits at the right edge.
+	.ENABL	LSB
+INITMENU:
+	MOV	#XEB,R0
+	JSR	PC,XWELAY
+	RTS	PC
+
+; Menu open hook (XE.HOK): R0 = the menu. The Volume menu lists the mounted
+; devices, so rebuild its items and set its count first.
+	.ENABL	LSB
+OPNHOK:
+	CMP	R0,#2
+	BNE	90$
+	JSR	PC,BUILDVOL
+	MOV	DEVCOUNT,MNTAB+22.
+90$:
+	RTS	PC
+
+; Fill VOLITM from the device rows: name and label, checked for the current device.
+	.ENABL	LSB
+BUILDVOL:
+	MOV	#VOLITM,R4
+	CLR	R3
+10$:
+	CMP	R3,DEVCOUNT
+	BHIS	90$
+	MOV	R3,R0
+	ASL	R0
+	ASL	R0
+	ASL	R0
+	ASL	R0
+	ASL	R0
+	ADD	#DEVROWS,R0
+	MOV	R0,(R4)+
+	MOV	#20.,(R4)+
+	CLR	(R4)+
+	CLR	(R4)+
+	MOV	R3,R0
+	ADD	#CMDVOL,R0
+	MOV	R0,(R4)+
+	CLR	(R4)
+	CMP	R3,SELDEV
+	BNE	20$
+	MOV	#MIFCHK,(R4)
+20$:
+	TST	(R4)+
+	CLR	(R4)+
+	CLR	(R4)+
+	INC	R3
+	BR	10$
+90$:
+	RTS	PC
+
+; Draw one text string at (R2,R3) in the GC pair at (R4): R0 = text, R1 = length.
+	.ENABL	LSB
+MNTEXT:
+	MOV	R0,TPRM+14.
+	MOV	R1,TPRM+12.
+	MOV	R2,TPRM+8.
+	MOV	R3,TPRM+10.
+	MOV	(R4)+,TPRM+4.
+	MOV	(R4),TPRM+6.
+	JMP	TEXTREQ
+
+; Create a GC: R3 = result ID pair, R4 = foreground pixel pair, R5 = background pixel pair.
+	.ENABL	LSB
+MKGCFB:
+	MOV	R3,-(SP)
+	MOV	R4,-(SP)
+	MOV	R5,-(SP)
+	MOV	#XWD+XWDIDB,R0
+	CALL	XIDALC
+	BCS	80$
+	MOV	4.(SP),R3
+	MOV	R0,(R3)
+	MOV	R1,2.(R3)
+	MOV	R0,GPRM
+	MOV	R1,GPRM+2.
+	MOV	WINL,GPRM+4.
+	MOV	WINH,GPRM+6.
+	MOV	#XGCMASK,GPRM+8.
+	CLR	GPRM+10.
+	MOV	2.(SP),R4
+	MOV	(R4),GCVAL
+	MOV	2.(R4),GCVAL+2.
+	MOV	(SP),R5
+	MOV	(R5),GCVAL+4.
+	MOV	2.(R5),GCVAL+6.
+	MOV	FONTL,GCVAL+8.
+	MOV	FONTH,GCVAL+10.
+	MOV	#GCVAL,GPRM+12.
+	MOV	#3.,GPRM+14.
+	MOV	#OUTBUF,R0
+	MOV	#GPRM,R1
+	CLR	R2
+	CALL	XCRGC
+	JSR	PC,SENDREQ
+80$:
+	MOV	(SP)+,R5
+	MOV	(SP)+,R4
+	MOV	(SP)+,R3
+	RTS	PC
+
+; The Motif fill GCs (XWMGC) and the muted menu text GC (dark shadow on the face).
+	.ENABL	LSB
+MAKEMGC:
+	MOV	#XWD,R0
+	MOV	#XWBLK,R1
+	CALL	XWMGC
+	BCS	90$
+	MOV	#DISGC,R3
+	MOV	#MBS,R4
+	MOV	#MBG,R5
+	JMP	MKGCFB
+90$:
+	RTS	PC
+
+; A raised Motif box at BVX,BVY,BVW,BVH with a BVT-pixel shadow and the face fill
+; (sunken while BVSNK is set), drawn by XWFRM (XWFDRW).
+	.ENABL	LSB
+BEVEL:
+	MOV	BVX,XFRM+XF.X
+	MOV	BVY,XFRM+XF.Y
+	MOV	BVW,XFRM+XF.W
+	MOV	BVH,XFRM+XF.H
+	MOV	BVT,XFRM+XF.T
+	MOV	#XFFIL!XFOUT,XFRM+XF.TYP
+	TST	BVSNK
+	BEQ	5$
+	MOV	#XFFIL!XFIN,XFRM+XF.TYP
+5$:
+	MOV	#XWD,R0
+	MOV	#XWBLK,R1
+	MOV	#XFRM,R2
+	CALL	XWFDRW
+	RTS	PC
+
+; Task names of the viewers are XFVttn: tt = this terminal's unit (two octal
+; digits, e.g. 21 for TT21) and n = 1 to VWSLOTS, so two XFBs on different
+; terminals never collide. VWNAME reads the unit from the TI: LUN.
+	.ENABL	LSB
+VWNAME:
+	GLUN$S	#TILUN,#GLBUF
+	BCS	90$
+	MOVB	GLBUF+2,R0
+	BIC	#^C377,R0
+	MOV	R0,R1
+	ASH	#-3,R1
+	BIC	#^C7,R1
+	ADD	#'0,R1
+	MOVB	R1,VWTT
+	BIC	#^C7,R0
+	ADD	#'0,R0
+	MOVB	R0,VWTT+1
+90$:
+	RTS	PC
+
+; Reap finished viewers and expire the status message; once per second.
+; Runs in task state, so it may draw.
+	.ENABL	LSB
+VWPOLL:
+	MOV	#VWBUSY,R0
+	MOV	#VWESBS,R1
+	MOV	#VWSLOTS,R2
+10$:
+	TST	(R0)
+	BEQ	20$
+	MOV	(R1),R3
+	CMP	(R3),#-1
+	BEQ	20$
+	CLR	(R0)			; the viewer exited
+20$:
+	TST	(R0)+
+	TST	(R1)+
+	SOB	R2,10$
+	TST	VWMSG
+	BEQ	90$
+	DEC	VWMTIC
+	BGT	90$
+	CLR	VWMSG
+	JSR	PC,DRAWMENU
+90$:
+	RTS	PC
+
+; Show a status message: R0 = text, R1 = length. Draws the menu bar.
+	.ENABL	LSB
+VWSAY:
+	MOV	R0,VWMSG
+	MOV	R1,VWMLEN
+	MOV	#4.,VWMTIC
+	JMP	DRAWMENU
+
+; MAING: "/G=[WxH][{+-}X{+-}Y]" on the command line, the standard X geometry
+; as RSXTERM takes it, overrides the main window's position (absolute, on the
+; root window of the screen; a minus offset counts from the right or bottom
+; edge, border included), the frame going to that corner by window gravity,
+; as in X(7). The layout is fixed-size, so a size is accepted and
+; ignored. A malformed geometry is ignored. Needs XWNSET done (root size).
+; Clobbers R0-R5.
+	.ENABL	LSB
+MAING:
+	DIR$	#MCL
+	BCS	92$
+	MOV	$DSW,R3
+	MOV	#MCL+G.MCRB,R2
+10$:
+	CMP	R3,#3
+	BLO	92$
+	CMPB	(R2),#'/
+	BNE	20$
+	MOVB	1(R2),R4
+	BICB	#40,R4
+	CMPB	R4,#'G
+	BNE	20$
+	CMPB	2(R2),#'=
+	BEQ	30$
+20$:
+	INC	R2
+	DEC	R3
+	BR	10$
+92$:
+	RTS	PC
+30$:
+	ADD	#3,R2
+	SUB	#3,R3
+	MOV	#GEOBUF,R4
+	MOV	#24.,R5
+32$:
+	TST	R3
+	BEQ	38$
+	CMPB	(R2),#40
+	BEQ	38$
+	TST	R5
+	BEQ	36$
+	MOVB	(R2),(R4)+
+	DEC	R5
+36$:
+	INC	R2
+	DEC	R3
+	BR	32$
+38$:
+	CLRB	(R4)
+	CLR	GEOBLK+XGOHNT
+	CLR	GEOBLK+XGOSGN
+	MOV	#GEOBUF,R0
+	MOV	#GEOBLK,R1
+	CALL	X11GEO
+	BCS	90$
+	BIT	#XHPPOS,GEOBLK+XGOHNT
+	BEQ	90$
+	MOV	GEOBLK+XGOX,R1
+	BIT	#XGXNEG,GEOBLK+XGOSGN
+	BEQ	40$
+	MOV	XWD+XWDSCW,R0
+	SUB	XWD+XWDW,R0
+	SUB	XWD+XWDBRD,R0
+	SUB	XWD+XWDBRD,R0
+	SUB	R1,R0
+	MOV	R0,R1
+40$:
+	MOV	GEOBLK+XGOY,R2
+	BIT	#XGYNEG,GEOBLK+XGOSGN
+	BEQ	50$
+	MOV	XWD+XWDSCH,R0
+	SUB	XWD+XWDH,R0
+	SUB	XWD+XWDBRD,R0
+	SUB	XWD+XWDBRD,R0
+	SUB	R2,R0
+	MOV	R0,R2
+50$:
+	TST	R1
+	BGE	60$
+	CLR	R1
+60$:
+	TST	R2
+	BGE	70$
+	CLR	R2
+70$:
+	MOV	R1,XWD+XWDX
+	MOV	R2,XWD+XWDY
+	MOV	#XGHB,R0		; the hint block: fixed size, position, gravity
+	MOV	#XHPMIN!XHPMAX!XHPPOS!XHPGRV,(R0)+
+	MOV	#1000.,(R0)+
+	MOV	#600.,(R0)+
+	MOV	#1000.,(R0)+
+	MOV	#600.,(R0)+
+	MOV	#4,R3
+75$:
+	CLR	(R0)+
+	SOB	R3,75$
+	MOV	R1,(R0)+		; x, y, width, height
+	MOV	R2,(R0)+
+	MOV	#1000.,(R0)+
+	MOV	#600.,(R0)+
+	MOV	#XGRNW,(R0)		; gravity: the frame goes to the corner the
+	BIT	#XGXNEG,GEOBLK+XGOSGN	; offsets are measured from
+	BEQ	80$
+	ADD	#XGRNE-XGRNW,(R0)
+80$:
+	BIT	#XGYNEG,GEOBLK+XGOSGN
+	BEQ	85$
+	ADD	#XGRSW-XGRNW,(R0)
+85$:
+	MOV	#XGHB,XWD+XWDHBP
+90$:
+	RTS	PC
+
+; Start an XFV on the file row in LISTBUF (kind 0). XFB only counts the
+; viewers it started itself: at most VWLIM, no queue. The command is
+; RUN LB:[X11]XFV/TASK=XFV00n/CMD="XFV00n dev:[ufd]name.typ;ver"
+	.ENABL	LSB
+VWLAUNCH:
+	MOV	#VWBUSY,R0
+	MOV	#VWSLOTS,R1
+	CLR	R2			; busy count
+	MOV	#-1,R3			; first free slot
+	CLR	R4
+10$:
+	TST	(R0)+
+	BEQ	15$
+	INC	R2
+	BR	20$
+15$:
+	TST	R3
+	BPL	20$
+	MOV	R4,R3
+20$:
+	INC	R4
+	SOB	R1,10$
+	CMP	R2,VWLIM
+	BLO	22$
+	JMP	70$
+22$:
+	TST	R3
+	BPL	24$
+	JMP	70$
+24$:
+	MOV	R3,-(SP)
+	JSR	PC,BUILDP
+	JSR	PC,VWPICK		; the viewer for this file's type
+	MOV	#VWCMD,R0
+	MOV	#VWC1,R1
+	MOV	#VWC1L,R2
+	JSR	PC,VWPUT
+	MOV	VWNL,R2			; the image: RUN LB:[X11]name
+	JSR	PC,VWUPC
+	MOV	#VWC1B,R1
+	MOV	#VWC1BL,R2
+	JSR	PC,VWPUT
+	MOV	#3,R2			; the task: its first three letters,
+	CMP	R2,VWNL			; the unit and the slot
+	BLOS	26$
+	MOV	VWNL,R2
+26$:
+	JSR	PC,VWUPC
+	MOVB	VWTT,(R0)+
+	MOVB	VWTT+1,(R0)+
+	MOV	(SP),R1
+	ADD	#'1,R1
+	MOVB	R1,(R0)+
+	MOV	#VWC2,R1
+	MOV	#VWC2L,R2
+	JSR	PC,VWPUT
+	MOV	#3,R2
+	CMP	R2,VWNL
+	BLOS	27$
+	MOV	VWNL,R2
+27$:
+	JSR	PC,VWUPC
+	MOVB	VWTT,(R0)+
+	MOVB	VWTT+1,(R0)+
+	MOV	(SP),R1
+	ADD	#'1,R1
+	MOVB	R1,(R0)+
+	MOVB	#40,(R0)+
+	TST	HELPF
+	BEQ	29$
+	MOV	#HELPTX,R1		; the help topic, not a file
+	MOV	#HELPTL,R2
+	JSR	PC,VWPUT
+	BR	40$
+29$:
+	MOV	#PATHBUF,R1
+	MOV	PATHLEN,R2
+	JSR	PC,VWPUT
+	MOV	#LISTBUF+8.,R1
+	MOV	#20.,R2
+30$:
+	CMPB	(R1),#40
+	BEQ	40$
+	MOVB	(R1)+,(R0)+
+	SOB	R2,30$
+40$:
+	MOV	R0,-(SP)		; the command pointer
+	MOV	#XWD,R0			; where XFB's window is on the screen (XWGROT)
+	MOV	#EVHOOK,R1
+	JSR	PC,XWGROT
+	BCS	42$			; unknown: XFV places itself
+	MOV	R0,VWGX
+	MOV	R1,VWGY
+	MOV	(SP),R0
+	MOV	#VWC3,R1
+	MOV	#VWC3L,R2
+	JSR	PC,VWPUT		; " /G="
+	MOVB	#'+,(R0)+		; standard geometry: +X+Y, a little in from
+	MOV	VWGX,R1			; XFB's own corner (the viewer is a different
+	ADD	#VWOFF,R1		; size, so it cannot be centred this way)
+	JSR	PC,PUTDEC
+	MOVB	#'+,(R0)+
+	MOV	VWGY,R1
+	ADD	#VWOFF,R1
+	JSR	PC,PUTDEC
+	MOV	R0,(SP)
+42$:
+	MOV	(SP)+,R0
+	MOVB	#'",(R0)+
+	SUB	#VWCMD,R0
+	MOV	(SP)+,R3
+	MOV	R3,R4
+	ASL	R4
+	MOV	VWDPBS(R4),R1
+	MOV	R0,S.PWCL(R1)
+	MOV	VWESBS(R4),R2
+	MOV	#-1,(R2)
+	MOV	#1,VWBUSY(R4)
+	DIR$	R1
+	BCC	50$
+	CLR	VWBUSY(R4)
+	BR	75$
+50$:
+	CLC
+	RTS	PC
+70$:
+	MOV	#XGWRN,R0
+	MOV	#VWMS1,R2
+	MOV	#VWMS1L,R3
+	MOV	#TTLWRN,R4
+	MOV	#TTLWRL,R5
+	BR	80$
+75$:
+	MOV	#XGERR,R0
+	MOV	#VWMS2,R2
+	MOV	#VWMS2L,R3
+	MOV	#TTLERR,R4
+	MOV	#TTLERL,R5
+80$:
+	MOV	#XGBOK,R1
+	JSR	PC,DLGOPN
+	CLC
+	RTS	PC
+
+; Append R2 characters of the viewer name (VWNP) at (R0)+, in upper case.
+	.ENABL	LSB
+VWUPC:
+	MOV	VWNP,R1
+	TST	R2
+	BEQ	90$
+10$:
+	MOVB	(R1)+,R3
+	CMPB	R3,#'a
+	BLO	20$
+	CMPB	R3,#'z
+	BHI	20$
+	SUB	#40,R3
+20$:
+	MOVB	R3,(R0)+
+	SOB	R2,10$
+90$:
+	RTS	PC
+
+; Choose the viewer for the file row in LISTBUF: a name ending in .HLP goes
+; to the xfb*hlp.viewer program, anything else to xfb*viewer. VWNP, VWNL.
+; Clobbers R1-R3.
+	.ENABL	LSB
+VWPICK:
+	MOV	VWDP,VWNP
+	MOV	VWDL,VWNL
+	TST	HELPF
+	BEQ	5$
+	MOV	HLPP,VWNP
+	MOV	HLPL,VWNL
+	RTS	PC
+5$:
+	MOV	#LISTBUF+8.,R1
+	MOV	#20.,R2
+10$:
+	CMPB	(R1),#'.
+	BEQ	20$
+	INC	R1
+	SOB	R2,10$
+	RTS	PC
+20$:
+	INC	R1
+	MOVB	(R1)+,R3
+	BIC	#^C337,R3
+	CMPB	R3,#'H
+	BNE	90$
+	MOVB	(R1)+,R3
+	BIC	#^C337,R3
+	CMPB	R3,#'L
+	BNE	90$
+	MOVB	(R1)+,R3
+	BIC	#^C337,R3
+	CMPB	R3,#'P
+	BNE	90$
+	MOVB	(R1),R3
+	BEQ	30$
+	CMPB	R3,#40
+	BEQ	30$
+	CMPB	R3,#';
+	BNE	90$
+30$:
+	MOV	HLPP,VWNP
+	MOV	HLPL,VWNL
+90$:
+	RTS	PC
+
+; Viewer resource callbacks: R0 = ASCIIZ value, R3 = its length (1 to 8
+; characters, else the default stays).
+	.ENABL	LSB
+VWPRS:
+	TST	R3
+	BEQ	90$
+	CMP	R3,#8.
+	BHI	90$
+	MOV	R0,VWDP
+	MOV	R3,VWDL
+90$:
+	CLC
+	RTS	PC
+
+	.ENABL	LSB
+HLPRS:
+	TST	R3
+	BEQ	90$
+	CMP	R3,#8.
+	BHI	90$
+	MOV	R0,HLPP
+	MOV	R3,HLPL
+90$:
+	CLC
+	RTS	PC
+
+; Append the decimal digits of R1 (negative counts as 0) at (R0)+. Preserves R1-R5.
+	.ENABL	LSB
+PUTDEC:
+	MOV	R5,-(SP)
+	MOV	R4,-(SP)
+	MOV	R3,-(SP)
+	MOV	R2,-(SP)
+	TST	R1
+	BGE	5$
+	CLR	R1
+5$:
+	MOV	#PWRTAB,R5
+	CLR	R4			; a digit has been written
+10$:
+	MOV	(R5)+,R3
+	CLR	R2
+20$:
+	CMP	R1,R3
+	BLO	30$
+	SUB	R3,R1
+	INC	R2
+	BR	20$
+30$:
+	TST	R2
+	BNE	40$
+	TST	R4
+	BNE	40$
+	CMP	R3,#1			; the last digit is always written
+	BNE	50$
+40$:
+	ADD	#'0,R2
+	MOVB	R2,(R0)+
+	INC	R4
+50$:
+	CMP	R3,#1
+	BNE	10$
+	MOV	(SP)+,R2
+	MOV	(SP)+,R3
+	MOV	(SP)+,R4
+	MOV	(SP)+,R5
+	RTS	PC
+
+; Append R2 bytes from (R1) to (R0)+.
+	.ENABL	LSB
+VWPUT:
+	TST	R2
+	BEQ	90$
+10$:
+	MOVB	(R1)+,(R0)+
+	SOB	R2,10$
+90$:
+	RTS	PC
+
+; maxViewers resource callback: a decimal count, 1 to VWSLOTS. R0 = ASCIIZ
+; value, R3 = its length. Anything else keeps the default.
+	.ENABL	LSB
+MVPRS:
+	CLR	R2
+10$:
+	CLR	R1
+	BISB	(R0)+,R1
+	SUB	#'0,R1
+	CMP	R1,#9.
+	BHI	20$
+	ASL	R2
+	MOV	R2,R4
+	ASL	R2
+	ASL	R2
+	ADD	R4,R2
+	ADD	R1,R2
+	DEC	R3
+	BGT	10$
+20$:
+	TST	R2
+	BEQ	90$
+	CMP	R2,#VWSLOTS
+	BHI	90$
+	MOV	R2,VWLIM
+90$:
+	CLC
+	RTS	PC
+
+; Draw the menu bar and the open pulldown (XWEDRW), then the About box.
+	.ENABL	LSB
+DRAWMENU:
+	MOV	#XWD,R0
+	MOV	#XWBLK,R1
+	MOV	#XEB,R2
+	CALL	XWEDRW
+	BCS	90$
+	TST	VWMSG
+	BEQ	5$
+	MOV	VWMSG,R0
+	MOV	VWMLEN,R1
+	MOV	#420.,R2
+	MOV	#16.,R3
+	MOV	#MENGC,R4
+	JSR	PC,MNTEXT
+	BCS	90$
+5$:
+90$:
+	RTS	PC
+
+; Open a message dialog (XWMSG) over the main window: R0 = kind (XGERR, XGWRN or
+; XGINF), R1 = buttons (XGBOK...), R2 = message (lines end at LF), R3 = its
+; length, R4 = title, R5 = title length. One dialog at a time; a second request
+; while one is open is dropped. The dialog is modal: DLGEV swallows the main
+; window's input until a button, Return, Escape (or F1) or the close ends it.
+; C set if it cannot be opened.
+	.ENABL	LSB
+DLGOPN:
+	TST	DLGUP
+	BEQ	5$
+	CLC
+	RTS	PC
+5$:
+	MOV	R5,-(SP)
+	MOV	R4,-(SP)
+	MOV	R3,-(SP)
+	MOV	R2,-(SP)
+	MOV	R1,-(SP)
+	MOV	R0,-(SP)
+	MOV	#XDLG,R0
+	MOV	#XG.SIZ/2,R1
+10$:
+	CLR	(R0)+
+	SOB	R1,10$
+	MOV	(SP)+,XDLG+XG.KND
+	MOV	(SP)+,XDLG+XG.FLG
+	MOV	(SP)+,XDLG+XG.MSG
+	MOV	(SP)+,XDLG+XG.MLN
+	MOV	(SP)+,POPD+XWDTTL
+	MOV	(SP)+,POPD+XWDTLN
+	MOV	#STRWID,XDLG+XG.WFN
+	MOV	#16.,XDLG+XG.LH
+	MOV	#12.,XDLG+XG.ASC
+	MOV	#7,XDLG+XG.CHW
+	MOV	#DLCAN,R0
+	MOV	#6.,R1
+	JSR	PC,STRWID
+	MOV	R2,XDLG+XG.BTW
+	MOV	#DLOK,XDLG+XG.TXO
+	MOV	#2,XDLG+XG.LNO
+	MOV	#DLCAN,XDLG+XG.TXC
+	MOV	#6.,XDLG+XG.LNC
+	MOV	#DLHLP,XDLG+XG.TXH
+	MOV	#4,XDLG+XG.LNH
+	MOV	#XDLG,R0
+	JSR	PC,XWGLAY
+	BCC	20$
+	RTS	PC
+20$:
+	MOV	XDLG+XG.KND,R1		; the symbol of the kind: built once, then reused
+	ASL	R1
+	MOV	R1,R0
+	ASL	R1
+	ADD	R0,R1
+	ASL	R1
+	ADD	#SYMC,R1		; R1 = the kind's 12 bytes
+	TST	(R1)
+	BNE	30$
+	MOV	R1,-(SP)
+	MOV	#XWD,R0
+	MOV	#XDLG,R1
+	MOV	#SYC,R2
+	CALL	XWGSYM
+	MOV	(SP)+,R1
+	BCS	90$
+	MOV	#XDLG+XG.PXM,R0
+	MOV	#6.,R2
+25$:
+	MOV	(R0)+,(R1)+
+	SOB	R2,25$
+	BR	40$
+30$:
+	MOV	#XDLG+XG.PXM,R0
+	MOV	#6.,R2
+35$:
+	MOV	(R1)+,(R0)+
+	SOB	R2,35$
+40$:
+	MOV	#POPD,R5
+	MOV	XWD+XWDW,R0		; centred over the main window's requested place
+	SUB	XDLG+XG.W,R0
+	ASR	R0
+	ADD	XWD+XWDX,R0
+	MOV	R0,XWDX(R5)
+	MOV	XWD+XWDH,R0
+	SUB	XDLG+XG.H,R0
+	ASR	R0
+	ADD	XWD+XWDY,R0
+	MOV	R0,XWDY(R5)
+	MOV	XDLG+XG.W,XWDW(R5)
+	MOV	XDLG+XG.H,XWDH(R5)
+	CLR	XWDBRD(R5)
+	MOV	XWD+XWDINS,XWDINS(R5)
+	MOV	XWD+XWDCLS,XWDCLS(R5)
+	MOV	XWD+XWDCMD,XWDCMD(R5)
+	MOV	XWD+XWDCLN,XWDCLN(R5)
+	MOV	#XHPPOS!XHPMIN!XHPMAX!XHPBAS,XWDHFL(R5)
+	MOV	XDLG+XG.W,XWDMNW(R5)
+	MOV	XDLG+XG.H,XWDMNH(R5)
+	MOV	XDLG+XG.W,XWDMXW(R5)
+	MOV	XDLG+XG.H,XWDMXH(R5)
+	MOV	XDLG+XG.W,XWDBW(R5)
+	MOV	XDLG+XG.H,XWDBH(R5)
+	MOV	#XMSCAL,XWDEMK(R5)
+	CLR	XWDEMK+2(R5)
+	MOV	#XWD,R0			; centred over the main window where it is on the
+	MOV	#XDLG,R1		; screen; if that fails, over where it was asked for
+	MOV	#POPD,R2
+	MOV	#EVHOOK,R3
+	CALL	XWGPOS
+	MOV	#XWD,R0
+	MOV	#POPD,R1
+	CALL	XWPOPN
+	BCS	90$
+	MOV	#1,DLGUP
+	CLC
+90$:
+	RTS	PC
+
+; Help > About: an Information dialog. The text is ABTMSG, a line feed and
+; "Version " with the task's RAD50 identification (VER), unpacked with $C5TA and
+; trimmed of trailing blanks.
+	.ENABL	LSB
+ABTOPN:
+	MOV	#ABTMSG,R1
+	MOV	#ABTBUF,R0
+	MOV	#ABTMSL,R2
+10$:
+	MOVB	(R1)+,(R0)+
+	SOB	R2,10$
+	MOV	#ABTVER,R1
+	MOV	#ABTVEL,R2
+20$:
+	MOVB	(R1)+,(R0)+
+	SOB	R2,20$
+	MOV	R0,-(SP)
+	MOV	VER,R1
+	CALL	$C5TA
+	MOV	VER+2,R1
+	CALL	$C5TA
+30$:
+	CMPB	-(R0),#40		; trim trailing blanks
+	BEQ	30$
+	INC	R0
+	CMP	R0,(SP)+
+	BHI	40$
+	SUB	#ABTVEL-1,R0		; no version: drop "Version " and its line
+40$:
+	SUB	#ABTBUF,R0
+	MOV	R0,R3
+	MOV	#XGINF,R0
+	MOV	#XGBOK,R1
+	MOV	#ABTBUF,R2
+	MOV	#ABTTTL,R4
+	MOV	#ABTTLL,R5
+	JMP	DLGOPN
+
+; Copy R1 characters at R0 into the text buffer of the item at R2 (its XPI.TXT),
+; dropping leading and trailing blanks, and set the item's XPI.LEN.
+	.ENABL	LSB
+PRCPY:
+	MOV	XPI.TXT(R2),R3
+	CLR	XPI.LEN(R2)
+10$:
+	TST	R1
+	BEQ	90$
+	CMPB	(R0),#40
+	BNE	20$
+	INC	R0
+	DEC	R1
+	BR	10$
+20$:
+	MOV	R3,R4
+30$:
+	TST	R1
+	BEQ	40$
+	MOVB	(R0)+,(R4)+
+	DEC	R1
+	BR	30$
+40$:
+	CMPB	-(R4),#40
+	BEQ	45$
+	INC	R4
+	BR	50$
+45$:
+	CMP	R4,R3
+	BHI	40$
+50$:
+	SUB	R3,R4
+	MOV	R4,XPI.LEN(R2)
+90$:
+	RTS	PC
+
+; Set check item R2 on when R0 (the protection bits, shifted) leaves bit R1
+; clear; set the item's XPFON accordingly. R0 = word, R1 = mask. Items are
+; read-only (XPFRO) so only XPFON changes.
+	.ENABL	LSB
+PRCHK:
+	BIC	#XPFON,XPI.FLG(R2)
+	BIT	R1,R0
+	BNE	90$
+	BIS	#XPFON,XPI.FLG(R2)
+90$:
+	RTS	PC
+
+; Read the file's three date/time attributes (IO.RAT, attribute -15) for the
+; list entry in LISTBUF into MODBUF.. (cleared first: a failed read leaves the
+; dates unset).
+	.ENABL	LSB
+PRPDAT:
+	MOV	#MODBUF,R0
+	MOV	#<MODBUF-MODBUF+35.>/2,R1
+5$:
+	CLR	(R0)+
+	SOB	R1,5$
+	CLRB	(R0)
+	ALUN$S	#RATLUN,FILFDB+F.FNB+N.DVNM,FILFDB+F.FNB+N.UNIT
+	BCS	90$
+	CLR	IOSB
+	QIOW$S	#IO.RAT,#RATLUN,#RATFEF,,#IOSB,,<#LISTBUF+2,#DATLST>
+90$:
+	RTS	PC
+
+; Item R2 (a value item) gets DD-MMM-YY HH:MM:SS from the date at R0 and the
+; time at R1, or "Not set" when the date is blank or zero. The target writes the
+; first digit of a 21st-century year as ':' to 'C'.
+	.ENABL	LSB
+PRDT:
+	MOV	XPI.TXT(R2),R4
+	TSTB	(R0)
+	BEQ	80$
+	CMPB	(R0),#40
+	BEQ	80$
+	MOVB	(R0)+,(R4)+
+	MOVB	(R0)+,(R4)+
+	MOVB	#'-,(R4)+
+	MOVB	(R0)+,(R4)+
+	MOVB	(R0)+,(R4)+
+	MOVB	(R0)+,(R4)+
+	MOVB	#'-,(R4)+
+	MOVB	(R0)+,R3
+	CMPB	R3,#':
+	BLO	10$
+	CMPB	R3,#'C
+	BHI	10$
+	SUB	#12,R3
+10$:
+	MOVB	R3,(R4)+
+	MOVB	(R0)+,(R4)+
+	MOV	#9.,XPI.LEN(R2)
+	TST	R1
+	BEQ	90$
+	MOVB	#40,(R4)+
+	MOVB	(R1)+,(R4)+
+	MOVB	(R1)+,(R4)+
+	MOVB	#':,(R4)+
+	MOVB	(R1)+,(R4)+
+	MOVB	(R1)+,(R4)+
+	MOVB	#':,(R4)+
+	MOVB	(R1)+,(R4)+
+	MOVB	(R1)+,(R4)+
+	MOV	#18.,XPI.LEN(R2)
+90$:
+	RTS	PC
+80$:
+	MOV	#PNOTS,R0
+	MOV	#7,R3
+85$:
+	MOVB	(R0)+,(R4)+
+	SOB	R3,85$
+	MOV	#7,XPI.LEN(R2)
+	RTS	PC
+
+; Append the R4 characters at R3 at R0 (advancing it) to the text of item R2.
+	.ENABL	LSB
+PRAPP:
+	ADD	R4,XPI.LEN(R2)
+10$:
+	MOVB	(R3)+,(R0)+
+	SOB	R4,10$
+	RTS	PC
+
+; Append the decimal value R3 to the text at R0 of item R2.
+	.ENABL	LSB
+PRNUM:
+	MOV	R0,-(SP)
+	MOV	R2,-(SP)
+	MOV	R3,R0
+	MOV	#NUMBUF,R1
+	JSR	PC,FMTDEC
+	MOV	(SP)+,R2
+	MOV	(SP)+,R0
+	MOV	#NUMBUF,R1
+	MOV	#5.,R3
+10$:
+	CMPB	(R1),#40
+	BNE	20$
+	INC	R1
+	DEC	R3
+	BNE	10$
+20$:
+	ADD	R3,XPI.LEN(R2)
+30$:
+	MOVB	(R1)+,(R0)+
+	DEC	R3
+	BNE	30$
+	RTS	PC
+
+; The record format's tail, as DSP words it: fixed length gets ", N bytes";
+; variable length and VFC get ", maximum N bytes" (the maximum record size,
+; word 16 of the user attributes) when there is one.
+; R0 = end of the text in item R2, R1 = the format (F.RTYP & RTMSK).
+	.ENABL	LSB
+PRSUF:
+	CMP	R1,#RTFIX
+	BNE	20$
+	MOV	LISTBUF+80.+F.RSIZ,R3
+	BEQ	90$
+	MOV	#PSFD,R3
+	MOV	#2,R4
+	JSR	PC,PRAPP
+	MOV	LISTBUF+80.+F.RSIZ,R3
+	BR	50$
+20$:
+	CMP	R1,#2
+	BEQ	30$
+	CMP	R1,#3
+	BNE	90$
+30$:
+	MOV	LISTBUF+80.+16.,R3
+	BNE	40$
+	RTS	PC			; no maximum: say nothing
+40$:
+	MOV	#PSFA,R3
+	MOV	#10.,R4
+	JSR	PC,PRAPP
+	MOV	LISTBUF+80.+16.,R3
+50$:
+	JSR	PC,PRNUM
+	MOV	#PSFB,R3
+	MOV	#6.,R4
+	JMP	PRAPP
+90$:
+	RTS	PC
+
+; Set the text of item R2 to the R4 characters at R3.
+	.ENABL	LSB
+PRSTR:
+	MOV	XPI.TXT(R2),R0
+	MOV	R4,XPI.LEN(R2)
+10$:
+	MOVB	(R3)+,(R0)+
+	SOB	R4,10$
+	RTS	PC
+
+; Fill the dialog's texts and check marks from the entry in LISTBUF.
+	.ENABL	LSB
+PRPFIL:
+	MOV	#LISTBUF+8.,R0
+	MOV	#20.,R1
+	MOV	#PRIT1+16.,R2
+	JSR	PC,PRCPY
+	JSR	PC,PRPDAT
+	MOV	#CREDAT,R0
+	MOV	#CRETIM,R1
+	MOV	#PRIT1+48.,R2
+	JSR	PC,PRDT
+	MOV	#MODDAT,R0
+	MOV	#MODTIM,R1
+	MOV	#PRIT1+80.,R2
+	JSR	PC,PRDT
+	MOV	#EXPDAT,R0
+	CLR	R1			; an expiration has no time
+	MOV	#PRIT1+112.,R2
+	JSR	PC,PRDT
+	MOV	#LISTBUF+8.+SIZEOFF,R0
+	MOV	#6.,R1
+	MOV	#PRIT1+144.,R2
+	JSR	PC,PRCPY
+	MOV	#LISTBUF+8.+ALLOCOF,R0
+	MOV	#5.,R1
+	MOV	#PRIT1+176.,R2
+	JSR	PC,PRCPY
+; Protection: a set bit denies. System R,W,E,D in bits 0-3, then Owner,
+; Group and World; 5 items (frame and four checks) a group, 16 bytes each.
+	MOV	LISTBUF+112.,R5
+	MOV	#PRIT2+16.,R2
+	MOV	#4,R4
+10$:
+	MOV	R5,R0
+	MOV	#1,R1
+	JSR	PC,PRCHK
+	ADD	#16.,R2
+	MOV	R5,R0
+	MOV	#2,R1
+	JSR	PC,PRCHK
+	ADD	#16.,R2
+	MOV	R5,R0
+	MOV	#4,R1
+	JSR	PC,PRCHK
+	ADD	#16.,R2
+	MOV	R5,R0
+	MOV	#10,R1
+	JSR	PC,PRCHK
+	ADD	#32.,R2			; past the last check and the next frame
+	CLC
+	ROR	R5
+	CLC
+	ROR	R5
+	CLC
+	ROR	R5
+	CLC
+	ROR	R5
+	SOB	R4,10$
+; Attributes: record format, record size, carriage control.
+	MOVB	LISTBUF+80.+F.RTYP,R0
+	BIC	#^C<RTMSK>,R0
+	MOV	#RFUND,R3
+	MOV	#9.,R4
+	CMP	R0,#1
+	BNE	20$
+	MOV	#RFFIX,R3
+	MOV	#12.,R4
+	BR	40$
+20$:
+	CMP	R0,#2
+	BNE	25$
+	MOV	#RFVAR,R3
+	MOV	#15.,R4
+	BR	40$
+25$:
+	CMP	R0,#3
+	BNE	30$
+	MOV	#RFVFC,R3
+	MOV	#3,R4
+	BR	40$
+30$:
+	CMP	R0,#4
+	BNE	40$
+	MOV	#RFSTM,R3
+	MOV	#6.,R4
+40$:
+	MOV	#PRIT3+48.,R2
+	JSR	PC,PRSTR		; R0 = end of the text
+	MOVB	LISTBUF+80.+F.RTYP,R1
+	BIC	#^C<RTMSK>,R1
+	JSR	PC,PRSUF
+	MOVB	LISTBUF+80.+F.RTYP,R0	; the organization: bits 4 and 5
+	BIC	#^C<RTORG>,R0
+	MOV	#OSEQ,R3
+	MOV	#10.,R4
+	TST	R0
+	BEQ	46$
+	MOV	#OREL,R3
+	MOV	#8.,R4
+	CMP	R0,#20
+	BEQ	46$
+	MOV	#OIDX,R3
+	MOV	#7,R4
+	CMP	R0,#40
+	BEQ	46$
+	MOV	#ODIR,R3
+	MOV	#6.,R4
+46$:
+	MOV	#PRIT3+16.,R2
+	JSR	PC,PRSTR
+	MOVB	LISTBUF+80.+F.RATT,R5
+	BIC	#^C377,R5
+	COM	R5			; PRCHK sets on when the bit is clear
+	MOV	R5,R0
+	MOV	#PRIT3+64.,R2		; implied CR (bit 1)
+	MOV	#2,R1
+	JSR	PC,PRCHK
+	MOV	R5,R0
+	MOV	#PRIT3+80.,R2		; FORTRAN (bit 0)
+	MOV	#1,R1
+	JSR	PC,PRCHK
+	MOV	R5,R0
+	MOV	#PRIT3+96.,R2		; print (bit 3)
+	MOV	#10,R1
+	JSR	PC,PRCHK
+	MOV	R5,R0
+	MOV	#PRIT3+112.,R2		; no span (bit 2)
+	MOV	#4,R1
+	JSR	PC,PRCHK
+	RTS	PC
+
+; Properties...: the dialog for the selected list entry, centred over the main
+; window like the message dialogs. One dialog at a time.
+	.ENABL	LSB
+PRPOPN:
+	TST	DLGUP
+	BEQ	3$
+	CLC
+	RTS	PC
+3$:
+	MOV	ICD+XC.SEL,R0
+	BPL	4$
+	CLC
+	RTS	PC
+4$:
+	MOV	#LISTBUF,R1
+	CALL	XLCOPY
+	BCC	5$
+	CLC
+	RTS	PC
+5$:
+	JSR	PC,PRPFIL
+	MOV	#PRIT1+XPI.W,R0		; item widths come from the texts: clear the
+	MOV	#12.,R1			; ones the last open left (pages 1 and 3)
+7$:
+	CLR	(R0)
+	ADD	#XPI.SIZ,R0
+	SOB	R1,7$
+	MOV	#PRIT3+XPI.W,R0
+	MOV	#8.,R1
+8$:
+	CLR	(R0)
+	ADD	#XPI.SIZ,R0
+	SOB	R1,8$
+	MOV	#PRPG1,R0
+	JSR	PC,XWILAY
+	MOV	#PRPG2,R0
+	JSR	PC,XWILAY
+	MOV	#PRPG3,R0
+	JSR	PC,XWILAY
+	MOV	#PRTAB,R0
+	MOV	#XTV.SIZ/2,R1
+10$:
+	CLR	(R0)+
+	SOB	R1,10$
+	MOV	#10.,PRTAB+XTV.X
+	MOV	#10.,PRTAB+XTV.Y
+	MOV	#PRTW,PRTAB+XTV.W
+	MOV	#PRTH,PRTAB+XTV.H
+	MOV	#3,PRTAB+XTV.CNT
+	MOV	#PRLBL,PRTAB+XTV.LBL
+	MOV	#PRPGS,PRTAB+XTV.PGS
+	MOV	#STRWID,PRTAB+XTV.WFN
+	MOV	#14.,PRTAB+XTV.LH
+	MOV	#11.,PRTAB+XTV.ASC
+	MOV	#PRTAB,R0
+	JSR	PC,XWVLAY
+	MOV	#PRDLG,R0
+	MOV	#XK.SIZ/2,R1
+20$:
+	CLR	(R0)+
+	SOB	R1,20$
+	MOV	#XKBOK,PRDLG+XK.FLG		; read-only: one default Close button
+	MOV	#PRTW,PRDLG+XK.BDW
+	MOV	PRTAB+XTV.TH,PRDLG+XK.BDH
+	ADD	#PRTH,PRDLG+XK.BDH
+	MOV	#STRWID,PRDLG+XK.WFN
+	MOV	#16.,PRDLG+XK.LH
+	MOV	#12.,PRDLG+XK.ASC
+	MOV	#7,PRDLG+XK.CHW
+	MOV	#PCLS,R0
+	MOV	#5.,R1
+	JSR	PC,STRWID
+	MOV	R2,PRDLG+XK.BTW
+	MOV	#PCLS,PRDLG+XK.TXO
+	MOV	#5.,PRDLG+XK.LNO
+	MOV	#PTTL,POPD+XWDTTL
+	MOV	#PTTLL,POPD+XWDTLN
+	MOV	#PRDLG,R0
+	JSR	PC,XWDLAY
+	BCC	6$
+	CLC
+	RTS	PC
+6$:
+	MOV	#POPD,R5
+	MOV	XWD+XWDW,R0
+	SUB	PRDLG+XK.W,R0
+	ASR	R0
+	ADD	XWD+XWDX,R0
+	MOV	R0,XWDX(R5)
+	MOV	XWD+XWDH,R0
+	SUB	PRDLG+XK.H,R0
+	ASR	R0
+	ADD	XWD+XWDY,R0
+	MOV	R0,XWDY(R5)
+	MOV	PRDLG+XK.W,XWDW(R5)
+	MOV	PRDLG+XK.H,XWDH(R5)
+	CLR	XWDBRD(R5)
+	MOV	XWD+XWDINS,XWDINS(R5)
+	MOV	XWD+XWDCLS,XWDCLS(R5)
+	MOV	XWD+XWDCMD,XWDCMD(R5)
+	MOV	XWD+XWDCLN,XWDCLN(R5)
+	MOV	#XHPPOS!XHPMIN!XHPMAX!XHPBAS,XWDHFL(R5)
+	MOV	PRDLG+XK.W,XWDMNW(R5)
+	MOV	PRDLG+XK.H,XWDMNH(R5)
+	MOV	PRDLG+XK.W,XWDMXW(R5)
+	MOV	PRDLG+XK.H,XWDMXH(R5)
+	MOV	PRDLG+XK.W,XWDBW(R5)
+	MOV	PRDLG+XK.H,XWDBH(R5)
+	MOV	#XMSCAL,XWDEMK(R5)
+	CLR	XWDEMK+2(R5)
+	MOV	#XWD,R0
+	MOV	#PRDLG,R1
+	MOV	#POPD,R2
+	MOV	#EVHOOK,R3
+	CALL	XWGPOS
+	MOV	#XWD,R0
+	MOV	#POPD,R1
+	CALL	XWPOPN
+	BCS	91$
+	MOV	#1,DLGUP
+	MOV	#1,PRPUP
+90$:
+	CLC
+91$:
+	RTS	PC
+
+; Draw the Properties dialog: separator and buttons, then the tab view.
+	.ENABL	LSB
+PRPDRW:
+	MOV	#POPD,R0
+	MOV	#XWBLK,R1
+	MOV	#PRDLG,R2
+	CALL	XWDDRW
+	BCS	90$
+	MOV	#POPD,R0
+	MOV	#XWBLK,R1
+	MOV	#PRTAB,R2
+	CALL	XWVDRW
+90$:
+	RTS	PC
+
+; An event while the Properties dialog is open (from DLGEV). C set if the
+; dialog took it or it is main-window input to swallow; C clear for the frame's
+; own Expose, size change and close.
+	.ENABL	LSB
+PRPEV:
+	MOV	#POPD,R0
+	MOV	#REPLY,R1
+	CALL	XWNEVT
+	CMP	R0,#XWAEXP
+	BEQ	20$
+	CMP	R0,#XWACLS
+	BEQ	30$
+	MOVB	REPLY,R0
+	BIC	#^C177,R0
+	CMP	R0,#XEVBPR
+	BEQ	40$
+	CMP	R0,#XEVBRL
+	BEQ	41$
+	CMP	R0,#XEVPMO
+	BEQ	42$
+	CMP	R0,#XEVKPR
+	BEQ	50$
+	CLC
+	RTS	PC
+20$:
+	TST	POPD+XWDEXP+12.
+	BNE	93$
+	JSR	PC,PRPDRW
+	BR	93$
+93$:
+	SEC
+	RTS	PC
+30$:
+	BR	62$			; the window manager's close ends it
+40$:
+	MOV	#XQEDN,R3
+	BR	45$
+41$:
+	MOV	#XQEUP,R3
+	BR	45$
+42$:
+	MOV	#XQEMV,R3
+45$:
+	CMP	REPLY+12.,POPD+XWDWIN
+	BNE	93$
+	CMPB	REPLY+1.,#1		; button 1 (not for motion)
+	BEQ	46$
+	CMP	R3,#XQEMV
+	BNE	93$
+46$:
+	MOV	R3,-(SP)
+	MOV	#REPLY+XEVX,R0
+	CLR	R1
+	CALL	X11G16
+	MOV	R0,-(SP)
+	MOV	#REPLY+XEVY,R0
+	CLR	R1
+	CALL	X11G16
+	MOV	R0,R2
+	MOV	(SP)+,R1
+	MOV	(SP)+,R3
+	MOV	R3,-(SP)
+	MOV	R2,-(SP)
+	MOV	R1,-(SP)
+	CMP	R3,#XQEDN		; a press: the tab view and its page first
+	BNE	47$
+	MOV	#PRTAB,R0
+	CLR	R3
+	CALL	XWVEVT
+	TST	R0
+	BEQ	47$
+	CMP	(SP)+,(SP)+		; handled: drop the saved x, y
+	TST	(SP)+
+	JSR	PC,PRPDRW
+	BR	95$
+47$:
+	MOV	(SP)+,R1
+	MOV	(SP)+,R2
+	MOV	(SP)+,R3
+	MOV	#PRDLG,R0
+	CALL	XWDEVT
+	MOV	R0,-(SP)
+	TST	R1
+	BEQ	48$
+	JSR	PC,PRPDRW
+48$:
+	MOV	(SP)+,R0
+	BR	61$
+50$:
+	CMP	REPLY+12.,POPD+XWDWIN
+	BNE	95$
+	MOVB	REPLY+1.,R0
+	BIC	#^C377,R0
+	CMP	R0,KCLFT
+	BNE	51$
+	MOV	#XVKLFT,R1
+	BR	56$
+51$:
+	CMP	R0,KCRGT
+	BNE	52$
+	MOV	#XVKRGT,R1
+	BR	56$
+52$:
+	CMP	R0,KCRET
+	BNE	53$
+	CLR	R1			; XGKRET
+	BR	55$
+53$:
+	CMP	R0,KCESC
+	BEQ	62$			; Escape closes it
+	BR	95$
+55$:
+	MOV	#PRDLG,R0
+	CALL	XWDKEY
+60$:
+	TST	R0
+	BEQ	95$
+61$:
+	TST	R0
+	BEQ	95$
+62$:
+	MOV	#POPD,R0		; Close, Return, Escape or the window close
+	CALL	XWNEND
+	CLR	DLGUP
+	CLR	PRPUP
+	BR	95$
+56$:
+	MOV	#PRTAB,R0
+	CALL	XWVKEY
+	TST	R0
+	BEQ	95$
+	JSR	PC,PRPDRW
+95$:
+	SEC
+	RTS	PC
+
+; Draw the dialog (on Expose).
+DLGDRW:
+	MOV	#POPD,R0
+	MOV	#XWBLK,R1
+	MOV	#XDLG,R2
+	CALL	XWGDRW
+	RTS	PC
+
+; An event while a dialog is open (EVHOOK). C set if it was the dialog's or is
+; input meant for the main window, which a modal dialog swallows; C clear for
+; anything the frame should see (its Expose, a size change, its close request).
+	.ENABL	LSB
+DLGEV:
+	TST	PRPUP
+	BEQ	1$
+	JMP	PRPEV
+1$:
+	MOV	#POPD,R0
+	MOV	#REPLY,R1
+	CALL	XWNEVT
+	CMP	R0,#XWAEXP
+	BEQ	20$
+	CMP	R0,#XWACLS
+	BEQ	30$
+	MOVB	REPLY,R0
+	BIC	#^C177,R0
+	CMP	R0,#XEVBPR
+	BEQ	40$
+	CMP	R0,#XEVBRL
+	BEQ	41$
+	CMP	R0,#XEVPMO
+	BEQ	42$
+	CMP	R0,#XEVKPR
+	BEQ	50$
+	CLC
+	RTS	PC
+20$:
+	TST	POPD+XWDEXP+12.
+	BNE	95$
+	JSR	PC,DLGDRW
+	BR	95$
+30$:
+	MOV	#XGKESC,R1		; the window manager's close is Escape
+	BR	55$
+40$:
+	MOV	#XQEDN,R3
+	BR	45$
+41$:
+	MOV	#XQEUP,R3
+	BR	45$
+42$:
+	MOV	#XQEMV,R3
+45$:
+	CMP	REPLY+12.,POPD+XWDWIN	; the dialog's own window?
+	BNE	95$			; no: swallow it
+	CMPB	REPLY+1.,#1		; button 1 (not for motion)
+	BEQ	46$
+	CMP	R3,#XQEMV
+	BNE	95$
+46$:
+	MOV	R3,-(SP)
+	MOV	#REPLY+XEVX,R0
+	CLR	R1
+	CALL	X11G16
+	MOV	R0,-(SP)
+	MOV	#REPLY+XEVY,R0
+	CLR	R1
+	CALL	X11G16
+	MOV	R0,R2
+	MOV	(SP)+,R1
+	MOV	(SP)+,R3
+	MOV	#XDLG,R0
+	CALL	XWGEVT
+	MOV	R0,-(SP)
+	TST	R1
+	BEQ	47$
+	JSR	PC,DLGDRW
+47$:
+	MOV	(SP)+,R0
+	BR	60$
+50$:
+	CMP	REPLY+12.,POPD+XWDWIN
+	BNE	95$
+	MOVB	REPLY+1.,R0
+	BIC	#^C377,R0
+	CMP	R0,KCRET
+	BNE	51$
+	CLR	R1			; XGKRET
+	BR	55$
+51$:
+	CMP	R0,KCESC
+	BNE	52$
+	MOV	#XGKESC,R1
+	BR	55$
+52$:
+	TST	KCF1
+	BEQ	95$
+	CMP	R0,KCF1
+	BNE	95$
+	MOV	#XGKHLP,R1
+55$:
+	MOV	#XDLG,R0
+	CALL	XWGKEY
+60$:
+	TST	R0
+	BEQ	95$
+	MOV	#POPD,R0		; a button was activated: the dialog ends
+	CALL	XWNEND
+	CLR	DLGUP
+95$:
+	SEC
+	RTS	PC
+
+; A sunken Motif box.
+	.ENABL	LSB
+BEVELS:
+	MOV	#1,BVSNK
+	JSR	PC,BEVEL
+	MOV	#0,BVSNK
+	RTS	PC
+
+; One breadcrumb button at CRX: a raised box (sunken when CRSK is set, for the
+; current location) holding the 16x16 icon at CRIK and the text CRTP, CRTL.
+; CRX moves past the button.
+	.ENABL	LSB
+SEGDRAW:
+	MOV	CRTP,R0
+	MOV	CRTL,R1
+	JSR	PC,STRWID
+	ADD	#36.,R2
+	MOV	R2,BVW
+	MOV	CRX,BVX
+	MOV	#29.,BVY
+	MOV	#20.,BVH
+	MOV	#2,BVT
+	TST	CRSK
+	BEQ	5$
+	JSR	PC,BEVELS
+	BR	6$
+5$:
+	JSR	PC,BEVEL
+6$:
+	BCS	90$
+	MOV	CRIK,R3
+	MOV	CRX,R0
+	ADD	#8.,R0
+	MOV	#31.,R1
+	MOV	#16.,R2
+	JSR	PC,DRAWICON
+	BCS	90$
+	MOV	CRTP,R0
+	MOV	CRTL,R1
+	MOV	CRX,R2
+	ADD	#28.,R2
+	MOV	#43.,R3
+	MOV	#MENGC,R4
+	JSR	PC,MNTEXT
+	BCS	90$
+	ADD	BVW,CRX
+	CLC
+90$:
+	RTS	PC
+
+; The breadcrumb bar: "Files-11 Path:", a button for the device
+; and, inside a UFD, one for the directory after a ">" separator, and the
+; canonical spec in a sunken badge at the right. The last button is the current
+; location (sunken). CRD0..CRD1 is the device button's click range; a click on
+; it goes back to the MFD (File > Parent UFD does the same).
+	.ENABL	LSB
+DRAWCRUMB:
+	JSR	PC,CRBAR
+	BCS	90$
+	JSR	PC,CRSEGS
+	BCS	90$
+	JMP	CRBADG
+90$:
+	RTS	PC
+
+	.ENABL	LSB
+CRBAR:
+	MOV	#10.,BVX
+	MOV	#28.,BVY
+	MOV	#980.,BVW
+	MOV	#22.,BVH
+	MOV	#1,BVT
+	JSR	PC,BEVEL
+	BCS	90$
+	MOV	#LBLTXT,R0
+	MOV	#14.,R1
+	MOV	#16.,R2
+	MOV	#43.,R3
+	MOV	#MENGC,R4
+	JSR	PC,MNTEXT
+	BCS	90$
+	MOV	#LBLTXT,R0
+	MOV	#14.,R1
+	JSR	PC,STRWID
+	ADD	#26.,R2
+	MOV	R2,CRX
+	MOV	CRX,CRD0
+90$:
+	RTS	PC
+
+	.ENABL	LSB
+CRSEGS:
+	MOV	#DEVNAM,CRTP
+	MOV	#4.,CRTL
+	MOV	#ICPS+8.,CRIK
+	MOV	SELDEV,R0
+	ASL	R0
+	ASL	R0
+	ASL	R0
+	ASL	R0
+	ASL	R0
+	ADD	#DEVROWS,R0
+	CMPB	(R0)+,#'S
+	BNE	10$
+	CMPB	(R0),#'M
+	BNE	10$
+	MOV	#ICPS+16.,CRIK
+10$:
+	CLR	CRSK
+	TST	CURDEPTH
+	BNE	15$
+	INC	CRSK
+15$:
+	JSR	PC,SEGDRAW
+	BCS	90$
+	MOV	CRX,CRD1
+	TST	CURDEPTH
+	BEQ	20$
+	MOV	#GTTXT,R0
+	MOV	#1,R1
+	MOV	CRX,R2
+	ADD	#5.,R2
+	MOV	#43.,R3
+	MOV	#MENGC,R4
+	JSR	PC,MNTEXT
+	BCS	90$
+	ADD	#14.,CRX
+	MOV	#CURNAME,R0
+	JSR	PC,FMTUFD
+	MOV	#LBLBUF,CRTP
+	MOV	UFLEN,CRTL
+	MOV	#ICPS,CRIK
+	MOV	#1,CRSK
+	JSR	PC,SEGDRAW
+	BCS	90$
+20$:
+	CLC
+90$:
+	RTS	PC
+
+	.ENABL	LSB
+CRBADG:
+	MOV	#830.,BVX
+	MOV	#29.,BVY
+	MOV	#148.,BVW
+	MOV	#20.,BVH
+	MOV	#2,BVT
+	JSR	PC,BEVELS
+	BCS	90$
+	MOV	#PATHBUF,R0
+	MOV	PATHLEN,R1
+	MOV	#840.,R2
+	MOV	#43.,R3
+	MOV	#MENGC,R4
+	JMP	MNTEXT
+90$:
+	RTS	PC
+
+; A click on the breadcrumb bar: the device button goes back to the MFD when
+; inside a UFD. C clear.
+	.ENABL	LSB
+CRCLICK:
+	CMP	MOUSEX,CRD0
+	BLO	90$
+	CMP	MOUSEX,CRD1
+	BHIS	90$
+	TST	CURDEPTH
+	BEQ	90$
+	JMP	GOMFD
+90$:
+	CLC
+	RTS	PC
+
+; Back to the MFD of the current device (the Parent UFD command and the
+; breadcrumb click).
+	.ENABL	LSB
+GOMFD:
+	CLR	CURDEPTH
+	CLR	CURFID
+	CLR	CURFID+2.
+	CLR	CURFID+4.
+	JSR	PC,SCANFILES
+	JMP	TREESYNC
+
+; Run command R0 from a menu. C set on a transport failure; the caller redraws.
+	.ENABL	LSB
+MNEXEC:
+	CMP	R0,#CMDVOL
+	BLO	5$
+	SUB	#CMDVOL,R0
+	CMP	R0,DEVCOUNT
+	BHIS	90$
+	MOV	R0,R1
+	JSR	PC,SETDEV
+	MOV	#1,TREXP
+	JSR	PC,SCANFCS
+	JMP	TREESYNC
+5$:
+	CMP	R0,#CMDOPN
+	BNE	10$
+	TST	FOCUS
+	BEQ	8$
+	MOV	TRD+XT.SEL,TRROW
+	BMI	90$
+	CLR	TRPART
+	JMP	TRACT
+8$:
+	JSR	PC,OPENSEL
+	JMP	TREESYNC
+10$:
+	CMP	R0,#CMDPAR
+	BNE	20$
+	JMP	GOMFD
+20$:
+	CMP	R0,#CMDREF
+	BNE	30$
+	JSR	PC,SCANFILES
+	JMP	TREESYNC
+30$:
+	CMP	R0,#CMDEXI
+	BNE	40$
+	MOV	#1,EXITFL
+	BR	90$
+40$:
+	CMP	R0,#CMDICO
+	BNE	50$
+	CLR	VIEWMD
+	BR	55$
+50$:
+	CMP	R0,#CMDLST
+	BNE	60$
+	MOV	#1,VIEWMD
+55$:
+	JSR	PC,VIEWSET
+	JSR	PC,VIEWAPPLY
+	BR	90$
+60$:
+	CMP	R0,#CMDABT
+	BNE	70$
+	JSR	PC,ABTOPN
+	BR	90$
+70$:
+	CMP	R0,#CMDPRP
+	BNE	80$
+	JSR	PC,PRPOPN
+	BR	90$
+80$:
+	CMP	R0,#CMDHLP
+	BNE	90$
+	INC	HELPF			; XHELP at the XFB topic
+	JSR	PC,VWLAUNCH
+	CLR	HELPF
+90$:
+	CLC
+	RTS	PC
+
+; Draw R1 characters at R0 at x = R2 on the current list row, in the GC pair LRGC.
+	.ENABL	LSB
+LTEXT:
+	MOV	R0,TPRM+14.
+	MOV	R1,TPRM+12.
+	MOV	R2,TPRM+8.
+	MOV	CELLY,R0
+	ADD	#14.,R0
+	MOV	R0,TPRM+10.
+	MOV	LRGC,R4
+	MOV	(R4)+,TPRM+4.
+	MOV	(R4),TPRM+6.
+	JMP	TEXTREQ
+
+; The column headers of the list view: a 20-pixel row at the top of the pane,
+; pinned above the viewport (VIEWAPPLY moves the viewport down below it).
+	.ENABL	LSB
+DRAWLHD:
+	MOV	#LHNAM,R0
+	MOV	#4.,R1
+	MOV	#ICVX+30.,R2
+	MOV	#ICVY+14.,R3
+	JSR	PC,DRAWTXT
+	BCS	90$
+	MOV	#LHMOD,R0
+	MOV	#8.,R1
+	MOV	#ICVX+268.,R2
+	MOV	#ICVY+14.,R3
+	JSR	PC,DRAWTXT
+	BCS	90$
+	MOV	#LHSIZ,R0
+	MOV	#4.,R1
+	MOV	#ICVX+423.,R2
+	MOV	#ICVY+14.,R3
+	JSR	PC,DRAWTXT
+	BCS	90$
+	MOV	#LHPRO,R0
+	MOV	#10.,R1
+	MOV	#ICVX+508.,R2
+	MOV	#ICVY+14.,R3
+	JMP	DRAWTXT
+90$:
+	RTS	PC
+
+; Draw the record in LISTBUF as one list row at CELLX,CELLY: a 16x16 folder for a
+; directory, then name, modified time, size and protection. The selected row is
+; gray with black text; a directory that cannot be opened is muted.
+	.ENABL	LSB
+DRAWROW:
+	MOV	#GCL,LRGC
+	CMP	LISTBUF,#2
+	BNE	5$
+	MOV	#GRAYGC,LRGC
+5$:
+	CMP	ABSROW,ICD+XC.SEL
+	BNE	10$
+	MOV	CELLX,SBRECT
+	MOV	CELLY,SBRECT+2.
+	MOV	#ICVW,SBRECT+4.
+	MOV	#LSTRH,SBRECT+6.
+	JSR	PC,FILLGRAY
+	BCC	8$
+	RTS	PC
+8$:
+	MOV	#SELGC,LRGC
+10$:
+	TST	LISTBUF
+	BEQ	20$
+	CMP	LISTBUF,#2
+	BHI	20$
+	MOV	#ICPS,R3
+	MOV	CELLX,R0
+	ADD	#4.,R0
+	MOV	CELLY,R1
+	ADD	#2.,R1
+	MOV	#16.,R2
+	JSR	PC,DRAWICON
+	BCC	20$
+	RTS	PC
+20$:
+	MOV	#LISTBUF+8.,R0
+	MOV	#20.,R1
+	MOV	CELLX,R2
+	ADD	#30.,R2
+	JSR	PC,LTEXT
+	BCS	90$
+	MOV	#LISTBUF+8.+20.,R0
+	MOV	#TIMELEN,R1
+	MOV	CELLX,R2
+	ADD	#268.,R2
+	JSR	PC,LTEXT
+	BCS	90$
+	MOV	#LISTBUF+8.+SIZEOFF,R0
+	MOV	#13.,R1
+	MOV	CELLX,R2
+	ADD	#423.,R2
+	JSR	PC,LTEXT
+	BCS	90$
+	MOV	#LISTBUF+8.+PROTOFF,R0
+	MOV	#19.,R1
+	MOV	CELLX,R2
+	ADD	#508.,R2
+	JMP	LTEXT
+90$:
+	RTS	PC
+
+; Apply VIEWMD to the canvas: one wide 20-pixel row per item for the list, the
+; 104x96 cells for the icon view. The selection is kept; the view starts at the top.
+	.ENABL	LSB
+VIEWAPPLY:
+	MOV	#ICCW,ICD+XC.CW
+	MOV	#ICCH,ICD+XC.CH
+	MOV	#ICVY,ICD+XC.Y
+	MOV	#ICVH,ICD+XC.H
+	MOV	#ICVY,GXS+20.
+	MOV	#ICVH,GXS+24.
+	TST	VIEWMD
+	BEQ	10$
+	MOV	#ICVW,ICD+XC.CW
+	MOV	#LSTRH,ICD+XC.CH
+	MOV	#ICVY+LSTRH,ICD+XC.Y	; the headings take the top row
+	MOV	#ICVH-LSTRH,ICD+XC.H
+	MOV	#ICVY+LSTRH,GXS+20.
+	MOV	#ICVH-LSTRH,GXS+24.
+10$:
+	CLR	ICD+XC.TOP
+	MOV	#ICD,R0
+	CALL	XWCLAY
+	BCC	88$
+	RTS	PC
+88$:
+	MOV	ICD+XC.SEL,R1
+	BMI	90$
+	MOV	#ICD,R0
+	CALL	XWCSEL
+90$:
+	CLC
+	RTS	PC
+
+; Reflect the current view mode in the View menu's check marks.
+	.ENABL	LSB
+VIEWSET:
+	CLR	MIVIEW+10.
+	CLR	MIVIEW+26.
+	TST	VIEWMD
+	BNE	10$
+	MOV	#MIFCHK,MIVIEW+10.
+	RTS	PC
+10$:
+	MOV	#MIFCHK,MIVIEW+26.
+	RTS	PC
+
+; Close the open menu and the About box.
+MNCLOSE:
+	MOV	#XEB,R0
+	JSR	PC,XWECLS
+	RTS	PC
+
+; A button press at MOUSEX,MOUSEY while a menu is open or on the bar (XWEHIT): a
+; title opens its menu (or closes it if open), an item runs its command, a
+; separator does nothing, anywhere else closes. Returns C clear after any
+; handling; the caller redraws everything.
+	.ENABL	LSB
+MNBTN:
+	MOV	#XEB,R0
+	MOV	MOUSEX,R1
+	MOV	MOUSEY,R2
+	JSR	PC,XWEHIT
+	CMP	R0,#XEPBAR
+	BNE	10$
+	CMP	R1,XEB+XE.OPN
+	BEQ	25$
+	MOV	#XEB,R0
+	JSR	PC,XWEOPN
+	CLC
+	RTS	PC
+10$:
+	CMP	R0,#XEPITM
+	BNE	20$
+	MOV	#XEB,R0
+	JSR	PC,XWERUN
+	MOV	R1,R0
+	JMP	MNEXEC
+20$:
+	CMP	R0,#XEPDIS
+	BEQ	90$
+25$:
+	JSR	PC,MNCLOSE
+90$:
+	CLC
+	RTS	PC
+
+; Keys while a menu is open (XWEKEY): Up/Down move the highlight, Left/Right switch
+; menus, Return runs the item, Escape closes. R0 = keycode.
+	.ENABL	LSB
+MNKEY:
+	MOV	#XEKESC,R1
+	CMP	R0,KCESC
+	BEQ	50$
+	MOV	#XEKDWN,R1
+	CMP	R0,KCDWN
+	BEQ	50$
+	MOV	#XEKUP,R1
+	CMP	R0,KCUP
+	BEQ	50$
+	MOV	#XEKRGT,R1
+	CMP	R0,KCRGT
+	BEQ	50$
+	MOV	#XEKLFT,R1
+	CMP	R0,KCLFT
+	BEQ	50$
+	MOV	#XEKRET,R1
+	CMP	R0,KCRET
+	BNE	90$
+50$:
+	MOV	#XEB,R0
+	JSR	PC,XWEKEY
+	CMP	R0,#XERRUN
+	BNE	90$
+	MOV	R1,R0
+	JMP	MNEXEC
+90$:
+	CLC
+	RTS	PC
+
+; Route clicks to the breadcrumb, the tree, the grid and the scrollbars; wheel
+; clicks scroll the pane under the pointer.
+	.ENABL	LSB
+HNDBTN:
+	MOV	#REPLY+XEVX,R0
+	CLR	R1
+	CALL	X11G16
+	MOV	R0,MOUSEX
+	MOV	#REPLY+XEVY,R0
+	CLR	R1
+	CALL	X11G16
+	MOV	R0,MOUSEY
+	CMPB	REPLY+1.,#1
+	BNE	2$
+	TST	XEB+XE.OPN
+	BPL	1$
+	CMP	MOUSEY,#MBH
+	BHIS	2$
+1$:
+	JSR	PC,MNBTN
+	BCS	4$
+	JMP	DRAWALL
+4$:
+	RTS	PC
+2$:
+	TST	XEB+XE.OPN
+	BMI	8$
+	CLC
+	RTS	PC
+8$:
+	CMPB	REPLY+1.,#4
+	BNE	3$
+	MOV	#-1,R1
+	BR	5$
+3$:
+	CMPB	REPLY+1.,#5
+	BNE	7$
+	MOV	#1,R1
+5$:
+	CMP	MOUSEX,#250.
+	BHIS	55$
+	MOV	#TRD,R0
+	CALL	XWTSCR
+	BR	56$
+55$:
+	TST	VIEWMD
+	BEQ	57$
+	MOV	R1,R2
+	ASL	R1
+	ADD	R2,R1
+57$:
+	MOV	#ICD,R0
+	CALL	XWCSCR
+56$:
+	TST	R0
+	BEQ	6$
+	JMP	DRAWALL
+6$:
+	CLC
+	RTS	PC
+7$:
+	CMPB	REPLY+1.,#3
+	BNE	75$
+	JMP	RCLICK			; button 3: a double click opens the item
+75$:
+	CMPB	REPLY+1.,#1
+	BEQ	10$
+	JMP	90$
+10$:
+	CMP	MOUSEY,#26.
+	BHIS	12$
+	JMP	90$
+12$:
+	CMP	MOUSEY,#52.
+	BHIS	20$
+	JSR	PC,CRCLICK
+	BR	80$
+20$:
+	CMP	MOUSEX,#250.
+	BHIS	60$
+	JSR	PC,TRCLICK
+	BR	80$
+60$:
+	CLR	FOCUS
+	CMP	MOUSEX,#GBX
+	BLO	65$
+	CMP	MOUSEX,#GBX+BARW
+	BHIS	90$
+	MOV	#GBAR,R5
+	JSR	PC,BARCLICK
+	BCS	90$
+	BR	80$
+65$:
+	MOV	#ICD,R0
+	MOV	MOUSEX,R1
+	MOV	MOUSEY,R2
+	CALL	XWCHIT
+	BCC	66$
+	JMP	90$
+66$:
+	MOV	R0,-(SP)
+	JSR	PC,DBLTST		; a click selects; a double click activates
+	MOV	(SP)+,R1
+	MOV	#ICD,R0
+	CALL	XWCSEL
+	TST	DBLFL
+	BEQ	68$
+	JSR	PC,OPENSEL		; a file opens in a viewer, a directory is entered
+68$:
+	JSR	PC,TREESYNC
+80$:
+	BCS	90$
+	JSR	PC,DRAWALL
+90$:	RTS	PC
+
+; DBLTST: a button press on list item R0 (the event is in REPLY). Sets DBLFL when
+; it is the second press of the same button on the same item within DBLMS
+; milliseconds of the last (event timestamps); otherwise remembers it. Clobbers
+; R0-R5.
+	.ENABL	LSB
+DBLTST:
+	CLR	DBLFL
+	MOV	R0,-(SP)
+	MOV	#REPLY+XEVTIM,R0
+	CLR	R1
+	CALL	X11G32			; R0 = low, R1 = high of the time
+	MOV	(SP)+,R2
+	MOVB	REPLY+1.,R3
+	BIC	#^C377,R3
+	CMP	R2,RCITM
+	BNE	20$
+	CMP	R3,RCBTN
+	BNE	20$
+	MOV	R0,R4
+	SUB	RCTL,R4
+	MOV	R1,R5
+	SBC	R5
+	SUB	RCTH,R5
+	BNE	20$			; more than 65 seconds
+	CMP	R4,#DBLMS
+	BHI	20$
+	MOV	#-1,RCITM
+	INC	DBLFL
+	RTS	PC
+20$:
+	MOV	R2,RCITM
+	MOV	R3,RCBTN
+	MOV	R0,RCTL
+	MOV	R1,RCTH
+	RTS	PC
+
+; RCLICK: button 3 pressed (the event is in REPLY): the context menu of the file
+; under the pointer, which the press selects. Nothing off the list.
+	.ENABL	LSB
+RCLICK:
+	CMP	MOUSEY,#52.		; the icon list only
+	BLO	80$
+	CMP	MOUSEX,#250.
+	BLO	80$
+	CMP	MOUSEX,#GBX
+	BHIS	80$
+	MOV	#ICD,R0
+	MOV	MOUSEX,R1
+	MOV	MOUSEY,R2
+	CALL	XWCHIT
+	BCS	80$
+	MOV	R0,R1
+	MOV	#ICD,R0
+	CALL	XWCSEL
+	MOV	#XEB,R0
+	MOV	#CTXMNU,R1
+	MOV	MOUSEX,R2
+	MOV	MOUSEY,R3
+	MOV	XWD+XWDH,R4
+	JSR	PC,XWEPOP
+	JMP	DRAWALL
+80$:
+	CLC
+	RTS	PC
+
+; Open the selected item when it is a navigable directory: make it the
+; current UFD and rescan. Returns C clear; the caller redraws.
+	.ENABL	LSB
+OPENSEL:
+	MOV	ICD+XC.SEL,R0
+	BMI	90$
+	MOV	#LISTBUF,R1
+	CALL	XLCOPY
+	BCS	90$
+	TST	LISTBUF
+	BNE	5$
+	TST	VWCLK
+	BNE	90$
+	JMP	VWLAUNCH		; a file: view it in XFV
+5$:
+	CMP	LISTBUF,#1
+	BNE	90$
+	MOV	LISTBUF+2,CURFID
+	MOV	LISTBUF+4,CURFID+2.
+	MOV	LISTBUF+6,CURFID+4.
+	MOV	#LISTBUF+8.,R0
+	MOV	#CURNAME,R2
+	MOV	#9.,R3
+10$:
+	MOVB	(R0)+,(R2)+
+	SOB	R3,10$
+	MOV	#1,CURDEPTH
+	JSR	PC,SCANFILES
+	RTS	PC
+90$:
+	CLC
+	RTS	PC
+
+; Fill common drawable/GC fields and send one text request.
+	.ENABL	LSB
+TEXTREQ:
+	MOV	WINL,TPRM
+	MOV	WINH,TPRM+2.
+	MOV	#OUTBUF,R0
+	MOV	#TPRM,R1
+	CLR	R2
+	CALL	XIMTXT
+	JMP	SENDREQ
+
+; R0=index into VECT, R1=hand length. Draw center-to-tip segment.
+	.ENABL	LSB
+HANDSEG:
+	MOV	R0,R3
+	ASL	R3
+	ASL	R3
+	MOV	#VECT,R4
+	ADD	R3,R4
+	MOV	(R4)+,COEFX
+	MOV	(R4),COEFY
+	MOV	R1,INNER
+	MOV	SEGADR,R5
+	MOV	#100.,(R5)+
+	MOV	#100.,(R5)+
+	MOV	INNER,R0
+	MOV	COEFX,R2
+	JSR	PC,MULSC
+	ADD	#100.,R0
+	MOV	R0,(R5)+
+	MOV	INNER,R0
+	MOV	COEFY,R2
+	JSR	PC,MULSC
+	ADD	#100.,R0
+	MOV	R0,(R5)+
+	MOV	R5,SEGADR
+	RTS	PC
+
+; R0=unsigned radius, R2=signed vector coefficient in thousandths.
+; Returns the signed, scaled product in R0; keeps $MULL's product positive.
+	.ENABL	LSB
+MULSC:
+	TST	R2
+	BPL	10$
+	NEG	R2
+	MOV	#1,R3
+	BR	20$
+10$:
+	CLR	R3
+20$:
+	MOV	R3,-(SP)
+	CALL	$MULL
+	MOV	(SP)+,R3
+	MOV	#1000.,R2
+	DIV	R2,R0
+	TST	R3
+	BEQ	30$
+	NEG	R0
+30$:
+	RTS	PC
+
+READX:
+	CALLR	XRREAD
+	X11SND$	SENDREQ,SENDLEN,<"XFB: write IOSB %O got %D want %D">
+
+	.END	START

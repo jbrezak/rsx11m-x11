@@ -1,0 +1,1249 @@
+; rtsetw.mac -- the Set-Up dialog worker, prototype task ...RTT.
+;
+; Spawned by RSXTERM as "RTT name".  It has no X connection: it takes the
+; dialog window's events from its parent and sends back the X requests that
+; draw it, by variable-length send data.  Tabbed pages of option boxes, laid
+; out from the tables at the end (doc/vt11xx.md), OK, Cancel and Apply.  A
+; setting with no code in the table is greyed.  Exits when the dialog closes,
+; or when its watchdog finds the terminal gone (WDAST).
+
+	.TITLE	RTSETW set-up worker
+	.IDENT	/V0.01/
+	.LIBRARY	/LB:[1,1]BQTMAC/
+	.LIBRARY	/SY:[X11]X11.MLB/
+	.MCALL	.MSG, EXIT$S, ALUN$S, GMCR$, DIR$, MRKT$S, ASTX$S, VSDA$S
+	.MCALL	VRCS$S, WSIG$S
+	.MCALL	X11EV$, XWN$, XWB$, XWK$, XWP$, XWQ$, XWE$, XWV$
+	X11EV$
+	XWN$
+	XWB$
+	XWK$
+	XWP$
+	XWQ$
+	XWE$
+	XWV$
+
+IDDLG	= 32.
+TILUN	= 1
+TMOEFN	= 1
+RXMAX	= 248.
+CHUNK	= 492.			; request bytes a message
+MHELLO	= 1
+MINIT	= 2
+MEVENT	= 3
+MREQ	= 4
+MOUT	= 5
+MEND	= 6
+MQUIT	= 7			; terminal: exiting
+MPING	= 8.			; worker: are you there?
+MPONG	= 9.			; terminal: yes
+WDSEC	= 10.			; seconds between pings
+WDMAX	= 6			; pings unanswered before giving up
+XEVRPY	= 1
+XEVKEY	= 2
+XEVDN	= 4
+XEVUP	= 5
+XEVMOV	= 6
+XEVEXS	= 12.
+XEVCMS	= 33.
+MSG	= RXB+4			; a message, after the sender's name
+EV	= MSG+4			; the event in an MEVENT
+NPAGE	= 4			; tabs
+NSET	= 32.			; settings that work (bytes of OLD, NEW)
+NVAL	= 34.			; and the light-background byte, even
+PGW	= 710.			; the tab view's page area
+PGH	= 290.
+ROWH	= 24.			; a row of two settings
+ABW	= 360.			; the About box's body
+ABLH	= 20.			; and its line spacing
+COL2	= 354.			; the second column
+BOXX	= 200.			; the box, from its column's left
+BOXW	= 140.
+MAXIT	= 48.			; items on a page
+RECSZ	= 12.			; a setting's table record
+MSET	= 10.			; worker: the chosen values
+SBG	= 3			; settings by index from 0
+SMODE	= 6
+SCOLOR	= 9.
+NESC	= 9.			; settings 0 to 8 are escape sequences
+SCSM	= 7			; character set mode: national or not
+SDIAL	= 25.			; keyboard dialect
+MAXCH	= 14.			; choices in a list
+
+	.PSECT	WDATA,D,RW
+XWD::	.BLKB	XWDSIZ		; only what drawing and rtsopn.mac read
+XWBLK::	.BLKW	XB.SIZ/2
+TOPL::	.WORD	0
+TOPH::	.WORD	0
+ROWBUF::	.BLKB	XK.SIZ	; the dialog block, as rtsopn.mac names it
+PAGE:	.BLKB	XPG.SIZ		; the selected tab's page, rebuilt on change
+ITEMS:	.BLKB	MAXIT*XPI.SIZ
+TABB:	.BLKB	XTV.SIZ
+PGS:	.WORD	PAGE,PAGE,PAGE,PAGE
+WREC:	.BLKW	NSET		; a working setting's table record on the page
+WITM:	.BLKW	NSET		; and its box
+CUR:	.WORD	0		; the setting whose list is open
+MENU:	.BLKB	XE.SIZ
+UIWTAB:	.BLKB	92.
+DLGID:	.BLKW	2
+GCID:	.BLKW	2
+MWMATM:	.WORD	0		; _MOTIF_WM_HINTS
+SUABT::	.WORD	0		; this is the About box (rtsopn.mac: title)
+OLD:	.BLKB	NVAL		; each setting's choice, and as chosen
+NEW:	.BLKB	NVAL
+PARNM:	.WORD	0,0
+PING:	.WORD	MPING,0
+MISSED:	.WORD	0		; pings since the terminal spoke
+TXB:	.WORD	0,0		; type, byte count
+TXD:	.BLKB	CHUNK
+OUTBUF::	.BLKB	512.
+RXB:	.BLKW	RXMAX+2
+MCL:	GMCR$
+CAREA:	.WORD	0,0,0,0,0,0,1	; ClearArea: all of it, with exposures
+; the list: one record, two items
+MREC:	.WORD	0,0,MITEMS,0
+MITEMS:	.WORD	0,0,0,0,1,0,0,0
+	.WORD	0,0,0,0,2,0,0,0
+	.WORD	0,0,0,0,3,0,0,0
+	.WORD	0,0,0,0,4,0,0,0
+	.WORD	0,0,0,0,5,0,0,0
+	.WORD	0,0,0,0,6,0,0,0
+	.WORD	0,0,0,0,7,0,0,0
+	.WORD	0,0,0,0,8.,0,0,0
+	.WORD	0,0,0,0,9.,0,0,0
+	.WORD	0,0,0,0,10.,0,0,0
+	.WORD	0,0,0,0,11.,0,0,0
+	.WORD	0,0,0,0,12.,0,0,0
+	.WORD	0,0,0,0,13.,0,0,0
+	.WORD	0,0,0,0,14.,0,0,0
+CGC:	.BYTE	57.,0		; CopyGC: from, to, font and background
+	.WORD	4,0,0,0,0,^O40010,0
+	.PSECT	WCODE,I,RO
+
+	.ENABL	LSB
+START::
+	ALUN$S	#TILUN,#"TI
+	DIR$	#MCL
+	BCS	90$
+	JSR	PC,PARENT
+	BCS	90$
+	MOV	#MHELLO,R0
+	CLR	R1
+	JSR	PC,SEND
+	BCS	90$
+	MRKT$S	#TMOEFN,#WDSEC,#2,#WDAST
+10$:
+	JSR	PC,GETMSG
+	CMP	MSG,#MINIT
+	BNE	20$
+	JSR	PC,INIT
+	BR	30$
+20$:
+	CMP	MSG,#MQUIT
+	BNE	25$
+	EXIT$S
+25$:
+	CMP	MSG,#MEVENT
+	BNE	10$		; MPONG needs nothing more
+	JSR	PC,EVENT
+30$:
+	JSR	PC,FLUSH
+	BR	10$
+90$:
+	.MSG	<"RTSETW: cannot start, DSW=%D">,<$DSW>
+	EXIT$S
+
+; The parent's name from "RTT name" into PARNM.  C set if there is none.
+	.ENABL	LSB
+PARENT:
+	MOV	$DSW,R3
+	MOV	#MCL+G.MCRB,R0
+	MOV	R0,R4
+	ADD	R3,R4
+	CLRB	(R4)
+10$:
+	TSTB	(R0)
+	BEQ	80$
+	CMPB	(R0)+,#40
+	BNE	10$
+	TSTB	(R0)
+	BEQ	80$
+	MOV	SP,R1			; '.' is legal in a task name
+	CALL	$CAT5
+	MOV	R1,PARNM
+	BCS	20$
+	MOV	SP,R1
+	CALL	$CAT5
+	MOV	R1,PARNM+2
+20$:
+	CLC
+	RTS	PC
+80$:
+	SEC
+	RTS	PC
+
+; The next message into RXB.  Stops until there is one.
+	.ENABL	LSB
+GETMSG:
+10$:
+	VRCS$S	,#RXB,#RXMAX
+	BCS	20$
+	CMP	$DSW,#IS.SET		; woken without data
+	BEQ	10$
+	CLR	MISSED
+	RTS	PC
+20$:
+	.MSG	<"RTSETW: receive failed, DSW=%D">,<$DSW>
+	EXIT$S
+
+; The watchdog: ping the terminal; it answers MPONG.  Exit if it cannot be
+; sent to (it has gone) or has said nothing for WDMAX pings (it is hung, or a
+; permanently installed task that exited: sends to it are only queued).
+	.ENABL	LSB
+WDAST:
+	TST	(SP)+			; the event flag
+	MOV	$DSW,-(SP)		; the interrupted code may test it
+	INC	MISSED
+	CMP	MISSED,#WDMAX
+	BHI	20$
+	VSDA$S	#PARNM,#PING,#2
+	BCC	10$
+	CMP	$DSW,#IE.UPN		; no pool: try again next time
+	BNE	20$
+10$:
+	MRKT$S	#TMOEFN,#WDSEC,#2,#WDAST
+	MOV	(SP)+,$DSW
+	ASTX$S
+20$:
+	EXIT$S
+
+; Send TXB to the parent: R0 = type, R1 = data bytes.  C set on failure.
+; Clobbers R0 and R1.
+	.ENABL	LSB
+SEND:
+	MOV	R0,TXB
+	MOV	R1,TXB+2
+	ADD	#5,R1
+	ASR	R1
+10$:
+	VSDA$S	#PARNM,#TXB,R1
+	BCC	90$
+	CMP	$DSW,#IE.UPN		; no pool: wait for some
+	BNE	80$
+	WSIG$S
+	BR	10$
+80$:
+	SEC
+90$:
+	RTS	PC
+
+; Send the requests gathered so far.
+	.ENABL	LSB
+FLUSH:
+	TST	TXB+2
+	BEQ	90$
+	MOV	R0,-(SP)
+	MOV	R1,-(SP)
+	MOV	#MREQ,R0
+	MOV	TXB+2,R1
+	JSR	PC,SEND
+	CLR	TXB+2
+	MOV	(SP)+,R1
+	MOV	(SP)+,R0
+90$:
+	RTS	PC
+
+; The drawing routines' write entry: R0 = buffer, R1 = bytes.  Gathers whole
+; requests into messages.  Keeps the registers; C clear.
+	.ENABL	LSB
+SENDREQ::
+	MOV	R0,-(SP)
+	MOV	R1,-(SP)
+	MOV	R2,-(SP)
+	CMP	R1,#CHUNK
+	BHI	90$
+	MOV	TXB+2,R2
+	ADD	R1,R2
+	CMP	R2,#CHUNK
+	BLOS	10$
+	JSR	PC,FLUSH
+10$:
+	MOV	TXB+2,R2
+	ADD	#TXD,R2
+	ADD	R1,TXB+2
+	TST	R1
+	BEQ	90$
+20$:
+	MOVB	(R0)+,(R2)+
+	SOB	R1,20$
+90$:
+	MOV	(SP)+,R2
+	MOV	(SP)+,R1
+	MOV	(SP)+,R0
+	CLC
+	RTS	PC
+
+; rtsopn.mac asks for the dialog window's ID: R0 = the index -> R0, R1.
+	.ENABL	LSB
+GCRES::
+	MOV	DLGID+2,R1
+	MOV	DLGID,R0
+	RTS	PC
+
+; Text width in the menu font: R0 = text, R1 = length -> R2.  Clobbers R0, R1,
+; R3.
+	.ENABL	LSB
+UIWID:
+	CLR	R2
+	TST	R1
+	BEQ	90$
+10$:
+	CLR	R3
+	BISB	(R0)+,R3
+	SUB	#32.,R3
+	CMP	R3,#92.
+	BHIS	20$
+	MOVB	UIWTAB(R3),R3
+	BR	30$
+20$:
+	MOV	#7,R3
+30$:
+	ADD	R3,R2
+	SOB	R1,10$
+90$:
+	RTS	PC
+
+; Take the terminal's description, lay the dialog out, make its window.
+	.ENABL	LSB
+INIT:
+	MOV	#MSG+10.,R0
+	MOV	(R0)+,XWD+XWDROT
+	MOV	(R0)+,XWD+XWDROT+2
+	MOV	(R0)+,DLGID
+	MOV	(R0)+,DLGID+2
+	MOV	(R0)+,GCID
+	MOV	(R0)+,GCID+2
+	MOV	(R0)+,TOPL
+	MOV	(R0)+,TOPH
+	MOV	(R0)+,XWD+XWDPRO
+	MOV	(R0)+,XWD+XWDPRO+2
+	MOV	(R0)+,XWD+XWDDEL
+	MOV	(R0)+,XWD+XWDDEL+2
+	MOV	#OLD,R1
+	MOV	#NVAL/2,R2
+5$:
+	MOV	(R0)+,NEW-OLD(R1)
+	MOV	NEW-OLD(R1),(R1)+
+	SOB	R2,5$
+	MOV	#XWBLK,R1
+	MOV	#16.,R2
+10$:
+	MOV	(R0)+,(R1)+
+	SOB	R2,10$
+	MOV	#UIWTAB,R1
+	MOV	#46.,R2
+20$:
+	MOV	(R0)+,(R1)+
+	SOB	R2,20$
+	MOV	(R0)+,MWMATM
+	MOV	(R0),SUABT
+	MOV	DLGID,XWD+XWDWIN
+	MOV	DLGID+2,XWD+XWDWIN+2
+	MOV	GCID,XWD+XWDGC
+	MOV	GCID+2,XWD+XWDGC+2
+	MOV	#SENDREQ,XWD+XWDWR
+	MOV	#OUTBUF,XWD+XWDOBF
+	MOV	#512.,XWD+XWDOSZ
+; Greyed text is drawn with the trough's GC: give it the menu GC's font and
+; background (CopyGC), which fills do not use.
+	MOV	GCID,CGC+4
+	MOV	GCID+2,CGC+6
+	MOV	XWBLK+XB.TRG,CGC+8.
+	MOV	XWBLK+XB.TRG+2,CGC+10.
+	MOV	#CGC,R0
+	MOV	#16.,R1
+	JSR	PC,SENDREQ
+	TST	SUABT
+	BEQ	25$
+	JSR	PC,ABLAY
+	BR	27$
+25$:
+; the tabs
+	MOV	#10.,TABB+XTV.X
+	MOV	#10.,TABB+XTV.Y
+	MOV	#PGW,TABB+XTV.W
+	MOV	#PGH,TABB+XTV.H
+	MOV	#NPAGE,TABB+XTV.CNT
+	MOV	#LBLS,TABB+XTV.LBL
+	MOV	#PGS,TABB+XTV.PGS
+	MOV	#UIWID,TABB+XTV.WFN
+	MOV	#16.,TABB+XTV.LH
+	MOV	#12.,TABB+XTV.ASC
+	MOV	#TABB,R0
+	CALL	XWVLAY
+; the dialog
+	MOV	#XKBOK!XKBCAN!XKBHLP,ROWBUF+XK.FLG
+	JSR	PC,BTNS
+	MOV	#PGW,ROWBUF+XK.BDW
+	MOV	TABB+XTV.TH,ROWBUF+XK.BDH
+	ADD	#PGH,ROWBUF+XK.BDH
+	MOV	#TCAN,ROWBUF+XK.TXC
+	MOV	#6,ROWBUF+XK.LNC
+	MOV	#TAPL,ROWBUF+XK.TXH	; Apply, in Help's place
+	MOV	#5,ROWBUF+XK.LNH
+	MOV	#ROWBUF,R0
+	CALL	XWDLAY
+	JSR	PC,BUILD
+27$:
+; the list: popups only, so no bar
+	MOV	#MREC,MENU+XE.TAB
+	CLR	MENU+XE.CNT
+	MOV	ROWBUF+XK.W,MENU+XE.W
+	CLR	MENU+XE.H
+	MOV	#-1,MENU+XE.RGT
+	MOV	#UIWID,MENU+XE.WFN
+	CLR	MENU+XE.HOK
+	MOV	#-1,MENU+XE.OPN
+	MOV	#-1,MENU+XE.SEL
+; centred over the terminal, not off the screen's left or top
+	MOV	MSG+6.,R1
+	SUB	ROWBUF+XK.W,R1
+	ASR	R1
+	ADD	MSG+2,R1
+	BGE	30$
+	CLR	R1
+30$:
+	MOV	MSG+8.,R2
+	SUB	ROWBUF+XK.H,R2
+	ASR	R2
+	ADD	MSG+4,R2
+	BGE	40$
+	CLR	R2
+40$:
+	MOV	#ROWBUF,R0
+	CALL	SUOPN
+	RTS	PC
+
+; The About box: a line of text an item, and OK.  Clobbers R0-R5.
+	.ENABL	LSB
+ABLAY:
+	MOV	#ITEMS,R5
+	MOV	#ABTAB,R4
+	MOV	#4,R2
+10$:
+	MOV	(R4)+,R0
+	BEQ	20$
+	MOV	#XPKLBL,XPI.KND(R5)
+	CLR	XPI.FLG(R5)
+	MOV	#4,XPI.X(R5)
+	MOV	R2,XPI.Y(R5)
+	CLR	XPI.W(R5)
+	CLR	XPI.H(R5)
+	JSR	PC,PUTTXT
+	ADD	#XPI.SIZ,R5
+	ADD	#ABLH,R2
+	BR	10$
+20$:
+	SUB	#4,R4			; the lines
+	SUB	#ABTAB,R4
+	ASR	R4
+	INC	R4
+	MOV	R4,PAGE+XPG.CNT
+	MOV	#ITEMS,PAGE+XPG.TAB
+	MOV	#-1,PAGE+XPG.FOC
+	MOV	#UIWID,PAGE+XPG.WFN
+	MOV	#16.,PAGE+XPG.LH
+	MOV	#12.,PAGE+XPG.ASC
+	MOV	#PAGE,R0
+	CALL	XWILAY
+	MOV	#ABW,ROWBUF+XK.BDW
+	ADD	#4,R2
+	MOV	R2,ROWBUF+XK.BDH
+	MOV	#XKBOK,ROWBUF+XK.FLG
+	JSR	PC,BTNS
+	MOV	#ROWBUF,R0
+	CALL	XWDLAY
+	RTS	PC
+
+; The dialog block's fields that both boxes share.  Clobbers R0-R3.
+	.ENABL	LSB
+BTNS:
+	MOV	#UIWID,ROWBUF+XK.WFN
+	MOV	#16.,ROWBUF+XK.LH
+	MOV	#12.,ROWBUF+XK.ASC
+	MOV	#TCAN,R0
+	MOV	#6,R1
+	JSR	PC,UIWID
+	MOV	R2,ROWBUF+XK.BTW
+	MOV	#6,ROWBUF+XK.CHW
+	MOV	#XKBOK,ROWBUF+XK.DEF
+	MOV	#TOK,ROWBUF+XK.TXO
+	MOV	#2,ROWBUF+XK.LNO
+	RTS	PC
+
+; rtsopn.mac calls this before it maps the window.  Clobbers R0-R4.
+	.ENABL	LSB
+SUHINT::
+	MOV	MWMATM,R1
+	BEQ	90$
+	CLR	R2
+	MOV	#XWD,R0
+	CALL	XWMWMH
+90$:
+	RTS	PC
+
+; The selected tab's table into the page: two settings a row, a heading on a
+; row of its own.
+	.ENABL	LSB
+BUILD:
+	MOV	#ITEMS,R0
+	MOV	#MAXIT*XPI.SIZ/2,R1
+5$:
+	CLR	(R0)+
+	SOB	R1,5$
+	MOV	TABB+XTV.SEL,R1
+	ASL	R1
+	MOV	PAGEPT(R1),R4		; R4 = the table record
+	MOV	#ITEMS,R5		; R5 = the next item
+	CLR	R2			; R2 = the row's y
+	CLR	R3			; R3 = the column
+10$:
+	TST	(R4)
+	BNE	15$
+	JMP	90$
+15$:
+	TST	4(R4)			; no choices
+	BNE	40$
+	TST	R3			; a heading: on a new row,
+	BEQ	20$
+	ADD	#ROWH,R2
+	CLR	R3
+20$:
+	TST	R2			; under a line unless at the top
+	BEQ	30$
+	MOV	#XPKSEP,XPI.KND(R5)
+	MOV	R2,XPI.Y(R5)
+	ADD	#2,XPI.Y(R5)
+	MOV	#PGW-24.,XPI.W(R5)
+	ADD	#XPI.SIZ,R5
+	ADD	#8.,R2
+30$:
+	MOV	#XPKLBL,XPI.KND(R5)
+	MOV	#4,XPI.X(R5)
+	MOV	R2,XPI.Y(R5)
+	ADD	#2,XPI.Y(R5)
+	MOV	(R4),R0
+	JSR	PC,PUTTXT
+	ADD	#XPI.SIZ,R5
+	ADD	#ROWH,R2
+	BR	70$
+40$:
+	CLR	R1			; R1 = the column's left
+	TST	R3
+	BEQ	45$
+	MOV	#COL2,R1
+45$:
+	MOV	#XPKLBL,XPI.KND(R5)
+	MOV	R1,XPI.X(R5)
+	ADD	#4,XPI.X(R5)
+	MOV	R2,XPI.Y(R5)
+	ADD	#4,XPI.Y(R5)
+	TST	2(R4)
+	BNE	50$
+	MOV	#XPFDIS,XPI.FLG(R5)
+50$:
+	MOV	(R4),R0
+	JSR	PC,PUTTXT
+	ADD	#XPI.SIZ,R5
+	MOV	#XPKOPT,XPI.KND(R5)
+	MOV	R1,XPI.X(R5)
+	ADD	#BOXX,XPI.X(R5)
+	MOV	R2,XPI.Y(R5)
+	MOV	#BOXW,XPI.W(R5)
+	MOV	2(R4),R1
+	BNE	55$
+	MOV	#XPFDIS,XPI.FLG(R5)
+	MOV	4(R4),R0		; greyed: its default
+	BR	60$
+55$:
+	MOVB	R1,XPI.FLG+1(R5)	; the setting number: the action
+	DEC	R1
+	ASL	R1
+	MOV	R4,WREC(R1)
+	MOV	R5,WITM(R1)
+	JSR	PC,CHOSEN		; R0 = the choice
+	JSR	PC,CHTXT
+	MOV	R1,R0
+60$:
+	JSR	PC,PUTTXT
+	ADD	#XPI.SIZ,R5
+	INC	R3
+	CMP	R3,#2
+	BLO	70$
+	CLR	R3
+	ADD	#ROWH,R2
+70$:
+	ADD	#RECSZ,R4
+	JMP	10$
+90$:
+	SUB	#ITEMS,R5
+	ASR	R5
+	ASR	R5
+	ASR	R5
+	ASR	R5
+	MOV	R5,PAGE+XPG.CNT
+	MOV	#ITEMS,PAGE+XPG.TAB
+	MOV	#-1,PAGE+XPG.FOC
+	MOV	#UIWID,PAGE+XPG.WFN
+	MOV	#16.,PAGE+XPG.LH
+	MOV	#12.,PAGE+XPG.ASC
+	MOV	#PAGE,R0
+	CALL	XWILAY
+	RTS	PC
+
+; The text at R0 (ASCIZ) into the item at R5.  Clobbers R0.
+	.ENABL	LSB
+PUTTXT:
+	MOV	R0,XPI.TXT(R5)
+	CLR	XPI.LEN(R5)
+10$:
+	TSTB	(R0)+
+	BEQ	90$
+	INC	XPI.LEN(R5)
+	BR	10$
+90$:
+	RTS	PC
+
+; The text of choice R0 of the record R4 into R1 (0 if there is none).  A
+; record has up to four choices in it; one whose last word is -1 has instead a
+; list at its first choice, ended by a zero.  Clobbers only R1.
+	.ENABL	LSB
+CHTXT:
+	CMP	10.(R4),#-1
+	BEQ	10$
+	CMP	R0,#4
+	BHIS	5$
+	MOV	R0,R1
+	ASL	R1
+	ADD	R4,R1
+	MOV	4(R1),R1
+	RTS	PC
+5$:	CLR	R1
+	RTS	PC
+10$:	MOV	R0,R1
+	ASL	R1
+	ADD	4(R4),R1
+	MOV	(R1),R1
+	RTS	PC
+
+; R4 = a working setting's record.  R0 = its choice now.
+	.ENABL	LSB
+CHOSEN:
+	MOV	R1,-(SP)
+	MOV	2(R4),R1
+	CLR	R0
+	BISB	NEW-1(R1),R0
+	MOV	(SP)+,R1
+	RTS	PC
+
+; Everything, over whatever is there.
+	.ENABL	LSB
+DRAW:
+	MOV	#XWD,R0
+	MOV	#XWBLK,R1
+	MOV	#ROWBUF,R2
+	CALL	XWDDRW
+	TST	SUABT
+	BEQ	10$
+	MOV	#XWD,R0
+	MOV	#XWBLK,R1
+	MOV	#PAGE,R2
+	MOV	ROWBUF+XK.BX,R3
+	MOV	ROWBUF+XK.BY0,R4
+	CALL	XWIDRW
+	RTS	PC
+10$:
+	MOV	#XWD,R0
+	MOV	#XWBLK,R1
+	MOV	#TABB,R2
+	CALL	XWVDRW
+	TST	MENU+XE.OPN
+	BMI	90$
+	MOV	#XWD,R0
+	MOV	#XWBLK,R1
+	MOV	#MENU,R2
+	CALL	XWEDRW
+90$:
+	RTS	PC
+
+; Clear the window and have it send an Expose: the list leaves no trace.
+	.ENABL	LSB
+CLEAR:
+	MOV	#CAREA,R1
+	MOV	DLGID,(R1)
+	MOV	DLGID+2,2(R1)
+	MOV	#OUTBUF,R0
+	CLR	R2
+	CALL	XCLRAR
+	JSR	PC,SENDREQ
+	RTS	PC
+
+	.ENABL	LSB
+EVENT:
+	MOVB	EV,R0
+	BIC	#^C177,R0
+	CMP	R0,#XEVEXS
+	BNE	10$
+	TST	EV+16.			; the last of a series
+	BNE	90$
+	JMP	DRAW
+10$:
+	CMP	R0,#XEVCMS
+	BNE	20$
+	CMP	EV+12.,XWD+XWDDEL
+	BNE	90$
+	JMP	BYE
+20$:
+	CMP	R0,#XEVKEY
+	BNE	50$
+	CMP	MSG+2,#33		; Escape: the list, else the dialog
+	BNE	30$
+	TST	MENU+XE.OPN
+	BMI	25$
+	MOV	#MENU,R0
+	CALL	XWECLS
+	JMP	CLEAR
+25$:
+	JMP	BYE
+30$:
+	CMP	MSG+2,#15		; Return is OK
+	BNE	35$
+	JSR	PC,APPLY
+	JMP	BYE
+35$:
+	CMP	MSG+2,#11		; Tab: the next tab
+	BNE	90$
+	TST	SUABT
+	BNE	90$
+	MOV	#TABB,R0
+	MOV	#XVKRGT,R1
+	CALL	XWVKEY
+	JSR	PC,BUILD
+	JMP	DRAW
+50$:
+	TST	MENU+XE.OPN
+	BMI	60$
+	JMP	LIST
+60$:
+	JMP	PTR
+90$:
+	RTS	PC
+
+; The pointer while the list is open.
+	.ENABL	LSB
+LIST:
+	CMP	R0,#XEVDN
+	BEQ	10$
+	CMP	R0,#XEVMOV
+	BNE	90$
+10$:
+	MOV	R0,-(SP)
+	MOV	#MENU,R0
+	MOV	EV+XEVX,R1
+	MOV	EV+XEVY,R2
+	CALL	XWEHIT			; R0 = part, R1 = item
+	CMP	(SP)+,#XEVMOV
+	BNE	30$
+	CMP	R0,#XEPITM
+	BNE	90$
+	CMP	R1,MENU+XE.SEL
+	BEQ	90$
+	MOV	R1,MENU+XE.SEL
+	JMP	DRAW
+30$:
+	CMP	R0,#XEPITM
+	BNE	50$
+	MOV	CUR,R2			; R1 = the choice made
+	MOVB	R1,NEW(R2)
+	JSR	PC,BUILD
+50$:
+	MOV	#MENU,R0
+	CALL	XWECLS
+	JMP	CLEAR
+90$:
+	RTS	PC
+
+; The pointer in the dialog: the tabs and the boxes, then the buttons.
+	.ENABL	LSB
+PTR:
+	MOV	#XQEMV,R3
+	CMP	R0,#XEVMOV
+	BEQ	30$
+	CMP	R0,#XEVUP
+	BNE	10$
+	CMPB	EV+1,#1
+	BNE	90$
+	MOV	#XQEUP,R3
+	BR	30$
+10$:
+	CMP	R0,#XEVDN
+	BNE	90$
+	CMPB	EV+1,#1
+	BNE	90$
+	TST	SUABT			; no tabs: the buttons only
+	BNE	16$
+	MOV	#TABB,R0
+	MOV	EV+XEVX,R1
+	MOV	EV+XEVY,R2
+	MOV	#XQEDN,R3
+	CALL	XWVEVT			; R0 = what, R1 = the box's action
+	CMP	R0,#XVFCHG
+	BNE	15$
+	JSR	PC,BUILD
+	JMP	DRAW
+15$:
+	CMP	R0,#XVFITM
+	BNE	20$
+	JMP	OPEN
+16$:
+20$:
+	MOV	#XQEDN,R3
+30$:
+	MOV	#ROWBUF,R0
+	MOV	EV+XEVX,R1
+	MOV	EV+XEVY,R2
+	CALL	XWDEVT			; R0 = activated, R1 = to redraw
+	MOV	R0,-(SP)
+	TST	R1
+	BEQ	40$
+	JSR	PC,DRAW
+40$:
+	MOV	(SP)+,R0
+	CMP	R0,#XKBCAN
+	BEQ	60$
+	CMP	R0,#XKBOK
+	BNE	50$
+	JSR	PC,APPLY
+	BR	60$
+50$:
+	CMP	R0,#XKBHLP		; Apply
+	BNE	90$
+	JMP	APPLY
+60$:
+	JMP	BYE
+90$:
+	RTS	PC
+
+; Open the list at the box of setting R1 (1 to NSET).
+	.ENABL	LSB
+OPEN:
+	DEC	R1
+	MOV	R1,CUR
+	ASL	R1
+	MOV	WREC(R1),R4
+	MOV	WITM(R1),R5
+	MOV	#MITEMS,R0
+	CLR	MREC+6
+10$:
+	MOV	R0,-(SP)
+	MOV	MREC+6,R0
+	JSR	PC,CHTXT
+	MOV	(SP)+,R0
+	TST	R1
+	BEQ	20$
+	JSR	PC,MTEXT
+	CLR	XEI.FLG(R0)
+	ADD	#XEI.SIZ,R0
+	INC	MREC+6
+	CMP	MREC+6,#MAXCH
+	BLO	10$
+20$:
+	JSR	PC,CHOSEN
+	ASL	R0
+	ASL	R0
+	ASL	R0
+	ASL	R0			; XEI.SIZ is 16
+	MOV	#XEFCHK,MITEMS+XEI.FLG(R0)
+	MOV	#MENU,R0
+	CLR	R1
+	MOV	XPI.X(R5),R2		; the page's origin is 12 inside it
+	ADD	TABB+XTV.X,R2
+	ADD	#12.,R2
+	MOV	XPI.Y(R5),R3
+	ADD	TABB+XTV.PY,R3
+	ADD	#12.,R3
+	MOV	ROWBUF+XK.H,R4
+	CALL	XWEPOP
+	JMP	DRAW
+
+; The text at R1 (ASCIZ) into the list item at R0.
+	.ENABL	LSB
+MTEXT:
+	MOV	R1,XEI.TXT(R0)
+	CLR	XEI.LEN(R0)
+10$:
+	TSTB	(R1)+
+	BEQ	90$
+	INC	XEI.LEN(R0)
+	BR	10$
+90$:
+	RTS	PC
+
+; OK or Apply: give the terminal the values, then the escape sequences for
+; what changed.  A change of terminal mode resets other modes, so all are then
+; sent again.  Clobbers R0-R5.
+	.ENABL	LSB
+APPLY:
+	JSR	PC,FLUSH		; the messages go in the same buffer
+	CLR	R4			; R4 = something changed
+	CLR	R3
+10$:
+	CMPB	OLD(R3),NEW(R3)
+	BEQ	20$
+	INC	R4
+20$:
+	INC	R3
+	CMP	R3,#NSET
+	BLO	10$
+	TST	R4
+	BEQ	90$
+	MOV	#TXD,R2
+	MOV	#NEW,R1
+	MOV	#NVAL,R0
+30$:
+	MOVB	(R1)+,(R2)+
+	SOB	R0,30$
+	MOV	#MSET,R0
+	MOV	#NVAL,R1
+	JSR	PC,SEND
+	MOV	#TXD,R2
+	CLR	R5			; R5 = send them all
+	CMPB	OLD+SMODE,NEW+SMODE
+	BEQ	40$
+	INC	R5
+	MOV	#SMODE,R3		; first: it resets the rest
+	JSR	PC,EMIT
+40$:
+	CLR	R3
+50$:
+	CMP	R3,#SMODE
+	BEQ	70$
+	TST	R5
+	BNE	60$
+	CMPB	OLD(R3),NEW(R3)
+	BEQ	70$
+60$:
+	JSR	PC,EMIT
+70$:
+	INC	R3
+	CMP	R3,#NESC
+	BLO	50$
+	CMPB	OLD+SCOLOR,NEW+SCOLOR	; a color: have the screen repaint, by
+	BEQ	80$			; reversing it twice
+	CLR	R0
+	BISB	NEW+SBG,R0
+	CLR	R1
+	BISB	NEW+NSET,R1		; the configured background is light
+	XOR	R1,R0			; R0 = DECSCNM as it is to be
+	MOV	R0,-(SP)
+	MOV	#1,R1
+	XOR	R1,R0
+	JSR	PC,EMITBG
+	MOV	(SP)+,R0
+	JSR	PC,EMITBG
+80$:
+	CMPB	OLD+SDIAL,NEW+SDIAL	; a new dialect while the national set is on
+	BEQ	82$			; (a change of set mode does that itself)
+	TSTB	NEW+SCSM
+	BEQ	82$
+	CMPB	OLD+SCSM,NEW+SCSM
+	BNE	82$
+	CLR	R0
+	BISB	NEW+SDIAL,R0
+	ASL	R0
+	MOV	DESIG(R0),R1
+	JSR	PC,PUTSEQ
+82$:
+	MOV	#OLD,R1
+	MOV	#NVAL/2,R0
+85$:
+	MOV	NEW-OLD(R1),(R1)+
+	SOB	R0,85$
+	SUB	#TXD,R2
+	MOV	R2,R1
+	BEQ	90$
+	MOV	#MOUT,R0
+	JSR	PC,SEND
+90$:
+	CLR	TXB+2
+	RTS	PC
+
+; Append the sequence for setting R3 to R2.  Clobbers R0 and R1.
+	.ENABL	LSB
+EMIT:
+	CLR	R0
+	BISB	NEW(R3),R0
+	CMP	R3,#SBG
+	BNE	10$
+	CLR	R1
+	BISB	NEW+NSET,R1
+	XOR	R1,R0
+	BR	EMITBG
+10$:
+	MOV	R3,R1
+	ASL	R1
+	ASL	R0
+	ADD	SEQT(R1),R0
+	MOV	(R0),R1
+	BR	PUTSEQ
+
+; R0 = DECSCNM, 0 or 1.
+EMITBG:
+	ASL	R0
+	MOV	SEQBG(R0),R1
+PUTSEQ:
+	MOVB	#33,(R2)+
+20$:
+	MOVB	(R1)+,(R2)+
+	BNE	20$
+	DEC	R2
+	RTS	PC
+
+BYE:
+	CLR	TXB+2			; the window is going: no drawing
+	MOV	#MEND,R0
+	CLR	R1
+	JSR	PC,SEND
+	EXIT$S
+
+	.PSECT	WTEXT,D,RO
+
+; The tabs: a label and its length, and each page's table.
+LBLS:	.WORD	T000,7.
+	.WORD	T001,7.
+	.WORD	T002,8.
+	.WORD	T003,8.
+PAGEPT:	.WORD	PG0,PG1,PG2,PG3
+
+; A record a setting: label, first (default) choice, second choice, code (the
+; flag number, with INVERT; 0 = not built, greyed).  A heading has only a
+; label.  A zero label ends a page.
+PG0:
+	.WORD	T006,7,T007,T111,T112,0
+	.WORD	T008,27.,DAL,0,0,-1
+	.WORD	T010,8.,T011,T113,0,0
+	.WORD	T012,28.,T013,T123,0,0
+	.WORD	T017,0,0,0,0,0
+	.WORD	T018,0,T019,0,0,0
+	.WORD	T020,31.,MKL,0,0,-1
+	.WORD	T022,0,T023,0,0,0
+	.WORD	T024,14.,T025,T119,T120,0
+	.WORD	T026,11.,T027,T032,0,0
+	.WORD	T028,12.,T027,T032,0,0
+	.WORD	T029,15.,T027,T032,0,0
+	.WORD	T030,16.,T027,T032,0,0
+	.WORD	T031,13.,T032,T027,0,0
+	.WORD	T033,19.,T027,T032,0,0
+	.WORD	T034,17.,T032,T027,0,0
+	.WORD	T035,18.,T032,T027,0,0
+	.WORD	0
+PG1:
+	.WORD	T036,4,T037,T038,0,0
+	.WORD	T039,3,T040,T041,0,0
+	.WORD	T042,1,T042,T043,0,0
+	.WORD	T044,2,T045,T046,0,0
+	.WORD	T049,10.,T114,T050,T115,T118
+	.WORD	T051,0,T052,0,0,0
+	.WORD	T060,9.,T025,T116,T117,0
+	.WORD	T061,21.,T062,T124,0,0
+	.WORD	T063,22.,T064,T125,0,0
+	.WORD	0
+PG2:
+	.WORD	T067,6,T068,T069,0,0
+	.WORD	T070,5,T071,T069,0,0
+	.WORD	T072,26.,DIAL,0,0,-1
+	.WORD	T075,23.,T032,T077,T127,0
+	.WORD	T076,24.,T077,T127,T032,0
+	.WORD	T078,25.,T079,T128,0,0
+	.WORD	0
+PG3:
+	.WORD	T085,0,0,0,0,0
+	.WORD	T086,20.,T087,T121,T122,0
+	.WORD	T088,0,T058,0,0,0
+	.WORD	T089,0,T058,0,0,0
+	.WORD	T090,0,0,0,0,0
+	.WORD	T091,0,T058,0,0,0
+	.WORD	T092,0,T058,0,0,0
+	.WORD	0
+
+; The sequences (after ESC) of settings 0 to NESC-1, by choice.  SBG's are in
+; SEQBG, by DECSCNM.
+SEQT:	.WORD	Q1,Q2,Q3,0,Q5,Q6,Q7,Q8,Q9
+Q1:	.WORD	SAWM,RAWM
+Q2:	.WORD	RLNM,SLNM
+Q3:	.WORD	SCUR,RCUR
+Q5:	.WORD	RCKM,SCKM
+Q6:	.WORD	RKPM,SKPM
+Q7:	.WORD	L37,L38,L1
+Q8:	.WORD	RNRC,SNRC
+Q9:	.WORD	ST0,ST1,ST2
+DAL:	.WORD	T009,T142,T143,T144,T145,0
+MKL:	.WORD	T021,T146,T147,T148,T149,0
+DIAL:	.WORD	T073,T130,T131,T132,T133,T134,T135
+	.WORD	T136,T137,T138,T139,T140,T141,0
+DESIG:	.WORD	D0,D1,D2,D3,D4,D5,D6,D7,D8,D9,D10,D11,D12
+D0:	.ASCIZ	|(B|
+D1:	.ASCIZ	|(A|
+D2:	.ASCIZ	|(4|
+D3:	.ASCIZ	|(5|
+D4:	.ASCIZ	|(R|
+D5:	.ASCIZ	|(Q|
+D6:	.ASCIZ	|(K|
+D7:	.ASCIZ	|(Y|
+D8:	.ASCIZ	|(E|
+D9:	.ASCIZ	|(%6|
+D10:	.ASCIZ	|(Z|
+D11:	.ASCIZ	|(7|
+D12:	.ASCIZ	|(=|
+SEQBG:	.WORD	RREV,SREV
+SAWM:	.ASCIZ	|[?7h|
+RAWM:	.ASCIZ	|[?7l|
+SLNM:	.ASCIZ	|[20h|
+RLNM:	.ASCIZ	|[20l|
+SCUR:	.ASCIZ	|[?25h|
+RCUR:	.ASCIZ	|[?25l|
+SREV:	.ASCIZ	|[?5h|
+RREV:	.ASCIZ	|[?5l|
+SCKM:	.ASCIZ	|[?1h|
+RCKM:	.ASCIZ	|[?1l|
+SKPM:	.ASCIZ	|=|
+RKPM:	.ASCIZ	|>|
+L37:	.ASCIZ	|[63;1"p|
+L38:	.ASCIZ	|[63"p|
+L1:	.ASCIZ	|[61"p|
+SNRC:	.ASCIZ	|[?42h|
+RNRC:	.ASCIZ	|[?42l|
+ST0:	.ASCIZ	|[0$~|
+ST1:	.ASCIZ	|[1$~|
+ST2:	.ASCIZ	|[2$~|
+	.EVEN
+ABTAB:	.WORD	A1,A2,A3,A4,0
+TOK:	.ASCII	|OK|
+TCAN:	.ASCII	|Cancel|
+TAPL:	.ASCII	|Apply|
+A1:	.ASCIZ	|RSXTERM 0.01|
+A2:	.ASCIZ	|VT330/VT340 terminal emulator with ReGIS graphics|
+A3:	.ASCIZ	|for RSX-11M-Plus|
+A4:	.ASCIZ	|Choose RSXTERM Help for the manual.|
+T000:	.ASCIZ	|General|
+T001:	.ASCIZ	|Display|
+T002:	.ASCIZ	|Keyboard|
+T003:	.ASCIZ	|Graphics|
+T006:	.ASCIZ	|Terminal mode|
+T007:	.ASCIZ	|VT300, 7-bit|
+T008:	.ASCIZ	|Device attributes response|
+T009:	.ASCIZ	|VT340|
+T010:	.ASCIZ	|Character set mode|
+T011:	.ASCIZ	|Multinational|
+T012:	.ASCIZ	|User preference char set|
+T013:	.ASCIZ	|DEC-MCS|
+T017:	.ASCIZ	|RSXTERM and X|
+T018:	.ASCIZ	|Menu bar|
+T019:	.ASCIZ	|Pinned|
+T020:	.ASCIZ	|Menu key|
+T021:	.ASCIZ	|F10|
+T022:	.ASCIZ	|Font|
+T023:	.ASCIZ	|7x13|
+T024:	.ASCIZ	|Scroll bar|
+T025:	.ASCIZ	|None|
+T026:	.ASCIZ	|Jump scroll|
+T027:	.ASCIZ	|On|
+T028:	.ASCIZ	|Fast scroll|
+T029:	.ASCIZ	|Scroll to bottom on key press|
+T030:	.ASCIZ	|Scroll to bottom on output|
+T031:	.ASCIZ	|Select to clipboard|
+T032:	.ASCIZ	|Off|
+T033:	.ASCIZ	|Blink cursor only with focus|
+T034:	.ASCIZ	|Visual bell|
+T035:	.ASCIZ	|Reverse wraparound|
+T036:	.ASCIZ	|Display background|
+T037:	.ASCIZ	|Dark|
+T038:	.ASCIZ	|Light|
+T039:	.ASCIZ	|Text cursor|
+T040:	.ASCIZ	|Visible|
+T041:	.ASCIZ	|Invisible|
+T042:	.ASCIZ	|Auto wrap|
+T043:	.ASCIZ	|No auto wrap|
+T044:	.ASCIZ	|New line mode|
+T045:	.ASCIZ	|No new line|
+T046:	.ASCIZ	|New line|
+T049:	.ASCIZ	|Color|
+T050:	.ASCIZ	|Green|
+T051:	.ASCIZ	|Column mode|
+T052:	.ASCIZ	|80|
+T058:	.ASCIZ	|Enabled|
+T060:	.ASCIZ	|Status display|
+T061:	.ASCIZ	|Cursor style|
+T062:	.ASCIZ	|Block|
+T063:	.ASCIZ	|Cursor blink|
+T064:	.ASCIZ	|Blink|
+T067:	.ASCIZ	|Keypad mode|
+T068:	.ASCIZ	|Numeric|
+T069:	.ASCIZ	|Application|
+T070:	.ASCIZ	|Cursor key mode|
+T071:	.ASCIZ	|Normal|
+T072:	.ASCIZ	|Keyboard dialect|
+T073:	.ASCIZ	|North American|
+T075:	.ASCIZ	|Margin bell|
+T076:	.ASCIZ	|Warning bell|
+T077:	.ASCIZ	|High|
+T078:	.ASCIZ	|<x] key|
+T079:	.ASCIZ	|Delete|
+T085:	.ASCIZ	|ReGIS|
+T086:	.ASCIZ	|ReGIS text font|
+T087:	.ASCIZ	|Courier|
+T088:	.ASCIZ	|Macrograph reports|
+T089:	.ASCIZ	|Graphics cursor|
+T090:	.ASCIZ	|Sixel|
+T091:	.ASCIZ	|Sixel scrolling|
+T092:	.ASCIZ	|Private color registers|
+T111:	.ASCIZ	|VT300, 8-bit|
+T112:	.ASCIZ	|VT100|
+T113:	.ASCIZ	|National|
+T114:	.ASCIZ	|Default|
+T115:	.ASCIZ	|Amber|
+T116:	.ASCIZ	|Indicator|
+T117:	.ASCIZ	|Host writable|
+T118:	.ASCIZ	|White|
+T119:	.ASCIZ	|Left|
+T120:	.ASCIZ	|Right|
+T121:	.ASCIZ	|VT330 80|
+T123:	.ASCIZ	|ISO Latin-1|
+T124:	.ASCIZ	|Underline|
+T125:	.ASCIZ	|No blink|
+T127:	.ASCIZ	|Low|
+T128:	.ASCIZ	|Backspace|
+T130:	.ASCIZ	|British|
+T131:	.ASCIZ	|Dutch|
+T132:	.ASCIZ	|Finnish|
+T133:	.ASCIZ	|French|
+T134:	.ASCIZ	|French Canadian|
+T135:	.ASCIZ	|German|
+T136:	.ASCIZ	|Italian|
+T137:	.ASCIZ	|Norwegian/Danish|
+T138:	.ASCIZ	|Portuguese|
+T139:	.ASCIZ	|Spanish|
+T140:	.ASCIZ	|Swedish|
+T141:	.ASCIZ	|Swiss|
+T142:	.ASCIZ	|VT220|
+T143:	.ASCIZ	|VT102|
+T144:	.ASCIZ	|VT101|
+T145:	.ASCIZ	|VT100|
+T146:	.ASCIZ	|F9|
+T147:	.ASCIZ	|F11|
+T148:	.ASCIZ	|F12|
+T149:	.ASCIZ	|None|
+T122:	.ASCIZ	|VT330 132|
+	.EVEN
+
+	.END	START

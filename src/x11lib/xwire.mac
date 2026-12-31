@@ -1,0 +1,284 @@
+; XWIRE.MAC -- Reentrant X11 wire-field encoders and decoders.
+; All fields are accessed bytewise so unaligned protocol buffers are safe.
+;
+; Byte-order argument: 0 = little endian, nonzero = big endian.
+; X11PAD: R0=length; returns R0=padding (0..3).
+; X11G16: R0=address, R1=byte order; returns R0=value, R1=next address.
+; X11P16: R0=address, R1=value, R2=byte order; returns R0=next address.
+; X11G32: R0=address, R1=byte order; returns R0=low, R1=high,
+;         R2=next address.
+; X11P32: R0=address, R1=low, R2=high, R3=byte order;
+;         returns R0=next address.
+; X11RQ: R0=buffer, R1=opcode, R2=data byte, R3=length in 4-byte units,
+;        R4=byte order; writes the standard four-byte request header and
+;        returns R0=payload address.
+; X11EVT: R0=event buffer, R1=byte order; returns R0=type (send-event bit
+;         removed), R1=sequence, R2=event-specific data address.
+; X11EXP: R0=Expose event, R1=byte order, R2=14-byte output block:
+;         window CARD32, x, y, width, height, count INT16.
+; X11CFG: R0=ConfigureNotify event, R1=byte order, R2=20-byte output:
+;         event-window/window CARD32, x/y/width/height/border/override words.
+; Inputs are caller-owned. These routines use no static data or I/O.
+
+	.TITLE	XWIRE wire codecs
+	.IDENT	/V0.02/
+	.LIBRARY	/SY:[X11]X11.MLB/
+	.MCALL	X11EV$
+	X11EV$
+
+	.PSECT	XCODE,I,RO
+
+; X11PAD -- Return zero-to-three bytes of four-byte alignment padding.
+	.ENABL	LSB
+X11PAD::
+	NEG	R0
+	BIC	#^C3,R0
+	BR	90$
+90$:	RTS	PC
+
+; X11G16 -- Decode a byte-order-aware CARD16 without aligned word reads.
+	.ENABL	LSB
+X11G16::
+	MOV	R0,R2
+	MOVB	(R2)+,R3
+	BIC	#^C377,R3
+	MOVB	(R2)+,R4
+	BIC	#^C377,R4
+	TST	R1
+	BNE	10$
+	SWAB	R4
+	BIS	R4,R3
+	BR	20$
+10$:
+	SWAB	R3
+	BIS	R4,R3
+20$:
+	MOV	R2,R1
+	MOV	R3,R0
+	BR	90$
+90$:	RTS	PC
+
+; X11P16 -- Encode a byte-order-aware CARD16 without aligned word writes.
+	.ENABL	LSB
+X11P16::
+	MOV	R0,R3
+	TST	R2
+	BNE	10$
+	MOVB	R1,(R3)+
+	SWAB	R1
+	MOVB	R1,(R3)+
+	BR	20$
+10$:
+	SWAB	R1
+	MOVB	R1,(R3)+
+	SWAB	R1
+	MOVB	R1,(R3)+
+20$:
+	MOV	R3,R0
+	BR	90$
+90$:	RTS	PC
+
+; X11G32 -- Decode CARD32 as low/high native words and an advanced pointer.
+	.ENABL	LSB
+X11G32::
+	MOV	R0,R3
+	CLR	R0
+	CLR	R2
+	MOVB	(R3)+,R4
+	BIC	#^C377,R4
+	MOVB	(R3)+,R5
+	BIC	#^C377,R5
+	TST	R1
+	BNE	10$
+	SWAB	R5
+	BIS	R5,R4
+	MOV	R4,R0
+	MOVB	(R3)+,R4
+	BIC	#^C377,R4
+	MOVB	(R3)+,R5
+	BIC	#^C377,R5
+	SWAB	R5
+	BIS	R5,R4
+	MOV	R4,R1
+	BR	20$
+10$:
+	SWAB	R4
+	BIS	R5,R4
+	MOV	R4,R1
+	MOVB	(R3)+,R4
+	BIC	#^C377,R4
+	MOVB	(R3)+,R5
+	BIC	#^C377,R5
+	SWAB	R4
+	BIS	R5,R4
+	MOV	R4,R0
+20$:
+	MOV	R3,R2
+	BR	90$
+90$:	RTS	PC
+
+; X11P32 -- Encode native low/high words as a byte-order-aware CARD32.
+	.ENABL	LSB
+X11P32::
+	MOV	R0,R4
+	TST	R3
+	BNE	10$
+	MOVB	R1,(R4)+
+	SWAB	R1
+	MOVB	R1,(R4)+
+	MOVB	R2,(R4)+
+	SWAB	R2
+	MOVB	R2,(R4)+
+	BR	20$
+10$:
+	SWAB	R2
+	MOVB	R2,(R4)+
+	SWAB	R2
+	MOVB	R2,(R4)+
+	SWAB	R1
+	MOVB	R1,(R4)+
+	SWAB	R1
+	MOVB	R1,(R4)+
+20$:
+	MOV	R4,R0
+	BR	90$
+90$:	RTS	PC
+
+; X11RQ -- Encode the common X11 request header into caller-owned storage.
+	.ENABL	LSB
+X11RQ::
+	MOVB	R1,(R0)+
+	MOVB	R2,(R0)+
+	MOV	R3,R1
+	MOV	R4,R2
+	CALL	X11P16
+	BR	90$
+90$:	RTS	PC
+
+; X11EVT -- Decode the shared 4-byte header on a core X11 event.
+	.ENABL	LSB
+X11EVT::
+	MOVB	XEVTYP(R0),R2
+	BIC	#XEVCLB,R2
+	MOV	R2,R3
+	MOV	R1,R4
+	ADD	#XEVSEQ,R0
+	MOV	R4,R1
+	CALL	X11G16
+	MOV	R0,R5
+	MOV	R1,R2
+	MOV	R3,R0
+	MOV	R5,R1
+	BR	90$
+90$:
+	RTS	PC
+
+; Decode Expose fields after the caller has checked the event type.
+	.ENABL	LSB
+X11EXP::
+	MOV	R0,-(SP)
+	MOV	R1,-(SP)
+	MOV	R2,-(SP)
+	MOV	4(SP),R0
+	ADD	#XEXWIN,R0
+	MOV	2(SP),R1
+	CALL	X11G32
+	MOV	(SP),R2
+	MOV	R0,(R2)+
+	MOV	R1,(R2)+
+	MOV	4(SP),R0
+	ADD	#XEXX,R0
+	MOV	2(SP),R1
+	CALL	X11G16
+	MOV	(SP),R2
+	MOV	R0,XEOX(R2)
+	MOV	4(SP),R0
+	ADD	#XEXY,R0
+	MOV	2(SP),R1
+	CALL	X11G16
+	MOV	(SP),R2
+	MOV	R0,XEOY(R2)
+	MOV	4(SP),R0
+	ADD	#XEXW,R0
+	MOV	2(SP),R1
+	CALL	X11G16
+	MOV	(SP),R2
+	MOV	R0,XEOWID(R2)
+	MOV	4(SP),R0
+	ADD	#XEXH,R0
+	MOV	2(SP),R1
+	CALL	X11G16
+	MOV	(SP),R2
+	MOV	R0,XEOHGT(R2)
+	MOV	4(SP),R0
+	ADD	#XEXCNT,R0
+	MOV	2(SP),R1
+	CALL	X11G16
+	MOV	(SP),R2
+	MOV	R0,XEOCNT(R2)
+	MOV	(SP),R0
+	MOV	#14.,R1
+	ADD	#6.,SP
+	RTS	PC
+
+; Decode ConfigureNotify fields after the caller has checked the event type.
+	.ENABL	LSB
+X11CFG::
+	MOV	R0,-(SP)
+	MOV	R1,-(SP)
+	MOV	R2,-(SP)
+	MOV	4(SP),R0
+	ADD	#XCFEVW,R0
+	MOV	2(SP),R1
+	CALL	X11G32
+	MOV	(SP),R2
+	MOV	R0,(R2)+
+	MOV	R1,(R2)+
+	MOV	4(SP),R0
+	ADD	#XCFWIN,R0
+	MOV	2(SP),R1
+	CALL	X11G32
+	MOV	(SP),R2
+	MOV	R0,XCFOW(R2)
+	MOV	R1,XCFOW+2(R2)
+	MOV	4(SP),R0
+	ADD	#XCFX,R0
+	MOV	2(SP),R1
+	CALL	X11G16
+	MOV	(SP),R2
+	MOV	R0,XCFOX(R2)
+	MOV	4(SP),R0
+	ADD	#XCFY,R0
+	MOV	2(SP),R1
+	CALL	X11G16
+	MOV	(SP),R2
+	MOV	R0,XCFOY(R2)
+	MOV	4(SP),R0
+	ADD	#XCFW,R0
+	MOV	2(SP),R1
+	CALL	X11G16
+	MOV	(SP),R2
+	MOV	R0,XCFOWD(R2)
+	MOV	4(SP),R0
+	ADD	#XCFH,R0
+	MOV	2(SP),R1
+	CALL	X11G16
+	MOV	(SP),R2
+	MOV	R0,XCFOHG(R2)
+	MOV	4(SP),R0
+	ADD	#XCFBOR,R0
+	MOV	2(SP),R1
+	CALL	X11G16
+	MOV	(SP),R2
+	MOV	R0,XCFBDR(R2)
+	MOV	4(SP),R0
+	MOVB	XCFOVR(R0),R1
+	BIC	#XBYTCL,R1
+	MOV	(SP),R2
+	MOV	R1,XCFOOV(R2)
+	MOV	(SP),R0
+	MOV	#20.,R1
+	ADD	#6.,SP
+	RTS	PC
+
+	.END

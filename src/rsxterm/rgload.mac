@@ -1,0 +1,256 @@
+; rgload.mac -- ReGIS loadable characters: the L command (manual chapter 8)
+;
+;   L(A1) L(A2) L(A3)	which set the following loads go to
+;   L(A'name')		name it, up to 10 characters
+;   L"c"hh,hh,...	the cell of call letter c: up to 10 rows of 8 pixels,
+;			top row first, two hex digits a row (one: 0x)
+;
+; A set is 96 cells of 10 bytes in two VM pages (48 cells each), allocated by
+; GLYSVC.  This overlay shares addresses with the VM overlay, so it only asks
+; for pages (GLYREQ): the root allocates them after the byte in hand.  Cells
+; are read and written through the VMLIB routines, which are in the root.
+;
+; While L is the command in force REGBDY sends every byte here first.
+; State (cleared per ReGIS sequence): LDSET the set (0 stands for 1), LDQ the
+; open quote, LDDEP the bracket depth, LDOPT nonzero after A, LDCH the call
+; letter being loaded (its index + 1), LDROW the row, LDNIB nonzero after a
+; row's first digit.
+; A sub-overlay: it may call the core only.
+
+	.TITLE	RGLOAD
+	.SBTTL	RSXTERM ReGIS loadable characters
+	.IDENT	/V0.01/
+	.LIBRARY	/LB:[1,1]BQTMAC/
+	.INCLUDE	/rgdef.mac/
+
+	.PSECT	VTCOD,I,RO
+
+; In:  R0 = a byte of the L command, as received.
+; Out: C set if it was used; C clear (R0 kept) if it ends the command.
+;      R1-R5 changed.
+	.ENABL	LSB
+REGLOD::
+	TST	RGAT			; an @ sequence passes through
+	BNE	90$
+	TST	LDQ
+	BEQ	30$
+	JSR	PC,LDSTR		; inside quotes
+	BR	80$
+30$:	CMP	R0,#'"
+	BEQ	35$
+	CMP	R0,#47			; apostrophe
+	BNE	40$
+35$:	MOV	R0,LDQ
+	CLR	LDCH
+	TST	LDDEP
+	BNE	37$
+	JSR	PC,LDREQ		; a cell: the set needs its pages
+	BR	80$
+37$:	JSR	PC,LDNMO		; a name: start it empty
+	CLRB	GLYNM(R1)
+	BR	80$
+40$:	CMP	R0,#'(
+	BNE	45$
+	INC	LDDEP
+	BR	80$
+45$:	CMP	R0,#')
+	BNE	50$
+	TST	LDDEP
+	BEQ	90$
+	DEC	LDDEP
+	CLR	LDOPT
+	BR	80$
+50$:	TST	LDDEP
+	BEQ	60$
+	CMP	R0,#'A			; an option: A, then 1 to 3
+	BEQ	52$
+	CMP	R0,#141
+	BNE	54$
+52$:	MOV	#1,LDOPT
+	BR	80$
+54$:	TST	LDOPT
+	BEQ	80$
+	MOV	R0,R1
+	SUB	#'0,R1
+	BLE	80$
+	CMP	R1,#3
+	BHI	80$
+	MOV	R1,LDSET
+	CLR	LDCH
+	JSR	PC,LDREQ
+	BR	80$
+60$:	TST	LDCH			; hex rows follow a call letter only
+	BEQ	90$
+	CMP	R0,#',
+	BEQ	70$
+	CMP	R0,#40
+	BEQ	70$
+	JSR	PC,LDHEX		; R1 = the digit's value
+	BCS	90$
+	CMP	LDROW,#10.
+	BHIS	80$
+	MOV	R1,-(SP)
+	JSR	PC,LDCEL
+	MOV	(SP)+,R3
+	BCS	80$
+	ADD	LDROW,R0
+	TST	LDNIB
+	BNE	65$
+	MOVB	R3,(R0)			; one digit so far: 0x
+	INC	LDNIB
+	BR	67$
+65$:	MOVB	(R0),R4			; the second: x0 + y
+	ASH	#4,R4
+	BIS	R3,R4
+	MOVB	R4,(R0)
+	CLR	LDNIB
+	INC	LDROW
+67$:	JSR	PC,LDPUT
+	BR	80$
+70$:	TST	LDNIB			; a separator ends a one digit row
+	BEQ	80$
+	CLR	LDNIB
+	INC	LDROW
+80$:	SEC
+	RTS	PC
+90$:	CLR	LDQ			; the command is over
+	CLR	LDDEP
+	CLR	LDOPT
+	CLR	LDCH
+	CLR	LDNIB
+	CLC
+	RTS	PC
+
+; A byte of a quoted string: the closing quote, a character of the set's name
+; (inside brackets), or the call letter of the cell that follows.
+	.ENABL	LSB
+LDSTR:
+	CMP	R0,LDQ
+	BNE	10$
+	CLR	LDQ
+	RTS	PC
+10$:	TST	LDDEP
+	BEQ	20$
+	JMP	LDNAM
+20$:	TST	LDCH			; only the first character is the
+	BNE	90$			; call letter
+	MOV	R0,R1
+	SUB	#37,R1			; its index + 1: a space is 1
+	BLE	90$
+	CMP	R1,#96.
+	BHI	90$
+	MOV	R1,LDCH
+	CLR	LDROW
+	CLR	LDNIB
+	JSR	PC,LDCEL		; a fresh cell is blank
+	BCS	90$
+	CLR	(R0)+
+	CLR	(R0)+
+	CLR	(R0)+
+	CLR	(R0)+
+	CLR	(R0)+
+	JSR	PC,LDPUT
+90$:	RTS	PC
+
+; R0 = a character -> R1 = its value as a hex digit; C set if it is none.
+	.ENABL	LSB
+LDHEX:
+	MOV	R0,R1
+	CMP	R1,#'0
+	BLO	90$
+	CMP	R1,#'9
+	BLOS	20$
+	BIC	#40,R1			; either case
+	CMP	R1,#'A
+	BLO	90$
+	CMP	R1,#'F
+	BHI	90$
+	SUB	#7,R1
+20$:	SUB	#'0,R1
+	CLC
+	RTS	PC
+90$:	SEC
+	RTS	PC
+
+; R2 = the set being loaded, 0 to 2.
+	.ENABL	LSB
+LDSNO:
+	MOV	LDSET,R2
+	BEQ	90$
+	DEC	R2
+90$:	RTS	PC
+
+; Ask for the set's pages if it has none.  R1, R2 changed.
+	.ENABL	LSB
+LDREQ:
+	JSR	PC,LDSNO
+	MOV	R2,R1
+	ASH	#2,R1
+	TST	GLYH(R1)
+	BNE	90$
+	MOV	#1,R1
+	ASH	R2,R1
+	BIS	R1,GLYREQ
+90$:	RTS	PC
+
+; R1 = the offset of the set's name in GLYNM (12 bytes each).  R2 changed.
+	.ENABL	LSB
+LDNMO:
+	JSR	PC,LDSNO
+	MOV	R2,R1
+	ASH	#2,R1
+	ASL	R2
+	ASH	#2,R2
+	ADD	R2,R1
+	RTS	PC
+
+; Append the character R0 to the set's name, up to 10.
+	.ENABL	LSB
+LDNAM:
+	JSR	PC,LDNMO
+	MOVB	GLYNM(R1),R2
+	CMP	R2,#10.
+	BHIS	90$
+	INCB	GLYNM(R1)
+	ADD	R1,R2
+	MOVB	R0,GLYNM+1(R2)
+90$:	RTS	PC
+
+; Lock the page of the call letter's cell.  Out: R0 = the cell's address,
+; LDVAD = the page's handle for LDPUT; C set if the set has no pages.
+; R1-R3 changed.
+	.ENABL	LSB
+LDCEL:
+	JSR	PC,LDSNO
+	ASH	#2,R2
+	MOV	LDCH,R1
+	DEC	R1
+	CMP	R1,#48.
+	BLO	10$
+	SUB	#48.,R1
+	ADD	#2,R2
+10$:	MOV	GLYH(R2),R2
+	BEQ	90$
+	MOV	R2,LDVAD
+	MUL	#10.,R1			; R1 = the low word
+	MOV	R1,-(SP)
+	MOV	R2,R1
+	CALL	$CVLOK
+	BCS	85$
+	ADD	(SP)+,R0
+	CLC
+	RTS	PC
+85$:	TST	(SP)+
+90$:	SEC
+	RTS	PC
+
+; The cell locked by LDCEL was written: mark the page and release it.
+	.ENABL	LSB
+LDPUT:
+	MOV	LDVAD,R1
+	CALL	$WRMPG
+	MOV	LDVAD,R1
+	CALL	$UNLPG
+	RTS	PC
+
+	.END

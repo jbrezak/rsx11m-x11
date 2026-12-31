@@ -1,0 +1,457 @@
+; dblini.mac -- start-up half of the double-size lines (rtdbl.mac): derive the
+; wide and tall font names from the regular font's XLFD, open them and make their
+; GCs. It runs once from RSXTERM's start-up, in a segment of its own, to keep
+; the VT overlay small. DBLMSK stays 0 when the fonts cannot be opened.
+
+	.TITLE	RSXTERM double-size font setup
+	.IDENT	/V0.01/
+	.LIBRARY	/LB:[1,1]BQTMAC/
+	.LIBRARY	/SY:[X11]X11.MLB/
+	.MCALL	XWN$
+	XWN$
+	SCRSTR	= 80.
+	CELSIZ	= 2
+	ROWBYT	= SCRSTR*CELSIZ
+	HISTROWS= 460.
+	DRDIRT	= 1
+	DRBLNK	= 2
+	SCRMAX	= SCRSTR*45.
+	XGCMASK	= ^X400C
+	XOPOPF	= 45.
+	XOPLFN	= 49.			; ListFonts
+	DBLBLD	= 2			; DBLNAM mode bits: bold,
+	DBLWLD	= 4			; any resolution (bit 0: tall)
+
+	.PSECT	VTCOD,I,RO
+
+; Open the wide and tall fonts and make their GCs (indices 6 to 13, the low two
+; bits of GC - 6 being the cell's inverse and bold bits).  The font IDs are
+; indices 14 and 15 (wide, tall) and, for the bold faces DBLFN found, 22 and
+; 23; a bold GC takes the regular font when there is none.  Called once after
+; MAKEGC.  DBLMSK is set only if the regular pair opens.
+	.ENABL	LSB
+DBLINI::
+	JSR	PC,MKTXW
+	CLR	DBLMSK
+	CLR	-(SP)			; 0, 1 regular wide, tall; 2, 3 bold
+10$:
+	MOV	(SP),R0
+	CMP	R0,#2
+	BLO	12$
+	MOVB	DBLBF-2(R0),R0		; how DBLFN found this bold face
+	BIC	#^C377,R0
+	BEQ	25$			; not at all
+12$:
+	JSR	PC,DBLNAM
+	BCC	14$
+	JMP	80$
+14$:	MOV	R1,FPRM+8.
+	MOV	#RUNCHR,FPRM+4.
+	MOV	(SP),R2			; the ID index: 14, 15, 22, 23
+	CMP	R2,#2
+	BLO	16$
+	ADD	#6.,R2
+16$:	ADD	#14.,R2
+	MOV	GCL,R0
+	MOV	GCH,R1
+	ADD	R2,R0
+	ADC	R1
+	MOV	R0,FPRM
+	MOV	R1,FPRM+2.
+	JSR	PC,DBLOPF		; OpenFont only: a QueryFont reply of an
+	BCC	25$			; ISO10646 font is over 140 KB, too much for
+	JMP	80$			; the target's pool, so the sizes are trusted
+25$:
+	INC	(SP)
+	CMP	(SP),#4
+	BLO	10$
+	CLR	(SP)			; GC number 0 to 7
+30$:
+	MOV	GCL,R0
+	MOV	GCH,R1
+	ADD	#6.,R0
+	ADC	R1
+	ADD	(SP),R0
+	ADC	R1
+	MOV	R0,GPRM
+	MOV	R1,GPRM+2.
+	MOV	WINL,GPRM+4.
+	MOV	WINH,GPRM+6.
+	MOV	#XGCMASK,GPRM+8.
+	CLR	GPRM+10.
+	MOV	#GCVAL,GPRM+12.
+	MOV	#3,GPRM+14.
+	MOV	#BLACKL,R2
+	MOV	#WHITEL,R3
+	BIT	#1,(SP)
+	BEQ	40$
+	MOV	#WHITEL,R2
+	MOV	#BLACKL,R3
+40$:
+	MOV	(R2)+,GCVAL
+	MOV	(R2),GCVAL+2.
+	MOV	(R3)+,GCVAL+4.
+	MOV	(R3),GCVAL+6.
+	MOV	(SP),R4
+	ASR	R4
+	ASR	R4			; R4 = 0 wide, 1 tall
+	BIT	#2,(SP)			; a bold cell's GC?
+	BEQ	45$
+	TSTB	DBLBF(R4)		; and a bold face for it
+	BEQ	45$
+	ADD	#8.,R4			; ID 22 or 23
+45$:
+	ADD	#14.,R4
+	MOV	GCL,R0
+	MOV	GCH,R1
+	ADD	R4,R0
+	ADC	R1
+	MOV	R0,GCVAL+8.
+	MOV	R1,GCVAL+10.
+	CALL	SENDGC
+	BCC	47$
+	JMP	80$
+47$:	INC	(SP)
+	CMP	(SP),#8.
+	BHIS	50$
+	JMP	30$
+50$:
+	MOV	#VPLNM,DBLMSK
+80$:
+	TST	(SP)+
+	RTS	PC
+
+; Derive the wide (R0 bit 0 clear) or tall (set) font name from the regular
+; font's XLFD.  With DBLBLD the weight (field 3) becomes "bold", as xterm does
+; for bold text on such rows; with DBLWLD the resolutions (fields 9 and 10)
+; become "*", its second try.  Otherwise, from the regular font's
+; XLFD, as xterm does: in the dash-separated fields 7 pixel size, 8 point size,
+; 9 horizontal resolution and 12 average width (tenths of a pixel), the tall
+; font doubles 7 and 8, the wide one doubles 9, and both double 12 (a scalable
+; font, with 0 there, gets ten times the original pixel size). The name is built
+; in RUNCHR; R1 is its length. C set if the name is not an XLFD or too long.
+	.ENABL	LSB
+DBLNAM:
+	MOV	R0,-(SP)		; 2(SP): the mode
+	CLR	-(SP)			; (SP): the original pixel size
+	MOV	FNTPTR,R3
+	MOV	R3,R4
+	ADD	FNTLEN,R4
+	MOV	#RUNCHR,R5
+	CLR	R2
+10$:
+	CMP	R3,R4
+	BHIS	70$
+	CMP	R5,#RUNCHR+SCRSTR-8.
+	BHIS	85$
+	MOVB	(R3)+,R0
+	MOVB	R0,(R5)+
+	CMPB	R0,#'-
+	BNE	10$
+	INC	R2
+	CMP	R2,#3			; the weight
+	BNE	11$
+	BIT	#DBLBLD,2(SP)
+	BEQ	10$
+	MOVB	#'b,(R5)+
+	MOVB	#'o,(R5)+
+	MOVB	#'l,(R5)+
+	MOVB	#'d,(R5)+
+	BR	13$
+11$:	CMP	R2,#9.			; the resolutions
+	BLO	17$
+	CMP	R2,#10.
+	BHI	17$
+	BIT	#DBLWLD,2(SP)
+	BEQ	17$
+	MOVB	#'*,(R5)+
+13$:	CMP	R3,R4			; drop the field replaced
+	BHIS	70$
+	CMPB	(R3),#'-
+	BEQ	10$
+	INC	R3
+	BR	13$
+17$:	CMP	R2,#7
+	BEQ	20$
+	CMP	R2,#8.
+	BEQ	20$
+	CMP	R2,#9.
+	BEQ	20$
+	CMP	R2,#12.
+	BNE	10$
+20$:
+	JSR	PC,DBLPAR
+	BCS	10$
+	CMP	R2,#12.
+	BEQ	50$
+	CMP	R2,#9.
+	BEQ	40$
+	CMP	R2,#7
+	BNE	30$
+	MOV	R1,(SP)
+30$:	BIT	#1,2(SP)		; fields 7 and 8: the tall font doubles them
+	BEQ	60$
+	ASL	R1
+	BR	60$
+40$:	BIT	#1,2(SP)		; field 9: the wide font doubles the resolution
+	BNE	60$
+	ASL	R1
+	BR	60$
+50$:	TST	R1			; field 12: both double the width
+	BNE	55$
+	MOV	(SP),R1
+	MUL	#10.,R1
+	BR	60$
+55$:	ASL	R1
+60$:
+	JSR	PC,DBLPUT
+	BR	10$
+70$:
+	SUB	#RUNCHR,R5
+	MOV	R5,R1
+	CMP	R2,#14.
+	BLO	85$			; fewer than 14 fields: not an XLFD
+	CLC
+	BR	90$
+85$:	SEC
+90$:
+	MOV	(SP)+,R0		; MOV keeps carry
+	MOV	(SP)+,R0
+	RTS	PC
+
+; The decimal number at (R3), R1 = its value and R3 past it. C set if none.
+	.ENABL	LSB
+DBLPAR:
+	CLR	R1
+	MOVB	(R3),R0
+	SUB	#'0,R0
+	BLO	80$
+	CMP	R0,#9.
+	BHI	80$
+10$:
+	MUL	#10.,R1
+	ADD	R0,R1
+	INC	R3
+	MOVB	(R3),R0
+	SUB	#'0,R0
+	BLO	20$
+	CMP	R0,#9.
+	BLOS	10$
+20$:
+	CLC
+	RTS	PC
+80$:
+	SEC
+	RTS	PC
+
+; Append the decimal digits of R1 at (R5)+. R2 is kept.
+	.ENABL	LSB
+DBLPUT:
+	MOV	R2,-(SP)
+	CLR	R2
+10$:
+	CLR	R0
+	DIV	#10.,R0
+	ADD	#'0,R1
+	MOV	R1,-(SP)
+	INC	R2
+	MOV	R0,R1
+	BNE	10$
+20$:
+	MOV	(SP)+,R0
+	MOVB	R0,(R5)+
+	SOB	R2,20$
+	MOV	(SP)+,R2
+	RTS	PC
+
+; Keep a copy of the font name (FNTPTR, FNTLEN, already lower-cased) in FNTBUF,
+; whose storage lasts, for DBLNAM: the resource storage it points to is reused.
+; Then find the bold faces for double-size rows as xterm does: the regular
+; font's name with weight bold, then the same at any resolution, else none
+; (DBLBF: the DBLNAM mode that exists, or 0).  Called once before OPENF, and
+; before there is a window, so no events mix with the replies.
+	.ENABL	LSB
+DBLFN::
+	MOV	FNTPTR,R0
+	MOV	FNTLEN,R3
+	MOV	#FNTBUF,R2
+	CMP	R3,#SCRSTR-8.
+	BLOS	10$
+	MOV	#SCRSTR-8.,R3
+10$:	MOV	R3,FNTLEN
+	MOV	R2,FNTPTR
+	TST	R3
+	BEQ	90$
+	MOV	R3,R4
+20$:	MOVB	(R0)+,(R2)+
+	SOB	R4,20$
+	CLR	-(SP)			; 0 wide, 1 tall
+30$:	MOV	(SP),R0
+	BIS	#DBLBLD,R0
+	JSR	PC,DBLTRY
+	BCC	40$
+	MOV	(SP),R0
+	BIS	#DBLBLD!DBLWLD,R0
+	JSR	PC,DBLTRY
+	BCC	40$
+	CLR	R0
+40$:	MOV	(SP),R1
+	MOVB	R0,DBLBF(R1)
+	INC	(SP)
+	CMP	(SP),#2
+	BLO	30$
+	TST	(SP)+
+90$:	RTS	PC
+
+; In: R0 = a DBLNAM mode.  Out: C clear and R0 kept if the server has a font of
+; that name.  Uses R1-R5.
+	.ENABL	LSB
+DBLTRY:
+	MOV	R0,-(SP)
+	JSR	PC,DBLNAM
+	BCS	90$
+	JSR	PC,DBLLST
+90$:	MOV	(SP)+,R0		; MOV keeps carry
+	RTS	PC
+
+; ListFonts, one name at most, for the pattern in RUNCHR (length R1), and its
+; reply.  C clear if it names a font.  Uses R0-R4.
+	.ENABL	LSB
+DBLLST:
+	MOV	#OUTBUF,R2
+	MOVB	#XOPLFN,(R2)+
+	CLRB	(R2)+
+	MOV	R1,R3
+	ADD	#3,R3
+	BIC	#3,R3			; the pattern padded to a word pair
+	MOV	R3,R4
+	ASR	R4
+	ASR	R4
+	ADD	#2,R4			; request length in four-byte units
+	MOV	R4,(R2)+
+	MOV	#1,(R2)+		; max-names
+	MOV	R1,(R2)+
+	MOV	#RUNCHR,R0
+10$:	MOVB	(R0)+,(R2)+
+	SOB	R1,10$
+	MOV	R3,R1
+	ADD	#8.,R1			; the request's bytes
+	MOV	#OUTBUF,R0
+	MOV	R0,R4
+	ADD	R1,R4
+20$:	CMP	R2,R4			; zero the pad bytes
+	BHIS	30$
+	CLRB	(R2)+
+	BR	20$
+30$:	CALL	SENDREQ
+	BCS	80$
+40$:	MOV	#REPLY,R0
+	MOV	#32.,R1
+	CALL	READX
+	BCS	80$
+	CMPB	REPLY,#1
+	BHI	40$			; an event: not ours
+	BLO	80$			; an error
+	MOV	REPLY+4.,R1		; the names, in four-byte units
+	BEQ	50$
+	CMP	R1,#100.		; one name cannot be longer
+	BHI	80$
+	ASL	R1
+	ASL	R1
+	MOV	#OUTBUF,R0
+	CALL	READX
+	BCS	80$
+50$:	TST	REPLY+8.		; how many names
+	BEQ	80$
+	CLC
+	RTS	PC
+80$:	SEC
+	RTS	PC
+
+; OpenFont of the name in RUNCHR (length FPRM+8) with the font ID in FPRM, built
+; by hand: XFONT is in the setup overlay, out of this segment's reach. C set if
+; the request cannot be sent.
+	.ENABL	LSB
+DBLOPF:
+	MOV	#OUTBUF,R2
+	MOVB	#XOPOPF,(R2)+
+	CLRB	(R2)+
+	MOV	FPRM+8.,R3
+	ADD	#3,R3
+	BIC	#3,R3			; the name padded to a word pair
+	MOV	R3,R4
+	ASR	R4
+	ASR	R4
+	ADD	#3,R4			; request length in four-byte units
+	MOV	R4,(R2)+
+	MOV	FPRM,(R2)+		; the font ID, low word first
+	MOV	FPRM+2.,(R2)+
+	MOV	FPRM+8.,(R2)+
+	CLR	(R2)+
+	MOV	#RUNCHR,R0
+	MOV	FPRM+8.,R1
+	BEQ	20$
+10$:	MOVB	(R0)+,(R2)+
+	SOB	R1,10$
+20$:	MOV	#OUTBUF,R0
+	ADD	#12.,R3
+	MOV	R3,R1
+	MOV	R0,R4
+	ADD	R1,R4
+30$:	CMP	R2,R4			; zero the pad bytes
+	BHIS	40$
+	CLRB	(R2)+
+	BR	30$
+40$:	JMP	SENDREQ
+; The text window: a child of the top-level window, BARH down from its top and
+; the rest of its size, with the terminal's background and events. WINL
+; becomes the child; the top-level window's ID goes to TOPL. Called first in
+; DBLINI, before anything draws.
+	.ENABL	LSB
+MKTXW::
+	MOV	#26.,R0			; its ID, set aside by ALLOCGC
+	CALL	GCRES
+	SUB	#40.,SP
+	MOV	R0,(SP)
+	MOV	R1,2(SP)
+	MOV	WINL,4(SP)		; its parent
+	MOV	WINH,6(SP)
+	CLR	8.(SP)
+	MOV	BARH,10.(SP)
+	MOV	XWD+XWDW,12.(SP)
+	MOV	XWD+XWDH,R0
+	SUB	BARH,R0
+	MOV	R0,14.(SP)
+	CLR	16.(SP)			; no border
+	MOV	#1,18.(SP)		; InputOutput
+	CLR	20.(SP)			; the parent's visual
+	CLR	22.(SP)
+	MOV	#^X0802,24.(SP)		; background pixel and event mask
+	CLR	26.(SP)
+	MOV	SP,R0
+	ADD	#32.,R0
+	MOV	R0,28.(SP)
+	MOV	#2,30.(SP)
+	MOV	WHITEL,32.(SP)
+	MOV	WHITEH,34.(SP)
+	MOV	XWD+XWDEMK,36.(SP)	; the frame's events, but not its structure
+	CLR	38.(SP)
+	MOV	#OUTBUF,R0
+	MOV	SP,R1
+	CLR	R2
+	CALL	XCRWIN
+	CALL	SENDREQ
+	MOV	(SP),RPRM		; MapWindow
+	MOV	2(SP),RPRM+2.
+	MOV	WINL,TOPL
+	MOV	WINH,TOPH
+	MOV	(SP),WINL
+	MOV	2(SP),WINH
+	ADD	#40.,SP
+	MOV	#OUTBUF,R0
+	MOV	#RPRM,R1
+	CLR	R2
+	CALL	XMAPW
+	JMP	SENDREQ
+
+	.END

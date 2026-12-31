@@ -1,0 +1,80 @@
+; xgccb.mac -- X11GCC, a graphics context for a named color: AllocNamedColor, a new GC id, CreateGC with
+; the pixel as foreground.  A task-side driver (it calls the caller's write and read routines); the pure
+; halves XALCLR, XPIXRP, XIDALC and XCRGC come from X11RES, so this costs nothing there.
+;
+; X11GCC: R0=parameter block, R1=I/O pair (write entry at 0, read entry at 2, as for X11PIX).
+;   Block, decimal byte offsets:
+;     00 colormap long          04 drawable long (the window)
+;     08 font long              12 background pixel long
+;     16 color name pointer    18 color name byte count (1..127)
+;     20 resource ID block pointer (as for XIDALC: base long, mask long, next word)
+;     24 pixel long, set        28 GC id long, set
+;   The GC has foreground = the color's pixel, background and font as given. Returns R0:R1=the GC id
+;   and C clear; C set when a transfer failed, the server refused the color or the IDs ran out.
+;   The reply to the color request must be the next packet (the caller has taken the events that
+;   arrived with the window). Uses 64 bytes of stack. Clobbers R1-R5.
+
+	.TITLE	XGCCB GC for a named color
+	.IDENT	/V0.01/
+	.PSECT	XCODE,I,RO
+
+GPBLK	= 60.			; stack slots above the 60 byte work area
+GPIO	= 62.
+GREQ	= 28.			; the CreateGC request in the work area
+
+	.ENABL	LSB
+X11GCC::
+	MOV	R1,-(SP)
+	MOV	R0,-(SP)
+	SUB	#60.,SP
+	MOV	R0,R4
+	MOV	16.(R4),R2
+	MOV	18.(R4),R3
+	CALL	X11PIX			; the colormap long is at the start of the block
+	BCS	80$
+	MOV	GPBLK(SP),R4
+	MOV	R0,24.(R4)
+	MOV	R1,26.(R4)
+	MOV	20.(R4),R0
+	CALL	XIDALC
+	BCS	80$
+	MOV	GPBLK(SP),R4
+	MOV	R0,28.(R4)
+	MOV	R1,30.(R4)
+	MOV	R0,(SP)			; the CreateGC parameters: id, drawable, mask, values
+	MOV	R1,2(SP)
+	MOV	4.(R4),4(SP)
+	MOV	6.(R4),6(SP)
+	MOV	#14,8.(SP)		; GCForeground (4) + GCBackground (8) + GCFont (040000)
+	BIS	#40000,8.(SP)
+	CLR	10.(SP)
+	MOV	SP,R3
+	ADD	#16.,R3
+	MOV	R3,12.(SP)
+	MOV	#3,14.(SP)
+	MOV	24.(R4),16.(SP)
+	MOV	26.(R4),18.(SP)
+	MOV	12.(R4),20.(SP)
+	MOV	14.(R4),22.(SP)
+	MOV	8.(R4),24.(SP)
+	MOV	10.(R4),26.(SP)
+	MOV	SP,R1
+	MOV	SP,R0
+	ADD	#GREQ,R0
+	CLR	R2
+	CALL	XCRGC
+	MOV	GPIO(SP),R2
+	CALL	@0(R2)
+	BCS	80$
+	MOV	GPBLK(SP),R4
+	MOV	28.(R4),R0
+	MOV	30.(R4),R1
+	ADD	#64.,SP
+	CLC
+	RTS	PC
+80$:
+	ADD	#64.,SP
+	SEC
+	RTS	PC
+
+	.END

@@ -1,0 +1,286 @@
+; XWGTST.MAC -- Self-checking test of the message dialog layout (XWGLAY).
+; Prints "XWGTST: PASS" or one line per failed check. The font is faked:
+; every character is 7 pixels wide, a line is 16 high.
+; Drawing and events need an X server (test/xwlib/xwmgtst).
+
+	.TITLE	XWMSG test
+	.IDENT	/V0.01/
+	.LIBRARY	/LB:[1,1]BQTMAC/
+	.LIBRARY	/SY:[X11]X11.MLB/
+	.MCALL	XWG$
+	.MCALL	.MSG, EXIT$S
+	XWG$
+
+; CK actual,expected,number: compare two operands.
+	.MACRO	CK	ACT,EXP,N
+	MOV	ACT,R0
+	MOV	EXP,R1
+	MOV	#N'.,R2
+	JSR	PC,CHK
+	.ENDM
+
+; CKC number,flag: the carry from the last call must equal flag (1 set).
+	.MACRO	CKC	N,FLAG
+	JSR	PC,CSET
+	MOV	#FLAG,R1
+	MOV	#N'.,R2
+	JSR	PC,CHK
+	.ENDM
+
+	.PSECT	TSTDAT,D,RW
+DLG:	.BLKB	XG.SIZ
+FAILS:	.WORD	0
+TNUM:	.WORD	0
+GOT:	.WORD	0
+WANT:	.WORD	0
+M1:	.ASCII	/Cannot open file/
+M1L	= .-M1
+M2:	.ASCII	/Line one/<12>/Longer second line/
+M2L	= .-M2
+M3:	.ASCII	/A/<12>/B/<12>/C/
+M3L	= .-M3
+M4:	.ASCII	/Done/
+M4L	= .-M4
+M5:	.ASCII	/A/<12>
+M5L	= .-M5
+M6:	.ASCII	/A/<12><12>/B/
+M6L	= .-M6
+	.EVEN
+
+	.PSECT	TSTCOD,I,RO
+; R0 = actual, R1 = expected, R2 = check number.
+	.ENABL	LSB
+CHK:
+	CMP	R0,R1
+	BEQ	90$
+	MOV	R2,TNUM
+	MOV	R0,GOT
+	MOV	R1,WANT
+	INC	FAILS
+	.MSG	<"XWGTST: check %P got %P want %P">,<TNUM,GOT,WANT>
+90$:
+	RTS	PC
+
+; Return R0 = 1 if the carry is set, else 0, without changing it.
+	.ENABL	LSB
+CSET:
+	MOV	#0,R0
+	BCC	90$
+	INC	R0
+90$:
+	RTS	PC
+
+; The fake width routine: R2 = 7 * R1. Clobbers nothing it should not.
+	.ENABL	LSB
+TWID:
+	MOV	R1,R2
+	ASL	R2
+	ASL	R2
+	ASL	R2
+	SUB	R1,R2
+	RTS	PC
+
+; Fill the block: R0 = kind, R1 = buttons, R2 = message, R3 = length.
+; Font: line 16, ascent 12, widest label 28, character 7; no default.
+	.ENABL	LSB
+SETUP:
+	MOV	R0,DLG+XG.KND
+	MOV	R1,DLG+XG.FLG
+	MOV	R2,DLG+XG.MSG
+	MOV	R3,DLG+XG.MLN
+	MOV	#TWID,DLG+XG.WFN
+	MOV	#16.,DLG+XG.LH
+	MOV	#12.,DLG+XG.ASC
+	MOV	#28.,DLG+XG.BTW
+	MOV	#7,DLG+XG.CHW
+	CLR	DLG+XG.DEF
+	RTS	PC
+
+	.ENABL	LSB
+START:
+; 1. error, OK and Help, one line of 16 characters (112 wide)
+	MOV	#XGERR,R0
+	MOV	#XGBOK!XGBHLP,R1
+	MOV	#M1,R2
+	MOV	#M1L,R3
+	JSR	PC,SETUP
+	MOV	#DLG,R0
+	JSR	PC,XWGLAY
+	CKC	1,0
+	CK	DLG+XG.LNS,#1,2
+	CK	DLG+XG.MW,#112.,3
+	CK	DLG+XG.MH,#16.,4
+	CK	DLG+XG.SX,#10.,5
+	CK	DLG+XG.SY,#10.,6
+	CK	DLG+XG.MX,#52.,7
+	CK	DLG+XG.MY,#10.,8
+	CK	DLG+XG.SPY,#52.,9
+	CK	DLG+XG.BY,#64.,10
+	CK	DLG+XG.BW,#62.,11
+	CK	DLG+XG.BHT,#26.,12
+	CK	DLG+XG.H,#100.,13
+	CK	DLG+XG.W,#174.,14
+	CK	DLG+XG.XOK,#20.,15
+	CK	DLG+XG.XCN,#0,16
+	CK	DLG+XG.XHP,#92.,17
+	CK	DLG+XG.DEF,#XGBOK,18
+; 2. warning, three buttons, two lines (126 wide): the buttons set the width
+	MOV	#XGWRN,R0
+	MOV	#XGBOK!XGBCAN!XGBHLP,R1
+	MOV	#M2,R2
+	MOV	#M2L,R3
+	JSR	PC,SETUP
+	MOV	#DLG,R0
+	JSR	PC,XWGLAY
+	CKC	19,0
+	CK	DLG+XG.LNS,#2,20
+	CK	DLG+XG.MW,#126.,21
+	CK	DLG+XG.MH,#32.,22
+	CK	DLG+XG.SPY,#52.,23
+	CK	DLG+XG.W,#226.,24
+	CK	DLG+XG.XOK,#10.,25
+	CK	DLG+XG.XCN,#82.,26
+	CK	DLG+XG.XHP,#154.,27
+	CK	DLG+XG.DEF,#XGBCAN,28
+; 3. three lines (48 high) are taller than the symbol
+	MOV	#XGINF,R0
+	MOV	#XGBOK,R1
+	MOV	#M3,R2
+	MOV	#M3L,R3
+	JSR	PC,SETUP
+	MOV	#DLG,R0
+	JSR	PC,XWGLAY
+	CK	DLG+XG.LNS,#3,29
+	CK	DLG+XG.MH,#48.,30
+	CK	DLG+XG.SPY,#68.,31
+	CK	DLG+XG.BY,#80.,32
+	CK	DLG+XG.H,#116.,33
+; 4. information with OK only: a short message, the button row sets the width
+	MOV	#XGINF,R0
+	MOV	#XGBOK,R1
+	MOV	#M4,R2
+	MOV	#M4L,R3
+	JSR	PC,SETUP
+	MOV	#DLG,R0
+	JSR	PC,XWGLAY
+	CK	DLG+XG.MW,#28.,34
+	CK	DLG+XG.W,#90.,35
+	CK	DLG+XG.XOK,#14.,36
+	CK	DLG+XG.XCN,#0,37
+	CK	DLG+XG.XHP,#0,38
+	CK	DLG+XG.DEF,#XGBOK,39
+; 5. a final LF adds no line; an empty line in the middle counts
+	MOV	#XGINF,R0
+	MOV	#XGBOK,R1
+	MOV	#M5,R2
+	MOV	#M5L,R3
+	JSR	PC,SETUP
+	MOV	#DLG,R0
+	JSR	PC,XWGLAY
+	CK	DLG+XG.LNS,#1,40
+	MOV	#XGINF,R0
+	MOV	#XGBOK,R1
+	MOV	#M6,R2
+	MOV	#M6L,R3
+	JSR	PC,SETUP
+	MOV	#DLG,R0
+	JSR	PC,XWGLAY
+	CK	DLG+XG.LNS,#3,41
+	CK	DLG+XG.MW,#7,42
+; 6. a wide label widens every button: 60 + 20
+	MOV	#XGERR,R0
+	MOV	#XGBOK!XGBCAN,R1
+	MOV	#M4,R2
+	MOV	#M4L,R3
+	JSR	PC,SETUP
+	MOV	#60.,DLG+XG.BTW
+	MOV	#DLG,R0
+	JSR	PC,XWGLAY
+	CK	DLG+XG.BW,#80.,43
+; 7. the default: a caller's choice that is present is kept, one that is
+;    not present is replaced, a warning without Cancel defaults to OK, and
+;    Help alone is its own default
+	MOV	#XGINF,R0
+	MOV	#XGBOK!XGBCAN,R1
+	MOV	#M4,R2
+	MOV	#M4L,R3
+	JSR	PC,SETUP
+	MOV	#XGBCAN,DLG+XG.DEF
+	MOV	#DLG,R0
+	JSR	PC,XWGLAY
+	CK	DLG+XG.DEF,#XGBCAN,44
+	MOV	#XGBHLP,DLG+XG.DEF
+	MOV	#DLG,R0
+	JSR	PC,XWGLAY
+	CK	DLG+XG.DEF,#XGBOK,45
+	MOV	#XGWRN,R0
+	MOV	#XGBOK!XGBHLP,R1
+	MOV	#M4,R2
+	MOV	#M4L,R3
+	JSR	PC,SETUP
+	MOV	#DLG,R0
+	JSR	PC,XWGLAY
+	CK	DLG+XG.DEF,#XGBOK,46
+	MOV	#XGERR,R0
+	MOV	#XGBHLP,R1
+	MOV	#M4,R2
+	MOV	#M4L,R3
+	JSR	PC,SETUP
+	MOV	#DLG,R0
+	JSR	PC,XWGLAY
+	CK	DLG+XG.DEF,#XGBHLP,47
+; 8. bad input sets carry and changes nothing
+	MOV	#3,R0
+	MOV	#XGBOK,R1
+	MOV	#M4,R2
+	MOV	#M4L,R3
+	JSR	PC,SETUP
+	CLR	DLG+XG.W
+	MOV	#DLG,R0
+	JSR	PC,XWGLAY
+	CKC	48,1
+	CK	DLG+XG.W,#0,49
+	MOV	#XGINF,R0
+	CLR	R1
+	MOV	#M4,R2
+	MOV	#M4L,R3
+	JSR	PC,SETUP
+	MOV	#DLG,R0
+	JSR	PC,XWGLAY
+	CKC	50,1
+; 9. registers are preserved
+	MOV	#XGINF,R0
+	MOV	#XGBOK,R1
+	MOV	#M4,R2
+	MOV	#M4L,R3
+	JSR	PC,SETUP
+	MOV	#11111,R1
+	MOV	#22222,R2
+	MOV	#33333,R3
+	MOV	#4444,R4
+	MOV	#5555,R5
+	MOV	#DLG,R0
+	JSR	PC,XWGLAY
+	CMP	R1,#11111
+	BNE	70$
+	CMP	R2,#22222
+	BNE	70$
+	CMP	R3,#33333
+	BNE	70$
+	CMP	R4,#4444
+	BNE	70$
+	CMP	R5,#5555
+	BEQ	71$
+70$:
+	INC	FAILS
+	.MSG	<"XWGTST: registers not preserved">
+71$:
+	TST	FAILS
+	BNE	80$
+	.MSG	<"XWGTST: PASS">
+	EXIT$S
+80$:
+	.MSG	<"XWGTST: FAIL %P">,<FAILS>
+	EXIT$S
+
+	.END	START

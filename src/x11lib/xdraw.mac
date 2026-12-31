@@ -1,0 +1,337 @@
+; X11 drawing encoders. R0=buffer, R1=native parameters, R2=byte order.
+; Return R0=buffer and R1=wire length. Buffers may be unaligned.
+	.TITLE	XDRAW drawing request encoders
+	.IDENT	/V0.02/
+	.LIBRARY	/SY:[X11]X11.MLB/
+	.MCALL	X11OP$
+	X11OP$
+	.PSECT	XCODE,I,RO
+
+; PolyFillRectangle and PolyRectangle share the same request layout.
+; Parameters are drawable, GC, rectangle pointer, and rectangle count.
+	.ENABL	LSB
+XPFREC::
+	MOV	#XOPPFR,R3
+	BR	XRECT
+
+; ConfigureWindow for the width and height only (value mask 12).
+; Parameters: 00 window long, 04 width, 06 height (native words).
+	.ENABL	LSB
+XCFGW::
+	MOV	R0,-(SP)
+	MOV	R2,-(SP)
+	MOV	R1,R5
+	MOV	R2,R4
+	MOV	#XOPCFG,R1
+	CLR	R2
+	MOV	#5,R3
+	CALL	X11RQ
+	MOV	(SP),R2
+	MOV	R5,R4
+	MOV	#1,R5
+	CALL	XDWIDS
+	MOV	#12.,R1			; value mask: width and height
+	CALL	X11P16
+	CLR	R1			; pad
+	CALL	X11P16
+	MOV	(R4),R1			; width as a CARD32
+	CALL	X11P16
+	CLR	R1
+	CALL	X11P16
+	MOV	2(R4),R1		; height
+	CALL	X11P16
+	CLR	R1
+	CALL	X11P16
+	JMP	XDWRET
+
+; FillPoly (opcode 69), shape Complex and coordinate mode Origin.
+; Parameters: 00 drawable long, 04 GC long, 08 pointer to native INT16
+; (x,y) pairs, 10 point count (a polygon closes itself).
+	.ENABL	LSB
+XPFPLY::
+	MOV	R0,-(SP)
+	MOV	R2,-(SP)
+	MOV	R1,R5
+	MOV	R2,R4
+	MOV	#XOPFPL,R1
+	MOV	10.(R5),R3
+	ADD	#4,R3
+	CLR	R2
+	CALL	X11RQ
+	MOV	(SP),R2
+	MOV	R5,R4
+	MOV	#2,R5
+	CALL	XDWIDS
+	CLR	R1
+	CALL	X11P16
+	CLR	R1
+	CALL	X11P16
+	MOV	2(R4),R5
+	MOV	(R4),R4
+	ASL	R5
+	CALL	XDWWDS
+	JMP	XDWRET
+
+	.ENABL	LSB
+XPYREC::
+	MOV	#XOPPRC,R3
+
+; Encode a rectangle request with opcode R3.
+	.ENABL	LSB
+XRECT:
+	MOV	R0,-(SP)
+	MOV	R2,-(SP)
+	MOV	R1,R5
+	MOV	R2,R4
+	MOV	R3,R1
+	MOV	10.(R5),R3
+	ASL	R3
+	ADD	#3.,R3
+	CLR	R2
+	CALL	X11RQ
+	MOV	(SP),R2
+	MOV	R5,R4
+	MOV	#2,R5
+	CALL	XDWIDS
+	MOV	2(R4),R5
+	MOV	(R4),R4
+	ASL	R5
+	ASL	R5
+	CALL	XDWWDS
+	JMP	XDWRET
+
+; SetClipRectangles. Parameters are GC, origin, rectangle pointer and count.
+	.ENABL	LSB
+XCLPR::
+	MOV	R0,-(SP)
+	MOV	R2,-(SP)
+	MOV	R1,R5
+	MOV	R2,R4
+	MOV	10.(R5),R3
+	ASL	R3
+	ADD	#3.,R3
+	MOV	#XOPSCR,R1
+	CLR	R2
+	CALL	X11RQ
+	MOV	(SP),R2
+	MOV	R5,R4
+	MOV	#1,R5
+	CALL	XDWIDS
+	MOV	#2,R5
+	CALL	XDWWDS
+	MOV	2(R4),R5
+	MOV	(R4),R4
+	ASL	R5
+	ASL	R5
+	CALL	XDWWDS
+	JMP	XDWRET
+
+; CopyArea. Parameters are source, destination, GC, source X/Y,
+; destination X/Y, width and height.
+	.ENABL	LSB
+XCPYAR::
+	MOV	R0,-(SP)
+	MOV	R2,-(SP)
+	MOV	R1,R5
+	MOV	R2,R4
+	MOV	#XOPCPA,R1
+	CLR	R2
+	MOV	#7.,R3
+	CALL	X11RQ
+	MOV	(SP),R2
+	MOV	R5,R4
+	MOV	#3,R5
+	CALL	XDWIDS
+	MOV	#6,R5
+	CALL	XDWWDS
+	JMP	XDWRET
+
+; CreatePixmap. Parameters (words): pixmap ID low/high, drawable low/high,
+; width, height and depth.
+	.ENABL	LSB
+XCRPXM::
+	MOV	R0,-(SP)
+	MOV	R2,-(SP)
+	MOV	R1,R5
+	MOV	R2,R4
+	MOV	12.(R5),R2
+	MOV	#XOPCPM,R1
+	MOV	#4,R3
+	CALL	X11RQ
+	MOV	(SP),R2
+	MOV	R5,R4
+	MOV	#2,R5
+	CALL	XDWIDS
+	MOV	#2,R5
+	CALL	XDWWDS
+	JMP	XDWRET
+
+; PutImage header (24 bytes). Parameters (words): drawable low/high, GC
+; low/high, width, height, destination X, destination Y, format (0 bitmap,
+; 2 ZPixmap), depth and the data byte count (a multiple of four). The image
+; data follows the header on the wire and is not copied here.
+	.ENABL	LSB
+XPUTIM::
+	MOV	R0,-(SP)
+	MOV	R2,-(SP)
+	MOV	R1,R5
+	MOV	R2,R4
+	MOV	20.(R5),R3
+	ASR	R3
+	ASR	R3
+	ADD	#6,R3
+	MOV	16.(R5),R2
+	MOV	#XOPPIM,R1
+	CALL	X11RQ
+	MOV	(SP),R2
+	MOV	R5,R4
+	MOV	#2,R5
+	CALL	XDWIDS
+	MOV	#4,R5
+	CALL	XDWWDS
+	CLRB	(R0)+
+	MOVB	2(R4),(R0)+
+	CLRB	(R0)+
+	CLRB	(R0)+
+	JMP	XDWRET
+
+; ImageText8. Parameters are drawable, GC, X, Y, byte count, and
+; text pointer. The string is padded to a four-byte request boundary.
+	.ENABL	LSB
+XIMTXT::
+	MOV	R0,-(SP)
+	MOV	R2,-(SP)
+	MOV	R1,R5
+	MOV	R2,R4
+	MOV	12.(R5),R2
+	MOV	R2,R3
+	ADD	#3.,R3
+	ASR	R3
+	ASR	R3
+	ADD	#4.,R3
+	MOV	#XOPIT8,R1
+	CALL	X11RQ
+	MOV	(SP),R2
+	MOV	R5,R4
+	MOV	#2,R5
+	CALL	XDWIDS
+	MOV	#2,R5
+	CALL	XDWWDS
+	MOV	(R4)+,R5
+	MOV	(R4),R4
+	MOV	R5,R3
+	NEG	R3
+	BIC	#^C3,R3
+	TST	R5
+	BEQ	20$
+10$:
+	MOVB	(R4)+,(R0)+
+	SOB	R5,10$
+20$:
+	TST	R3
+	BEQ	90$
+30$:
+	CLRB	(R0)+
+	SOB	R3,30$
+90$:
+	BR	XDWRET
+
+; ImageText16. Parameters as XIMTXT, but the count is characters and the text
+; is two bytes per character, high byte first (CHAR2B). It builds the 8-bit
+; request for twice the count and then changes the opcode and the detail byte.
+	.ENABL	LSB
+XIMT16::
+	MOV	R1,-(SP)
+	MOV	12.(R1),-(SP)		; characters
+	ASL	12.(R1)
+	CALL	XIMTXT			; returns R0 = request, R1 = its length
+	MOV	(SP)+,R2
+	MOV	(SP)+,R3
+	MOV	R2,12.(R3)		; restore the count
+	MOVB	#XOPIT16,(R0)
+	MOVB	R2,1(R0)
+	RTS	PC
+
+; PolyText8. Parameters match XIMTXT; glyphs draw without a background.
+	.ENABL	LSB
+XPTX8::
+	MOV	R0,-(SP)
+	MOV	R2,-(SP)
+	MOV	R1,R5
+	MOV	R2,R4
+	MOV	12.(R5),R2
+	ADD	#5.,R2
+	ASR	R2
+	ASR	R2
+	ADD	#4.,R2
+	MOV	R2,R3
+	MOV	(SP),R2
+	MOV	#XOPPT8,R1
+	CALL	X11RQ
+	MOV	(SP),R2
+	MOV	R5,R4
+	MOV	#2,R5
+	CALL	XDWIDS
+	MOV	#2,R5
+	CALL	XDWWDS
+	MOV	(R4)+,R5
+	MOV	R5,R3
+	ADD	#2,R3
+	BIC	#^C3,R3
+	NEG	R3
+	BIC	#^C3,R3
+	MOV	(R4),R4
+	MOVB	R5,(R0)+
+	CLRB	(R0)+
+	TST	R5
+	BEQ	20$
+10$:
+	MOVB	(R4)+,(R0)+
+	SOB	R5,10$
+20$:
+	TST	R3
+	BEQ	40$
+30$:
+	CLRB	(R0)+
+	SOB	R3,30$
+40$:
+	BR	XDWRET
+
+; Write R5 native CARD32s at R4 to R0, using byte order R2.
+	.ENABL	LSB
+XDWIDS:
+10$:
+	MOV	R2,R3
+	MOV	R2,-(SP)
+	MOV	(R4)+,R1
+	MOV	(R4)+,R2
+	MOV	R4,-(SP)
+	CALL	X11P32
+	MOV	(SP)+,R4
+	MOV	(SP)+,R2
+	SOB	R5,10$
+90$:
+	RTS	PC
+
+; Write R5 native words at R4 to R0, using byte order R2.
+	.ENABL	LSB
+XDWWDS:
+	TST	R5
+	BEQ	90$
+10$:
+	MOV	(R4)+,R1
+	CALL	X11P16
+	SOB	R5,10$
+90$:
+	RTS	PC
+
+; Restore the buffer and derive the encoded byte count.
+	.ENABL	LSB
+XDWRET:
+	TST	(SP)+
+	MOV	R0,R1
+	MOV	(SP)+,R0
+	SUB	R0,R1
+	RTS	PC
+
+	.END

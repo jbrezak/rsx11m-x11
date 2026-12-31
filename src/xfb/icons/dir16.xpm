@@ -1,0 +1,27 @@
+/* XPM */
+static char *dir16_xpm[] = {
+"16 16 7 1",
+"  c None",
+". c #000000",
+"M c #B89040",
+"c c #F2ECD6",
+"h c #F8E8A8",
+"m c #E8C870",
+"w c #FFFFFF",
+"                ",
+"                ",
+" ......         ",
+" .MMMM.         ",
+" .MMMMMMMMMMMM. ",
+" .wwwwwwwwwwww. ",
+" .............. ",
+" .hhhhhhhhhhhh. ",
+" .mmm......mmm. ",
+" .mmm.cccc.mmm. ",
+" .mmm.cccc.mmm. ",
+" .mmm......mmm. ",
+" .MMMMMMMMMMMM. ",
+" .............. ",
+"                ",
+"                "
+};

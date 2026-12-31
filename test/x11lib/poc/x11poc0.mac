@@ -1,0 +1,3 @@
+; X11POC0.MAC -- X11POCT for the library at supervisor APR 0.
+APR0 = 1
+	.INCLUDE	/X11POCP.MAC/

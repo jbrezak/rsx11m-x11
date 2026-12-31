@@ -1,0 +1,7 @@
+; X11POCV.ODL -- the overlay callback PoC: callbacks in two sibling overlays.
+	.ROOT	POVRT-POVLIB-*(POVA,POVB)
+POVRT:	.FCTR	X11POCV
+POVA:	.FCTR	X11POVA
+POVB:	.FCTR	X11POVB
+POVLIB:	.FCTR	LB:[1,1]SYSLIB.OLB/LB-LB:[1,1]BQTLIB.OLB/LB
+	.END

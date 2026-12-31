@@ -1,0 +1,44 @@
+;======================================================================
+; VMEMDEF.MAC - reusable VMLIB handle allocator public definitions
+;======================================================================
+
+VM.USZ  == 60.                  ; 64-byte-class payload; WP.* contract
+VM.HSZ  == 4.                   ; private prefix bytes
+VM.SSZ  == 64.                  ; complete slot bytes
+VM.NSL  == 8.                   ; slots per 512-byte VMLIB arena
+VM.U128 == 124.                 ; 128-byte-class payload
+VM.S128 == 128.                 ; complete 128-byte-class slot
+VM.N128 == 4.                   ; 128-byte slots per 512-byte arena
+VM.UPG  == 480.                 ; page-class payload: one slot per 512-byte
+                                ; arena, sized for three 160-byte terminal rows
+
+VI.INI  == 000001               ; VINIT completed
+VE.NIN  == 1                    ; not initialized/already initialized
+VE.SIZ  == 2                    ; unsupported size
+VE.BAD  == 3                    ; foreign or corrupt handle
+VE.DBL  == 4                    ; duplicate free
+
+; VMSTAT caller buffer.  Counters are low word, then high word.
+        .ASECT
+. = 0
+VMS.FLG: .BLKW   1              ; VI.* plus VS.* integrity flags
+VMS.ARE: .BLKW   1              ; 64-byte-class 512-byte arenas
+VMS.A12: .BLKW   1              ; 128-byte-class 512-byte arenas
+VMS.FRE: .BLKW   1              ; recorded 64-byte-class free slots
+VMS.F12: .BLKW   1              ; recorded 128-byte-class free slots
+VMS.LIV: .BLKW   1              ; live allocations
+VMS.HIW: .BLKW   1              ; maximum simultaneous live allocations
+VMS.ALC: .BLKW   2              ; successful VALLOC calls
+VMS.RLS: .BLKW   2              ; successful VFREE calls
+VMS.ERR: .BLKW   1              ; inconsistencies found by this VMSTAT walk
+VMS.APG: .BLKW   1              ; page-class 512-byte arenas
+VMS.FPG: .BLKW   1              ; recorded page-class free slots
+VMS.END:
+VMS.SIZ == VMS.END
+
+VS.L64  == 000002               ; malformed/cyclic 64-byte free list
+VS.C64  == 000004               ; 64-byte count-conservation mismatch
+VS.L12  == 000010               ; malformed/cyclic 128-byte free list
+VS.C12  == 000020               ; 128-byte count-conservation mismatch
+VS.LPG  == 000040               ; malformed page-class free list
+VS.CPG  == 000100               ; page-class count-conservation mismatch

@@ -1,0 +1,481 @@
+; rtx11.mac -- X11 transport, keyboard input, and synchronization.
+
+; Resolve the endpoint, connect TCP, and read the X11 setup reply.
+; Carry set reports connection, setup, or framing failure.
+	.ENABL	LSB
+CONNECT:
+	TLON$S	,,,#DPYNAM,#DPNML,#DPYBUF,#64.,#DPYLEN
+	BCS	3$			; STAGE 10: not set
+	MOV	#15.,STAGE		; set, but not yet proved usable
+	CMP	DPYLEN,#64.		; TLON$ gives the untruncated length
+	BLOS	5$
+3$:	JMP	70$			; 70$ is out of branch range here
+5$:
+	MOV	#DPYBUF,R0
+	MOV	DPYLEN,R1
+	MOV	#ENDPT,R2
+	CALL	X11END
+	BCS	70$
+10$:
+	MOV	#20.,STAGE
+	QIOW$S	#IO.CEP,#TCPLUN,#TCPEFN,,#IOSB
+	TSTB	IOSB
+	BMI	70$
+	; Keep binary reads blocking until their requested byte count.
+	QIOW$S	#IO.CON,#TCPLUN,#TCPEFN,,#IOSB,,<#ENDPT,#PU.TXP!PU.KAF,#0>
+	TSTB	IOSB
+	BMI	70$
+	QIOW$S	#IO.WLB,#TCPLUN,#TCPEFN,,#IOSB,,<#SETUP,#12.>
+	TSTB	IOSB
+	BMI	70$
+	MOV	#REPLY,R0
+	MOV	#8.,R1
+	JSR	PC,READX
+	BCS	70$
+	CMPB	REPLY,#1
+	BNE	70$
+	MOV	#REPLY+6.,R0
+	CLR	R1
+	CALL	X11G16
+	CMP	R0,#16381.
+	BHI	70$
+	ASL	R0
+	ASL	R0
+	MOV	R0,SETLEN
+	MOV	R0,R1
+	CMP	R1,#REPLYL-8.
+	BLOS	20$
+	MOV	#REPLYL-8.,R1
+20$:	MOV	R1,SETKEP
+	ADD	#8.,SETKEP
+	SUB	R1,SETLEN
+	MOV	#REPLY+8.,R0
+	JSR	PC,READX
+	BCS	70$
+	MOV	SETLEN,R1
+	JMP	DRAINX
+70$:	SEC
+90$:	RTS	PC
+
+; Allocate the font IDs OPENF needs before the window exists: the regular
+; font, the fixed-alias retry, and the bold font. C set if the range fails.
+	.MACRO	ALLOC	DST
+	MOV	#XWD+XWDIDB,R0
+	CALL	XIDALC
+	BCS	90$
+	MOV	R0,DST
+	MOV	R1,DST+2
+	.ENDM
+	.ENABL	LSB
+ALLOCFN:
+	ALLOC	FONTL
+	ALLOC	FXFNTL
+	ALLOC	BFNTID
+	CLC
+90$:
+	RTS	PC
+
+; Reserve the IDs after the frame's GC ID (the other GCs, the two double-size
+; fonts at 14 and 15, the pen GC at 18, the two ReGIS pixmaps at 19 and 20,
+; the ReGIS font at 21, the bold double-size fonts at 22 and 23, and the
+; graphics input crosshair windows at 24 and 25).  GCRES
+; forms GC IDs as GCL plus an index, so they must be consecutive; C set if
+; they are not or the ID range is exhausted.
+	.ENABL	LSB
+ALLOCGC:
+	MOV	GCH,-(SP)
+	MOV	GCL,-(SP)
+	MOV	#32.,-(SP)		; (26: text window, 27-31: menus, 32: Set-Up)
+10$:
+	MOV	#XWD+XWDIDB,R0
+	CALL	XIDALC
+	BCS	80$
+	ADD	#1,2(SP)
+	ADC	4(SP)
+	CMP	R0,2(SP)
+	BNE	80$
+	CMP	R1,4(SP)
+	BNE	80$
+	DEC	(SP)
+	BNE	10$
+	ADD	#6.,SP
+	CLC
+	RTS	PC
+80$:
+	ADD	#6.,SP
+	SEC
+	RTS	PC
+
+; Echo printable KeyPress bytes, backspace, and Return into a bounded line.
+	.ENABL	LSB
+KEYIN:
+	CMP	R0,KEYMIN
+	BLO	5$
+	CMP	R0,KEYMAX
+	BLOS	7$
+5$:	CLC
+	RTS	PC
+7$:	MOV	R0,EVKEY
+	MOV	#REPLY+28.,R0
+	CLR	R1
+	CALL	X11G16
+	MOV	R0,EVSTATE
+	MOV	EVKEY,R1
+	BIT	#1,R0			; Shift: the shifted character, if any
+	BEQ	10$
+	TSTB	KEYMAP+KMN(R1)
+	BEQ	10$
+	ADD	#KMN,R1
+10$:	MOVB	KEYMAP(R1),R1		; (function key codes come out negative)
+	BEQ	5$			; a key with no code
+KEYGOOD:
+	CMP	R1,#5
+	BNE	KEYREG
+	BIT	#1,EVSTATE		; plain Insert is a key
+	BEQ	KEYREG
+	MOV	#REPLY+4.,R0
+	CLR	R1
+	CALL	X11G32
+	MOV	R0,SELTIM
+	MOV	R1,SELTIM+2.
+	CALL	SELPST
+	BR	90$
+KEYREG:
+	MOV	R1,-(SP)		; a key that reaches the PTY ends the selection;
+	CALL	SELCAN		; modifiers alone (no mapping) do not
+	MOV	(SP)+,R1
+	CMP	R1,#-96.		; codes 128 to 159
+	BLT	15$
+	BIC	#^C377,R1
+	CMP	R1,#5			; arrows, Insert
+	BLOS	15$
+	CMP	R1,#13.
+	BLO	16$
+	CMP	R1,#26.			; Return, the keypad
+	BHI	16$
+15$:	JMP	VPAROW
+16$:	BIT	#4,EVSTATE
+	BEQ	19$
+	CMP	R1,#'a
+	BLO	17$
+	BIC	#40,R1
+17$:	CMP	R1,#100
+	BLO	90$
+	CMP	R1,#137
+	BHI	90$
+	BIC	#^C37,R1
+19$:	JMP	PTKEY
+90$:
+	CLC
+50$:
+	RTS	PC
+
+; Replace the screen's default pixels only when a color switch is present.
+	.ENABL	LSB
+SETCOL:
+	MOV	FGLEN,R3
+	BEQ	10$
+	MOV	FGPTR,R2
+	MOV	#BLACKL,R4
+	CALL	GETCOL
+	BCC	10$
+	BIT	#10,CLIMSK
+	BNE	80$
+10$:
+	MOV	BGLEN,R3
+	BEQ	70$
+	MOV	BGPTR,R2
+	MOV	#WHITEL,R4
+	CALL	GETCOL
+	BCC	70$
+	BIT	#20,CLIMSK
+	BNE	80$
+70$:
+	CLC
+	BR	90$
+80$:
+	SEC
+90$:
+	RTS	PC
+
+; Allocate a pixel from the default colormap and store it at R4.
+; R2/R3 give the color text and length. Carry set reports failure.
+	.ENABL	LSB
+GETCOL::
+	MOV	R4,-(SP)
+	MOV	#CMAP,R0
+	MOV	#RESIO,R1
+	CALL	X11PIX
+	MOV	(SP)+,R4
+	BCS	90$
+	MOV	R0,(R4)+
+	MOV	R1,(R4)
+90$:
+	RTS	PC
+
+; Load a regular font and an optional compatible bold font. Use a
+; fresh XID for each retry so a rejected metric can leave its font open.
+	.ENABL	LSB
+OPENF:
+	MOV	FONTL,FPRM
+	MOV	FONTH,FPRM+2.
+	MOV	FNTPTR,FPRM+4.
+	MOV	FNTLEN,FPRM+8.
+	CALL	LOADF
+	BCS	90$
+	TST	R0
+	BNE	10$
+	MOV	FXFNTL,FPRM
+	MOV	FXFNTL+2,FPRM+2.
+	CALL	FIXFNT
+	BCS	90$
+	TST	R0
+	BEQ	80$
+10$:
+	MOV	FPRM,FONTL
+	MOV	FPRM+2.,FONTH
+	MOV	R0,CELLW
+	MOV	R1,CELLH
+	MOV	R2,ASCENT
+	MOV	FONTL,BFONTL
+	MOV	FONTH,BFONTH
+	MOV	#1,SYNBOLD
+	TST	BFNLEN
+	BEQ	70$
+	MOV	BFNTID,FPRM
+	MOV	BFNTID+2,FPRM+2.
+	MOV	BFNPTR,FPRM+4.
+	MOV	BFNLEN,FPRM+8.
+	CALL	LOADF
+	BCS	90$
+	CMP	R0,CELLW
+	BNE	70$
+	CMP	R1,CELLH
+	BNE	70$
+	CMP	R2,ASCENT
+	BNE	70$
+	MOV	FPRM,BFONTL
+	MOV	FPRM+2.,BFONTH
+	CLR	SYNBOLD
+70$:
+	CLC
+	BR	90$
+80$:
+	SEC
+90$:
+	RTS	PC
+
+; Retry the X server's fixed alias using the XID already in FPRM.
+	.ENABL	LSB
+FIXFNT:
+	MOV	#FXFONT,FPRM+4.
+	MOV	#FXFNLN,FPRM+8.
+	BR	LOADF
+
+; R0/R1/R2 = width/height/ascent for the font described by FPRM.
+; R0=0 means unusable font. Carry set means the stream is unusable.
+	.ENABL	LSB
+LOADF::
+	MOV	#OUTBUF,R0
+	MOV	#FPRM,R1
+	CLR	R2
+	CALL	XOPENF
+	CALL	SENDREQ
+	BCS	80$
+	MOV	#OUTBUF,R0
+	MOV	#FPRM,R1
+	CLR	R2
+	CALL	XQFNT
+	CALL	SENDREQ
+	BCS	80$
+10$:
+	MOV	#REPLY,R0
+	MOV	#32.,R1
+	CALL	READX
+	BCS	80$
+	CMPB	REPLY,#XEVREP
+	BEQ	20$
+	TSTB	REPLY
+	BNE	80$
+	CMPB	REPLY+10.,#XOPOPF
+	BEQ	10$
+	CMPB	REPLY+10.,#XOPQFN
+	BEQ	60$
+	BR	80$
+20$:
+	TST	REPLY+6.
+	BNE	80$
+	CMP	REPLY+4.,#7.
+	BLO	80$
+	MOV	#REPLY+32.,R0
+	MOV	#28.,R1
+	CALL	READX
+	BCS	80$
+	MOV	REPLY+4.,R1
+	SUB	#7.,R1
+	CALL	DRAINU
+	BCS	80$
+	MOV	REPLY+12.,R0
+	CMP	R0,REPLY+28.
+	BNE	60$
+	TST	R0
+	BLE	60$
+	MOV	REPLY+52.,R2
+	MOV	REPLY+54.,R1
+	ADD	R2,R1
+	BGT	70$
+60$:
+	CLR	R0
+70$:
+	CLC
+	BR	90$
+80$:
+	SEC
+90$:
+	RTS	PC
+
+; Consume R1 four-byte units (0 to 65535) without overwriting the reply fields
+; still in use. A QueryFont reply of an ISO10646-1 font is over 36000 units: a
+; table for every code from 0 to its last glyph. C set on a read failure.
+	.ENABL	LSB
+DRAINU:
+	MOV	R1,RXCOUNT
+10$:	MOV	RXCOUNT,R1
+	BEQ	30$
+	CMP	R1,#OUTLEN/4.
+	BLOS	20$
+	MOV	#OUTLEN/4.,R1
+20$:	SUB	R1,RXCOUNT
+	ASL	R1
+	ASL	R1
+	MOV	#OUTBUF,R0
+	JSR	PC,READX
+	BCC	10$
+	BR	90$
+30$:	CLC
+90$:	RTS	PC
+
+; Consume R1 bytes without overwriting the reply fields still in use.
+	.ENABL	LSB
+DRAINX:
+	MOV	R1,RXCOUNT
+10$:	MOV	RXCOUNT,R1
+	BEQ	30$
+	CMP	R1,#OUTLEN
+	BLOS	20$
+	MOV	#OUTLEN,R1
+20$:	SUB	R1,RXCOUNT
+	MOV	#OUTBUF,R0
+	JSR	PC,READX
+	BCC	10$
+	BR	90$
+30$:	CLC
+90$:	RTS	PC
+
+; R0=request buffer, R1=request length; require complete TCP writes.
+	.ENABL	LSB
+SENDREQ::
+	TST	TXDRAW
+	BNE	TXADD
+10$:
+
+; Write an exact byte count to the X socket.
+	.ENABL	LSB
+SENDX:
+	MOV	R1,RXUNITS
+	QIOW$S	#IO.WLB,#TCPLUN,#TCPEFN,,#IOSB,,<R0,R1>
+	TSTB	IOSB
+	BMI	10$
+	CMP	IOSB+2.,RXUNITS
+	BNE	10$
+	CLC
+	BR	90$
+10$:
+	SEC
+90$:
+	RTS	PC
+
+; Batch drawing requests in the unused end of REPLY. The async X read
+; owns only the first 32 bytes. Startup reads never overlap drawing.
+	.ENABL	LSB
+TXADD:
+	CMP	R1,#REPLYL-32.
+	BHI	80$
+	TST	R1
+	BEQ	70$
+	MOV	TXSIZE,R2
+	ADD	R1,R2
+	CMP	R2,#REPLYL-32.
+	BLOS	20$
+	MOV	R0,-(SP)
+	MOV	R1,-(SP)
+	JSR	PC,TXFLUS
+	MOV	(SP)+,R1
+	MOV	(SP)+,R0
+	BCS	80$
+20$:	MOV	#REPLY+32.,R2
+	ADD	TXSIZE,R2
+	ADD	R1,TXSIZE
+30$:	MOVB	(R0)+,(R2)+
+	SOB	R1,30$
+70$:	CLC
+	BR	90$
+80$:	SEC
+90$:	RTS	PC
+
+; Finish all requests queued by the current redraw.
+	.ENABL	LSB
+TXFLUS:
+	MOV	TXSIZE,R1
+	BEQ	90$
+	CLR	TXSIZE
+	MOV	#REPLY+32.,R0
+	BR	SENDX
+90$:	CLC
+	RTS	PC
+
+; Read exactly R1 bytes from the X stream into R0.  XRREAD preserves
+; R0-R5; C set if the connection failed.
+	.ENABL	LSB
+READX::
+	CALLR	XRREAD
+
+; Synchronize with GetInputFocus and drain preceding X events.
+; Carry set reports an X error or a failed read.
+	.ENABL	LSB
+SYNCX:
+	MOV	#OUTBUF,R0
+	CLR	R1
+	CALL	XGFOCS
+	JSR	PC,SENDREQ
+	BCS	40$
+10$:
+	MOV	#REPLY,R0
+	MOV	#32.,R1
+	JSR	PC,READX
+	BCS	40$
+	MOVB	REPLY,R0
+	BIC	#^C177,R0
+	CMP	R0,#XEVREP
+	BEQ	30$
+	CMP	R0,#XEVERR
+	BNE	10$
+20$:
+	MOVB	REPLY+1.,XERR
+	MOV	#REPLY+10.,R0
+	CLR	R1
+	CALL	X11G16
+	MOV	R0,XOP
+	MOV	#REPLY+2.,R0
+	CLR	R1
+	CALL	X11G16
+	MOV	R0,XSEQ
+	.MSG	<"RSXTERM: X error %D opcode %D sequence %D">,<XERR,XOP,XSEQ>
+	BR	40$
+30$:
+	CLC
+	BR	90$
+40$:
+	SEC
+90$:
+	RTS	PC

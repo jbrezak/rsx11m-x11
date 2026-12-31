@@ -1,0 +1,336 @@
+; XWCANV.MAC -- Icon grid layout, hit testing, selection and scrolling.
+;
+; The caller owns the descriptor (offsets from XWC$ in X11.MLB) and the item
+; records; this module only does geometry. Items are numbered 0..XC.CNT-1 and
+; fill the grid row by row, XC.COL to a row. XC.TOP is the first visible row.
+; The caller draws the visible items and the scrollbar (XWSCAL takes XC.VIS,
+; XC.TOT and XC.TOP). Reentrant, code only.
+;
+; XWCLAY  R0 = descriptor. Computes XC.COL, XC.VIS and XC.TOT from the viewport
+;         and cell size and clamps XC.TOP. C set if a cell dimension is zero.
+; XWCCEL  R0 = descriptor, R1 = item. Returns R0, R1 = cell left and top in
+;         window coordinates. C set if the item is not in the visible rows.
+; XWCHIT  R0 = descriptor, R1 = x, R2 = y. Returns R0 = item under the point.
+;         C set if there is none (or the descriptor has no layout). Clobbers R1.
+; XWCSEL  R0 = descriptor, R1 = item. Selects it and scrolls it into view.
+;         Returns R0 = XCFSEL and XCFSCR flags. C set if R1 is out of range.
+; XWCSCR  R0 = descriptor, R1 = signed row count. Scrolls, clamped. Returns
+;         R0 = 1 if XC.TOP changed, else 0.
+; XWCKEY  R0 = descriptor, R1 = XCK action (XCKLFT to XCKPGD). Moves the
+;         selection (the first key with no selection selects item 0); Page Up
+;         and Page Down move a whole screenful of items (XC.VIS rows). Returns
+;         R0 as for XWCSEL. A value that is not an action changes nothing and
+;         returns R0 = 0 with C clear. C set if there are no items. Clobbers R1.
+; XWCCEL, XWCHIT, XWCSEL and XWCKEY return C set if XWCLAY has not given the
+; descriptor a layout. XWCKEY with a selection at or past XC.CNT (the client
+; shortened the list) selects the last item, whatever the action.
+; Registers other than those returned or noted are preserved.
+
+	.TITLE	XWCANV Icon grid layout
+	.IDENT	/V0.01/
+	.LIBRARY	/SY:[X11]X11.MLB/
+	.MCALL	XWC$
+	XWC$
+	.PSECT	XWCODE,I,RO
+
+	.ENABL	LSB
+XWCLAY::
+	MOV	R5,-(SP)
+	MOV	R3,-(SP)
+	MOV	R2,-(SP)
+	MOV	R0,R5
+	TST	XC.CW(R5)
+	BEQ	80$
+	TST	XC.CH(R5)
+	BEQ	80$
+	CLR	R2
+	MOV	XC.W(R5),R3
+	DIV	XC.CW(R5),R2
+	BNE	10$
+	INC	R2
+10$:
+	MOV	R2,XC.COL(R5)
+	CLR	R2
+	MOV	XC.H(R5),R3
+	DIV	XC.CH(R5),R2
+	BNE	20$
+	INC	R2
+20$:
+	MOV	R2,XC.VIS(R5)
+	MOV	XC.CNT(R5),R3
+	ADD	XC.COL(R5),R3
+	DEC	R3
+	CLR	R2
+	DIV	XC.COL(R5),R2
+	MOV	R2,XC.TOT(R5)
+	SUB	XC.VIS(R5),R2
+	BGE	30$
+	CLR	R2
+30$:
+	CMP	XC.TOP(R5),R2
+	BLOS	40$
+	MOV	R2,XC.TOP(R5)
+40$:
+	CLC
+	BR	90$
+80$:
+	SEC
+90$:
+	MOV	(SP)+,R2
+	MOV	(SP)+,R3
+	MOV	(SP)+,R5
+	RTS	PC
+
+	.ENABL	LSB
+XWCCEL::
+	MOV	R5,-(SP)
+	MOV	R3,-(SP)
+	MOV	R2,-(SP)
+	MOV	R0,R5
+	TST	XC.COL(R5)		; no layout
+	BEQ	80$
+	CLR	R2
+	MOV	R1,R3
+	DIV	XC.COL(R5),R2
+	SUB	XC.TOP(R5),R2
+	BLT	80$
+	CMP	R2,XC.VIS(R5)
+	BHIS	80$
+	MOV	R3,-(SP)
+	MUL	XC.CH(R5),R2
+	ADD	XC.Y(R5),R3
+	MOV	R3,R1
+	MOV	(SP)+,R2
+	MUL	XC.CW(R5),R2
+	ADD	XC.X(R5),R3
+	MOV	R3,R0
+	CLC
+	BR	90$
+80$:
+	SEC
+90$:
+	MOV	(SP)+,R2
+	MOV	(SP)+,R3
+	MOV	(SP)+,R5
+	RTS	PC
+
+	.ENABL	LSB
+XWCHIT::
+	MOV	R5,-(SP)
+	MOV	R4,-(SP)
+	MOV	R3,-(SP)
+	MOV	R2,-(SP)
+	MOV	R0,R5
+	TST	XC.COL(R5)		; no layout, or a zero cell
+	BEQ	80$
+	TST	XC.CW(R5)
+	BEQ	80$
+	TST	XC.CH(R5)
+	BEQ	80$
+	MOV	R2,R0
+	SUB	XC.X(R5),R1
+	BLT	80$
+	CMP	R1,XC.W(R5)
+	BHIS	80$			; right of the viewport
+	SUB	XC.Y(R5),R0
+	BLT	80$
+	CLR	R2
+	MOV	R1,R3
+	DIV	XC.CW(R5),R2
+	CMP	R2,XC.COL(R5)
+	BHIS	80$
+	MOV	R2,R4
+	CLR	R2
+	MOV	R0,R3
+	DIV	XC.CH(R5),R2
+	CMP	R2,XC.VIS(R5)
+	BHIS	80$
+	ADD	XC.TOP(R5),R2
+	MUL	XC.COL(R5),R2
+	ADD	R4,R3
+	CMP	R3,XC.CNT(R5)
+	BHIS	80$
+	MOV	R3,R0
+	CLC
+	BR	90$
+80$:
+	SEC
+90$:
+	MOV	(SP)+,R2
+	MOV	(SP)+,R3
+	MOV	(SP)+,R4
+	MOV	(SP)+,R5
+	RTS	PC
+
+	.ENABL	LSB
+XWCSEL::
+	MOV	R5,-(SP)
+	MOV	R4,-(SP)
+	MOV	R3,-(SP)
+	MOV	R2,-(SP)
+	MOV	R0,R5
+	CLR	R4
+	CMP	R1,XC.CNT(R5)
+	BHIS	80$
+	TST	XC.COL(R5)		; no layout
+	BEQ	80$
+	CMP	R1,XC.SEL(R5)
+	BEQ	10$
+	MOV	R1,XC.SEL(R5)
+	BIS	#XCFSEL,R4
+10$:
+	CLR	R2
+	MOV	R1,R3
+	DIV	XC.COL(R5),R2
+	CMP	R2,XC.TOP(R5)
+	BHIS	20$
+	MOV	R2,XC.TOP(R5)
+	BIS	#XCFSCR,R4
+	BR	40$
+20$:
+	MOV	XC.TOP(R5),R3
+	ADD	XC.VIS(R5),R3
+	CMP	R2,R3
+	BLO	40$
+	SUB	XC.VIS(R5),R2
+	INC	R2
+	MOV	R2,XC.TOP(R5)
+	BIS	#XCFSCR,R4
+40$:
+	MOV	R4,R0
+	CLC
+	BR	90$
+80$:
+	SEC
+90$:
+	MOV	(SP)+,R2
+	MOV	(SP)+,R3
+	MOV	(SP)+,R4
+	MOV	(SP)+,R5
+	RTS	PC
+
+	.ENABL	LSB
+XWCSCR::
+	MOV	R5,-(SP)
+	MOV	R3,-(SP)
+	MOV	R2,-(SP)
+	MOV	R0,R5
+	MOV	XC.TOP(R5),R3
+	ADD	R1,R3
+	BGE	10$
+	CLR	R3
+10$:
+	MOV	XC.TOT(R5),R2
+	SUB	XC.VIS(R5),R2
+	BGE	20$
+	CLR	R2
+20$:
+	CMP	R3,R2
+	BLE	30$
+	MOV	R2,R3
+30$:
+	CLR	R0
+	CMP	R3,XC.TOP(R5)
+	BEQ	40$
+	INC	R0
+	MOV	R3,XC.TOP(R5)
+40$:
+	MOV	(SP)+,R2
+	MOV	(SP)+,R3
+	MOV	(SP)+,R5
+	RTS	PC
+
+	.ENABL	LSB
+XWCKEY::
+	MOV	R5,-(SP)
+	MOV	R4,-(SP)
+	MOV	R3,-(SP)
+	MOV	R2,-(SP)
+	MOV	R0,R5
+	MOV	R1,R4
+	TST	XC.CNT(R5)
+	BEQ	92$
+	TST	XC.COL(R5)		; no layout
+	BEQ	92$
+	CMP	R4,#XCKPGD
+	BHI	90$			; not an action: no change
+	MOV	XC.SEL(R5),R1
+	BGE	10$
+	CLR	R1
+	BR	60$
+10$:
+	CMP	R1,XC.CNT(R5)
+	BLO	12$
+	MOV	XC.CNT(R5),R1		; a stale selection: take the last item
+	DEC	R1
+	BR	60$
+12$:
+	CMP	R4,#XCKLFT
+	BNE	15$
+	DEC	R1
+	BR	50$
+15$:
+	CMP	R4,#XCKRGT
+	BNE	20$
+	INC	R1
+	BR	50$
+20$:
+	CMP	R4,#XCKUP
+	BNE	25$
+	CMP	R1,XC.COL(R5)
+	BLO	60$
+	SUB	XC.COL(R5),R1
+	BR	60$
+25$:
+	CMP	R4,#XCKDWN
+	BNE	30$
+	ADD	XC.COL(R5),R1
+	BR	50$
+30$:
+	CMP	R4,#XCKHOM
+	BNE	35$
+	CLR	R1
+	BR	60$
+35$:
+	CMP	R4,#XCKEND
+	BNE	40$
+	MOV	XC.CNT(R5),R1
+	DEC	R1
+	BR	60$
+40$:
+	MOV	XC.VIS(R5),R2
+	MUL	XC.COL(R5),R2
+	CMP	R4,#XCKPGU
+	BNE	45$
+	SUB	R3,R1
+	BR	50$
+45$:
+	ADD	R3,R1
+50$:
+	TST	R1
+	BGE	55$
+	CLR	R1
+55$:
+	CMP	R1,XC.CNT(R5)
+	BLO	60$
+	MOV	XC.CNT(R5),R1
+	DEC	R1
+60$:
+	MOV	R5,R0
+	JSR	PC,XWCSEL
+	CLC
+	BR	94$
+90$:
+	CLR	R0
+	CLC
+	BR	94$
+92$:
+	SEC
+94$:
+	MOV	(SP)+,R2
+	MOV	(SP)+,R3
+	MOV	(SP)+,R4
+	MOV	(SP)+,R5
+	RTS	PC
+
+	.END

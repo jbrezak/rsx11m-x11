@@ -1,0 +1,44 @@
+; rgdef.mac -- definitions shared by the ReGIS modules (RG*.MAC). Included by
+; each; it declares no storage and generates no code. The ReGIS state itself is
+; in the XBUF section (rtdata.mac).
+
+REGOFS	= 4.			; window pixel of ReGIS coordinate 0
+RGMXX	= 799.			; largest logical x
+RGMXY	= 479.			; largest logical y
+RGLIM	= 4095.			; positions are held to +-RGLIM; X clips them
+
+; GC functions and writing modes (RGWMD).
+GXCPY	= 3
+GXXOR	= 6
+RGSPST	= 8.			; lines drawn for one curve section
+RGWOVL	= 0			; overlay (and replace)
+RGWERA	= 1			; erase
+RGWCMP	= 2			; complement
+RGNWR	= 6			; words of write settings at RGWRT
+
+; Limits of the buffers in rtdata.mac.
+RGMMX	= 1536.			; bytes of macrograph storage (RGMAC)
+RGNMX	= 4			; macrographs calling macrographs
+RGTMX	= 80.			; bytes of T string sent at once (RGTXT)
+RGVMX	= 100.			; corners in a filled polygon (RGVTX)
+RGSMX	= 32.			; bytes of (B) stack: 8 positions (RGSTK)
+RGDMX	= 7			; deepest option group recorded (RGOPS)
+
+; The pen GC: its GC-index ID (ALLOCGC reserves 21), and the signature that
+; says the server has it (XBUF is not zeroed at load).
+REGGCI	= 18.
+REGFID	= 21.			; the text font's ID
+REGMG1	= 51107
+REGMG2	= 126670
+
+; From the terminal (rsxterm.mac) and core X.
+DRDIRT	= 1			; DRROWS bit: the row will be redrawn
+XOPFPM	= 54.			; FreePixmap
+XOPOFN	= 45.			; OpenFont
+XOPCFN	= 46.			; CloseFont
+XOPCLP	= 59.			; SetClipRectangles
+XOPARC	= 68.			; PolyArc
+XOPPLY	= 69.			; FillPoly
+XOPFAR	= 71.			; PolyFillArc
+XOPPTX	= 74.			; PolyText8
+XWDRDP	= 170.			; root depth, offset in the XWD block

@@ -1,0 +1,383 @@
+; XWSCTST.MAC -- Self-checking test of the XWSCROL scrollbar geometry.
+; Prints "XWSCTST: PASS" or one line per failed check. Checks 1-21 cover the
+; XWSCAL and XWSDRG parameter block, 22 onward the widget (XWSLAY, XWSHIT, XWSMOV,
+; XWSREL, XWSSTP; drawing needs an X server). The parameter block
+; offsets are decimal: 0 track, 2 visible, 4 total, 6 top, 8 minimum thumb
+; (in); 10 thumb, 12 thumb offset, 14 maximum top, 16 thumb travel (out).
+; XWSDRG: 0 pixel offset, 2 travel, 4 maximum top (in); 6 top (out).
+
+	.TITLE	XWSCROL test
+	.IDENT	/V0.01/
+	.LIBRARY	/LB:[1,1]BQTMAC/
+	.LIBRARY	/SY:[X11]X11.MLB/
+	.MCALL	XWS$
+	.MCALL	.MSG, EXIT$S
+	XWS$
+
+; CK actual,expected,number: compare two operands.
+	.MACRO	CK	ACT,EXP,N
+	MOV	ACT,R0
+	MOV	EXP,R1
+	MOV	#N'.,R2
+	JSR	PC,CHK
+	.ENDM
+
+	.PSECT	TSTDAT,D,RW
+BLK:	.BLKW	10.
+BAR:	.BLKB	XS.SIZ
+FAILS:	.WORD	0
+TNUM:	.WORD	0
+GOT:	.WORD	0
+WANT:	.WORD	0
+SAVE5:	.WORD	0
+SAVE:	.WORD	0
+
+	.PSECT	TSTCOD,I,RO
+; R0 = actual, R1 = expected, R2 = check number.
+	.ENABL	LSB
+CHK:
+	CMP	R0,R1
+	BEQ	90$
+	MOV	R2,TNUM
+	MOV	R0,GOT
+	MOV	R1,WANT
+	INC	FAILS
+	.MSG	<"XWSCTST: check %P got %P want %P">,<TNUM,GOT,WANT>
+90$:
+	RTS	PC
+
+; XWSCAL with track R1, visible R2, total R3, top R4, minimum thumb R5.
+	.ENABL	LSB
+SCAL:
+	MOV	R1,BLK
+	MOV	R2,BLK+2.
+	MOV	R3,BLK+4.
+	MOV	R4,BLK+6.
+	MOV	R5,BLK+8.
+	MOV	#BLK,R0
+	JSR	PC,XWSCAL
+	RTS	PC
+
+; Return R0 = 1 if the carry is set, else 0, without changing it.
+	.ENABL	LSB
+CSET:
+	MOV	#0,R0
+	BCC	90$
+	INC	R0
+90$:
+	RTS	PC
+
+; CKC number,flag: the carry from the last call must equal flag (1 set).
+	.MACRO	CKC	N,FLAG
+	JSR	PC,CSET
+	MOV	#FLAG,R1
+	MOV	#N'.,R2
+	JSR	PC,CHK
+	.ENDM
+
+; The bar: x 100, y 50, 14 wide, 300 high; 10 of 100 entries visible, top R4,
+; total R3. Defaults for the arrow height and minimum thumb. Then XWSLAY.
+	.ENABL	LSB
+SETBAR:
+	MOV	#100.,BAR+XS.X
+	MOV	#50.,BAR+XS.Y
+	MOV	#14.,BAR+XS.W
+	MOV	#300.,BAR+XS.H
+	CLR	BAR+XS.AH
+	CLR	BAR+XS.MIN
+	CLR	BAR+XS.DRG
+	CLR	BAR+XS.PRS
+	MOV	#10.,BAR+XS.VIS
+	MOV	R3,BAR+XS.TOT
+	MOV	R4,BAR+XS.TOP
+	MOV	#BAR,R0
+	JSR	PC,XWSLAY
+	RTS	PC
+
+; HIT x,y: XWSHIT on the bar; R0 = part on return, carry as XWSHIT leaves it.
+	.MACRO	HIT	X,Y
+	MOV	#BAR,R0
+	MOV	#X,R1
+	MOV	#Y,R2
+	JSR	PC,XWSHIT
+	.ENDM
+
+	.ENABL	LSB
+START:
+; track 200, 10 of 100 visible, top 0, minimum thumb 16
+	MOV	#200.,R1
+	MOV	#10.,R2
+	MOV	#100.,R3
+	CLR	R4
+	MOV	#16.,R5
+	JSR	PC,SCAL
+	CK	BLK+10.,#20.,1
+	CK	BLK+12.,#0,2
+	CK	BLK+14.,#90.,3
+	CK	BLK+16.,#180.,4
+; top 45 is half way: offset 90
+	MOV	#200.,R1
+	MOV	#10.,R2
+	MOV	#100.,R3
+	MOV	#45.,R4
+	MOV	#16.,R5
+	JSR	PC,SCAL
+	CK	BLK+12.,#90.,5
+; a top past the maximum is clamped: the thumb is at the end
+	MOV	#200.,R1
+	MOV	#10.,R2
+	MOV	#100.,R3
+	MOV	#500.,R4
+	MOV	#16.,R5
+	JSR	PC,SCAL
+	CK	BLK+12.,#180.,6
+; a thumb below the minimum is raised to it; travel shrinks to match
+	MOV	#200.,R1
+	MOV	#1,R2
+	MOV	#100.,R3
+	CLR	R4
+	MOV	#16.,R5
+	JSR	PC,SCAL
+	CK	BLK+10.,#16.,7
+	CK	BLK+16.,#184.,8
+; everything visible: the thumb fills the track, nothing to scroll
+	MOV	#200.,R1
+	MOV	#10.,R2
+	MOV	#10.,R3
+	MOV	#7,R4
+	MOV	#16.,R5
+	JSR	PC,SCAL
+	CK	BLK+10.,#200.,9
+	CK	BLK+12.,#0,10
+	CK	BLK+14.,#0,11
+	CK	BLK+16.,#0,12
+; fewer entries than the view shows is the same
+	MOV	#200.,R1
+	MOV	#10.,R2
+	MOV	#5,R3
+	CLR	R4
+	MOV	#16.,R5
+	JSR	PC,SCAL
+	CK	BLK+10.,#200.,13
+; a minimum thumb larger than the track is limited to the track
+	MOV	#200.,R1
+	MOV	#150.,R2
+	MOV	#160.,R3
+	CLR	R4
+	MOV	#250.,R5
+	JSR	PC,SCAL
+	CK	BLK+10.,#200.,14
+	CK	BLK+16.,#0,15
+; XWSCAL and XWSDRG preserve R5
+	MOV	#12345.,R5
+	MOV	#BLK,R0
+	JSR	PC,XWSCAL
+	MOV	R5,SAVE5
+	CK	SAVE5,#12345.,16
+	MOV	#12345.,R5
+	MOV	#BLK,R0
+	JSR	PC,XWSDRG
+	MOV	R5,SAVE5
+	CK	SAVE5,#12345.,17
+; XWSDRG: half the travel is half the maximum top
+	MOV	#90.,BLK
+	MOV	#180.,BLK+2.
+	MOV	#90.,BLK+4.
+	MOV	#BLK,R0
+	JSR	PC,XWSDRG
+	CK	BLK+6.,#45.,18
+; a negative offset gives the top
+	MOV	#-7,BLK
+	MOV	#BLK,R0
+	JSR	PC,XWSDRG
+	CK	BLK+6.,#0,19
+; an offset past the travel gives the maximum top
+	MOV	#500.,BLK
+	MOV	#BLK,R0
+	JSR	PC,XWSDRG
+	CK	BLK+6.,#90.,20
+; no travel gives the top
+	MOV	#40.,BLK
+	CLR	BLK+2.
+	MOV	#BLK,R0
+	JSR	PC,XWSDRG
+	CK	BLK+6.,#0,21
+; ---- the widget
+; layout: 300 high less two 14-pixel arrows is a 272-pixel track from y 64
+	MOV	#100.,R3
+	CLR	R4
+	JSR	PC,SETBAR
+	CK	BAR+XS.AH,#14.,22
+	CK	BAR+XS.MIN,#16.,23
+	CK	BAR+XS.TRK,#272.,24
+	CK	BAR+XS.TRY,#64.,25
+	CK	BAR+XS.TH,#27.,26
+	CK	BAR+XS.TOF,#0,27
+	CK	BAR+XS.MAX,#90.,28
+	CK	BAR+XS.TRV,#245.,29
+; top 45 puts the thumb half way: 245 * 45 / 90 = 122
+	MOV	#100.,R3
+	MOV	#45.,R4
+	JSR	PC,SETBAR
+	CK	BAR+XS.TOF,#122.,30
+; a press on the up arrow, the down arrow
+	MOV	#100.,R3
+	CLR	R4
+	JSR	PC,SETBAR
+	HIT	105.,55.
+	MOV	R0,SAVE
+	CKC	31,0
+	CK	SAVE,#XSPUP,32
+	CK	BAR+XS.PRS,#XSPUP,33
+	MOV	#BAR,R0
+	JSR	PC,XWSREL
+	CK	R0,#1,34
+	CK	BAR+XS.PRS,#0,35
+	MOV	#BAR,R0
+	JSR	PC,XWSREL
+	CK	R0,#0,36
+	HIT	105.,340.
+	CK	R0,#XSPDWN,37
+; thumb at the top: y 64 to 90. Below it the trough pages down; on it is a drag
+	HIT	105.,200.
+	CK	R0,#XSPPGD,38
+	HIT	105.,70.
+	CK	R0,#XSPTHM,39
+	CK	BAR+XS.DRG,#1,40
+	CK	BAR+XS.GRB,#6,41
+; thumb half way: y 186 to 212. Above it pages up, below it pages down
+	MOV	#100.,R3
+	MOV	#45.,R4
+	JSR	PC,SETBAR
+	HIT	105.,100.
+	CK	R0,#XSPPGU,42
+	HIT	105.,300.
+	CK	R0,#XSPPGD,43
+; outside the bar: left of it, above it, below it
+	HIT	50.,200.
+	MOV	R0,SAVE
+	CKC	44,1
+	CK	SAVE,#0,45
+	HIT	105.,40.
+	CKC	46,1
+	HIT	105.,360.
+	CKC	47,1
+; nothing to scroll: the trough does nothing
+	MOV	#10.,R3
+	CLR	R4
+	JSR	PC,SETBAR
+	HIT	105.,200.
+	MOV	R0,SAVE
+	CKC	48,0
+	CK	SAVE,#XSPNON,49
+; drag: no drag, then grab the thumb at y 70 and move to y 192
+	MOV	#100.,R3
+	CLR	R4
+	JSR	PC,SETBAR
+	MOV	#BAR,R0
+	MOV	#192.,R1
+	JSR	PC,XWSMOV
+	CKC	50,1
+	HIT	105.,70.
+	MOV	#BAR,R0
+	MOV	#192.,R1
+	JSR	PC,XWSMOV
+	MOV	R0,SAVE
+	CKC	51,0
+	CK	SAVE,#44.,52
+	CK	BAR+XS.TOP,#44.,53
+; a release ends the drag
+	MOV	#BAR,R0
+	JSR	PC,XWSREL
+	CK	R0,#1,54
+	CK	BAR+XS.DRG,#0,55
+; steps: arrows one, pages the visible count, the wheel three
+	MOV	#BAR,R0
+	MOV	#XSPUP,R1
+	JSR	PC,XWSSTP
+	CK	R0,#-1,56
+	MOV	#BAR,R0
+	MOV	#XSPDWN,R1
+	JSR	PC,XWSSTP
+	CK	R0,#1,57
+	MOV	#BAR,R0
+	MOV	#XSPPGU,R1
+	JSR	PC,XWSSTP
+	CK	R0,#-10.,58
+	MOV	#BAR,R0
+	MOV	#XSPPGD,R1
+	JSR	PC,XWSSTP
+	CK	R0,#10.,59
+	MOV	#BAR,R0
+	MOV	#XSPWUP,R1
+	JSR	PC,XWSSTP
+	CK	R0,#-3,60
+	MOV	#BAR,R0
+	MOV	#XSPWDN,R1
+	JSR	PC,XWSSTP
+	CK	R0,#3,61
+	MOV	#BAR,R0
+	MOV	#XSPTHM,R1
+	JSR	PC,XWSSTP
+	CK	R0,#0,62
+	MOV	#12345.,R5
+	MOV	#BAR,R0
+	MOV	#XSPUP,R1
+	JSR	PC,XWSSTP
+	MOV	R5,SAVE5
+	CK	SAVE5,#12345.,63
+; a horizontal bar: wider than high, 300 long from x 100, y 50 to 63
+	MOV	#100.,BAR+XS.X
+	MOV	#50.,BAR+XS.Y
+	MOV	#300.,BAR+XS.W
+	MOV	#14.,BAR+XS.H
+	CLR	BAR+XS.AH
+	CLR	BAR+XS.MIN
+	CLR	BAR+XS.DRG
+	CLR	BAR+XS.PRS
+	MOV	#10.,BAR+XS.VIS
+	MOV	#100.,BAR+XS.TOT
+	CLR	BAR+XS.TOP
+	MOV	#BAR,R0
+	JSR	PC,XWSLAY
+	CK	BAR+XS.TRK,#272.,64
+	CK	BAR+XS.TRY,#114.,65
+	CK	BAR+XS.TH,#27.,66
+	CK	BAR+XS.X,#100.,67
+	CK	BAR+XS.Y,#50.,68
+	CK	BAR+XS.W,#300.,69
+	CK	BAR+XS.H,#14.,70
+	HIT	105.,55.
+	CK	R0,#XSPUP,71
+	HIT	390.,55.
+	CK	R0,#XSPDWN,72
+	HIT	250.,55.
+	CK	R0,#XSPPGD,73
+	MOV	#250.,R1
+	MOV	#55.,R2
+	MOV	#BAR,R0
+	JSR	PC,XWSHIT
+	MOV	R1,SAVE
+	CK	SAVE,#250.,74		; the point is not changed
+	HIT	250.,200.
+	CKC	75,1
+	HIT	120.,55.
+	MOV	R0,SAVE
+	CKC	76,0
+	CK	SAVE,#XSPTHM,77
+	CK	BAR+XS.GRB,#6,78
+	CK	BAR+XS.X,#100.,79
+	CK	BAR+XS.H,#14.,80
+	MOV	#BAR,R0
+	MOV	#242.,R1		; the pointer x
+	JSR	PC,XWSMOV
+	CK	R0,#44.,81
+	TST	FAILS
+	BNE	80$
+	.MSG	<"XWSCTST: PASS">
+	EXIT$S
+80$:
+	.MSG	<"XWSCTST: FAIL %P">,<FAILS>
+	EXIT$S
+
+	.END	START

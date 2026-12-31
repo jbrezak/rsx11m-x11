@@ -1,0 +1,132 @@
+; XWBTN.MAC -- Motif push button: a bevel round a label (XWLABL).
+; Reentrant, code only. The caller owns the frame descriptor (XWN$), the Motif
+; block (XWB$, see XWMOT) and a button block (XWQ$): geometry, label and state.
+;
+; XWBTN  R0 = frame descriptor, R1 = Motif block, R2 = button block. Draws the
+;        button: the face with a raised bevel (sunken while XQPRS, nothing for a
+;        flat XQFLT button that is neither armed nor pressed), then the label
+;        centred in the box using XQ.TW and XQ.TY, in the frame's text GC (black on
+;        the face). A label longer than 255 characters is cut to 255 (the most
+;        ImageText8 takes). C set on failure. All registers are preserved.
+;        XQDEF draws the default button's sunken box 4 pixels outside the
+;        button. XQDIS draws the label in the GC at XQ.DGC (0: the frame's).
+;        If XQ.WFN is nonzero it is called to set XQ.TW: R0 = text, R1 =
+;        length, width returned in R2; it may clobber only R0, R1 and R3.
+; The hit test, arming and activation are XWBEVT's.
+;
+; The same block serves a borderless menu title (XQFLT, armed while its menu is
+; open) and a calculator key (a plain raised button, pressed for feedback).
+
+	.TITLE	XWBTN Motif push button
+	.IDENT	/V0.03/
+	.LIBRARY	/SY:[X11]X11.MLB/
+	.MCALL	XWB$, XWQ$
+	XWB$
+	XWQ$
+	.PSECT	XWCODE,I,RO
+
+; Stack: the box block for XWMBEV (12 bytes), then the descriptor, the Motif
+; block and the button block.
+QDESC	= 12.
+QMOT	= 14.
+QBTN	= 16.
+
+	.ENABL	LSB
+XWBTN::
+	MOV	R5,-(SP)
+	MOV	R4,-(SP)
+	MOV	R3,-(SP)
+	MOV	R2,-(SP)
+	MOV	R1,-(SP)
+	MOV	R0,-(SP)
+	SUB	#12.,SP
+	MOV	QBTN(SP),R5
+	TST	XQ.WFN(R5)		; measure the label
+	BEQ	2$
+	MOV	XQ.TXT(R5),R0
+	MOV	XQ.LEN(R5),R1
+	JSR	PC,@XQ.WFN(R5)
+	MOV	R2,XQ.TW(R5)
+2$:
+	MOV	QBTN(SP),R3
+	BIT	#XQDEF,XQ.FLG(R3)	; the default button's outer box
+	BEQ	3$
+	MOV	(R3),R0
+	SUB	#4,R0
+	MOV	R0,(SP)
+	MOV	2(R3),R0
+	SUB	#4,R0
+	MOV	R0,2(SP)
+	MOV	4(R3),R0
+	ADD	#8.,R0
+	MOV	R0,4(SP)
+	MOV	6(R3),R0
+	ADD	#8.,R0
+	MOV	R0,6(SP)
+	MOV	#1,8.(SP)
+	MOV	#XBIN,10.(SP)
+	MOV	QDESC(SP),R0
+	MOV	QMOT(SP),R1
+	MOV	SP,R2
+	CALL	XWMBEV
+	BCS	90$
+3$:
+	MOV	QBTN(SP),R3
+	MOV	(R3),(SP)
+	MOV	2(R3),2(SP)
+	MOV	4(R3),4(SP)
+	MOV	6(R3),6(SP)
+	MOV	XQ.TH(R3),R0
+	BNE	5$
+	MOV	#2,R0
+5$:
+	MOV	R0,8.(SP)
+	MOV	#XBFIL,10.(SP)
+	MOV	XQ.FLG(R3),R1
+	BIT	#XQPRS,R1
+	BEQ	10$
+	BIS	#XBIN,10.(SP)
+	BR	20$
+10$:
+	BIT	#XQFLT,R1
+	BEQ	20$
+	BIT	#XQARM,R1
+	BNE	20$
+	CLR	8.(SP)
+20$:
+	MOV	QDESC(SP),R0
+	MOV	QMOT(SP),R1
+	MOV	SP,R2
+	CALL	XWMBEV
+	BCS	90$
+	MOV	QBTN(SP),R2		; XQPRS is the label's XLNUDG
+	CLR	R1			; the frame's GC
+	BIT	#XQDIS,XQ.FLG(R2)
+	BEQ	70$
+	MOV	XQ.DGC(R2),R1
+70$:
+	MOV	QDESC(SP),R0
+	CALL	XWLABL
+	BCS	90$
+80$:
+	ADD	#12.,SP
+	MOV	(SP)+,R0
+	MOV	(SP)+,R1
+	MOV	(SP)+,R2
+	MOV	(SP)+,R3
+	MOV	(SP)+,R4
+	MOV	(SP)+,R5
+	CLC
+	RTS	PC
+90$:
+	ADD	#12.,SP
+	MOV	(SP)+,R0
+	MOV	(SP)+,R1
+	MOV	(SP)+,R2
+	MOV	(SP)+,R3
+	MOV	(SP)+,R4
+	MOV	(SP)+,R5
+	SEC
+	RTS	PC
+
+	.END

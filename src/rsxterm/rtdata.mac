@@ -1,0 +1,838 @@
+; rtdata.mac -- shared data and text constants.
+
+	.PSECT	XDATA,D,RW
+; Large uninitialized buffers live in the XBUF virtual section, a second
+; 8 KiB window at APR4 (VSECT=XBUF:100000:17777) mapped by MAPXBF before first
+; use. This keeps XDATA small so the space below PTYCOM (140000) can hold the
+; VMLIB pool. Only buffers used in task state may move: system-state code
+; (the SWSTK slices) sees just D APR5 and APR6. The legacy RSXVT build keeps
+; everything in XDATA.
+	.MACRO	BUFIN
+	.PSECT	XBUF,D,RW,GBL,OVR,REL
+	.ENDM
+	.MACRO	BUFOUT
+	.EVEN
+	.PSECT	XDATA,D,RW
+	.ENDM
+COLNUM::	.WORD	0		; Color setting: 0 as configured, 1, 2
+COLBAS::	.BLKW	4		; configured fg, bg, while COLNUM is set
+	BUFIN
+XBUFBS::
+	BUFOUT
+; The ReGIS text face (regisDefaultFont) and its advance at 20 pixels, which
+; turns a cell width into a matrix width. 0 = not yet measured (RGFCHK).
+RGFNAM::	.ASCII	/courier/
+	.BLKB	32.-7
+RGFADV::	.WORD	12.
+MCL:	GMCR$
+PERR:	.WORD	0
+COLS::	.WORD	80.
+ROWS::	.WORD	24.
+; COLS through GESIGN are copied as one six-word geometry block (GEOCOP), so
+; they must stay consecutive and in this order.
+XOFF::	.WORD	30.
+YOFF::	.WORD	30.
+GEHINT::	.WORD	0
+GESIGN::	.WORD	0
+SBMODE::	.WORD	XSBNON
+SBRGHT:	.WORD	0
+CLIMSK:	.WORD	0
+GEOOPT:	.BLKW	6
+RESQRY:	.WORD	0,0,RESNAM,RESCLS,0,0
+	BUFIN
+FNTBUF::	.BLKB	SCRSTR-8.
+STBUF::	.BLKB	ROWBYT		; the status line cells
+	BUFOUT
+FNTPTR::	.WORD	FONT
+FNTLEN::	.WORD	FONTLN
+FGPTR:	.WORD	0
+FGLEN:	.WORD	0
+BGPTR:	.WORD	0
+BGLEN:	.WORD	0
+IOSB:	.BLKW	2
+STAGE:	.WORD	0
+SETLEN:	.WORD	0
+SETKEP::	.WORD	0
+ENDPT:	.BLKB	6
+DPYLEN:	.WORD	0
+	BUFIN
+DPYBUF:	.BLKB	64.
+	BUFOUT
+	BUFIN
+REPLY::	.BLKB	REPLYL
+OUTBUF::	.BLKB	OUTLEN
+	BUFOUT
+FXFNTL:	.BLKW	2
+BFNTID:	.BLKW	2
+
+; XWMAIN descriptor (offsets from XWN$). Fields marked (out) are filled by
+; XWNSET and XWNWIN. XWNNGC: MAKEGC creates the GCs. XWNNRC: GETRES and
+; SETCOL handle resources and colors. The size hints come from HPRM.
+XWD::	.WORD	0,0			; root window (out)
+	.WORD	SENDREQ,READX		; write and read entries
+	.WORD	REPLY,REPLYL		; reply buffer and capacity
+	.WORD	0,0			; property atom (RESOURCE_MANAGER)
+	.WORD	0,0			; colormap (out)
+	.WORD	0,0			; black pixel (out)
+	.WORD	0,0			; white pixel (out)
+	.WORD	0,0			; window ID (out)
+	.WORD	0,0			; GC ID (out)
+	.WORD	0,0,0,0,0		; ID base, ID mask, next index
+	.WORD	OUTBUF,OUTLEN		; request buffer and size
+	.WORD	XWNDEL!XWNNGC!XWNNRC	; flags
+	.WORD	RESNAM,RESCLS		; instance and class names
+	.WORD	TITLE,TITLEL		; WM_NAME
+	.WORD	COMMAND,COMLEN		; WM_COMMAND
+	.WORD	0,0			; WM_CLIENT_MACHINE (none)
+	.WORD	30.,30.,0,0,WINBDR	; x, y, width, height, border
+	.WORD	0,0,0,0,0,0,0,0,0	; size hints: see XWDHBP
+	.WORD	XMSCAL,XMSSTH		; event mask
+	.WORD	REPLY,0			; setup reply (length set from SETKEP)
+	.BLKW	<XWDHBP-XWDQRY>/2	; frame internals, font, background
+	.WORD	HPRM,0,0		; hint block; root width and height (out)
+	.WORD	0,0,0			; root depth, server white pixel (out)
+	.IF	NE,<.-XWD-XWDSIZ>
+	.ERROR	; XWD size does not match XWDSIZ
+	.ENDC
+ROOTL	= XWD+XWDROT
+ROOTH	= ROOTL+2
+CMAP	== XWD+XWDCMP
+WINL	== XWD+XWDWIN
+WINH	== WINL+2
+GCL	== XWD+XWDGC
+GCH	== GCL+2
+WHITEL	== XWD+XWDWHT
+WHITEH	== WHITEL+2
+BLACKL	== XWD+XWDBLK
+BLACKH	== BLACKL+2
+SCRW	== XWD+XWDSCW
+SCRH	== XWD+XWDSCH
+KEYMIN	= XWD+XWDKMN
+KEYMAX	= XWD+XWDKMX
+WINW	== XWD+XWDW
+WINHGT	== XWD+XWDH
+; X11PIX callback pair; the XRDB block below is separate because XRMGET
+; requires the root ID and all callbacks/buffer fields in one contiguous block.
+RESIO::	.WORD	SENDREQ,READX,SCREEN,RESCAP
+RESGET:	.WORD	0,0,SENDREQ,READX,SCREEN,RESCAP,0,0
+CURGL::	.WORD	0
+CURGH::	.WORD	0
+FONTL::	.WORD	0
+FONTH::	.WORD	0
+BFONTL::	.WORD	0
+BFONTH:	.WORD	0
+BFNPTR:	.WORD	BFONT
+BFNLEN:	.WORD	0
+SYNBOLD:	.WORD	0
+SELCLIP::	.WORD	0
+SDRAG::	.WORD	0
+SELVIS::	.WORD	0
+SELPAINT::	.WORD	0
+SELOWN::	.WORD	0
+SELWAIT::	.WORD	0
+SELTRY::	.WORD	0
+SELSTROW::	.WORD	0
+SELSTCOL::	.WORD	0
+SELENROW::	.WORD	0
+SELENCOL::	.WORD	0
+SELROW::	.WORD	0
+SELCOL::	.WORD	0
+SELRLO::	.WORD	0
+SELRHI::	.WORD	0
+SELCL::	.WORD	0
+SELCH::	.WORD	0
+SELTIM::	.BLKW	2.
+SELSIZ::	.WORD	0		; bytes in SELBUF (chunk being built or sent)
+SELNCH::	.WORD	0		; chunks of the owned selection in VM pages
+SELLST::	.WORD	0		; bytes in the last chunk
+SELSPC::	.WORD	0		; blanks held back until a non-blank follows
+SELCHK::	.WORD	0		; chunk index for SELPUT and SELGTC
+SELVMF::	.WORD	0		; a selection page read or write failed
+SELCLP::	.BLKW	2.
+SELTGT::	.BLKW	2.
+SELUTF::	.BLKW	2.
+SELPRP::	.BLKW	2.
+SELTGS::	.BLKW	2.
+SELSTAT::	.WORD	0
+SELKIND::	.WORD	0
+SELMARK::	.WORD	0
+SELPAD::	.WORD	0
+SATOMB::	.BLKW	8.
+SELTAR::	.BLKW	6.
+SREQPB::	.BLKW	12.
+SELEVB::	.BLKB	32.
+SELPROP::	.BLKW	12.
+SELCHG::	.BLKW	8.
+CELLW::	.WORD	0
+CELLH::	.WORD	0
+ASCENT::	.WORD	0
+BASEW::	.WORD	0
+BASEH::	.WORD	0
+MAXCOL::	.WORD	0
+MAXROW::	.WORD	0
+SBW::	.WORD	0
+TEXTX::	.WORD	0
+TXSIZE:	.WORD	0
+TXDRAW:	.WORD	0
+DRALL::	.WORD	1
+DRCLR::	.WORD	0		; clear the whole window before the next full draw (resize)
+DRSBAR::	.WORD	1
+DROLD:	.WORD	-1
+DRVIEW:	.WORD	0
+DRHIST:	.WORD	0
+	BUFIN
+DRROWS::	.BLKB	SCRMAX/SCRSTR
+	BUFOUT
+RXCOUNT:
+	.WORD	0
+RXUNITS:
+	.WORD	0
+KEYLEFT::
+	.WORD	0
+KEYBAT::	.WORD	0
+KEYDST:	.WORD	0
+KEYTMP::	.WORD	0
+KGB::	.BLKB	2			; X11KGT block: first keycode, count, buffer, size
+	.WORD	0
+	.WORD	REPLY,REPLYL
+	BUFIN
+KEYMAP::	.BLKB	KMN*2
+	BUFOUT
+ECHOCT:	.WORD	0
+	BUFIN
+ECHO:	.BLKB	LINEMAX
+	BUFOUT
+VTUNIT::	.WORD	0
+VTVFC::	.WORD	0
+VTINPND:
+	.WORD	0
+VTERROR:
+	.WORD	0
+CHILDRUN:
+	.WORD	0
+VTCOUNT::
+	.WORD	0
+VTROW::	.WORD	0
+VTCOL::	.WORD	0
+VTSUFF:	.WORD	0
+CURPTR::	.WORD	0
+ROWPTR::	.WORD	0
+VPST::	.WORD	0
+VPSCRQ::	.WORD	0		; VPNEXT asks the root to scroll
+VPNUM::	.BLKW	8.
+VPATTR::	.WORD	0
+VPSATT::	.WORD	0
+VPIDX::	.WORD	0
+VPPRIV::	.WORD	0
+VPSKIP::	.WORD	0
+VPSROW::	.WORD	0
+VPSCOL::	.WORD	0
+VPWRAP::	.WORD	0
+VPAWM::	.WORD	1
+VPRWM::	.WORD	0		; reverse wraparound (xterm mode 45, reverseWrap)
+VPKMOD::	.WORD	0
+VPKPAM::	.WORD	0		; DECKPAM: application keypad
+VPNEWL::	.WORD	0		; LNM: new line mode
+VPSCNM::	.WORD	0		; DECSCNM: reverse screen
+VPTCEM::	.WORD	1		; DECTCEM: the cursor is shown
+VPNRCM::	.WORD	0		; DECNRCM: national (7-bit) mode
+VPLAST::	.WORD	0		; the last graphic drawn, for REP
+VPDPS::		.WORD	0		; the last byte of the DCS parameters
+VPTBAC::	.WORD	0		; DECRSPS: the column being read
+VPTOP::	.WORD	0
+VPBOT::	.WORD	0
+VPORIG::	.WORD	0
+VPINS::	.WORD	0
+VPRPTR::	.WORD	0
+VPRLEN::	.WORD	0
+VPRESP::	.BLKB	96.		; long enough for a tab stop report
+ .EVEN
+VPRQF::	.WORD	0		; a DECRQSS request is being read
+VPRQN::	.WORD	0		; its length so far
+VPRQB::	.BLKB	4		; its text (at most three bytes kept)
+ .EVEN
+VPLVL::	.WORD	3		; conformance level 1..3 (DECSCL 61..63); VT340 default
+VPS8::	.WORD	0		; send C1 controls as 8-bit (S8C1T)
+VPINT::	.WORD	0		; first intermediate byte of ESC or CSI
+VPG::	.WORD	0,2,2,2		; set in G0..G3 (see VPMAP, VPCSET)
+VPGL::	.WORD	0		; G slot shown in GL
+VPGR::	.WORD	2		; G slot shown in GR
+VPSS::	.WORD	0		; single shift slot (2 or 3), else 0
+VPPRT::	.WORD	0		; VPPBIT while DECSCA 1 is in force
+STSTAT::	.WORD	0		; status line: 0 none, 1 indicator, 2 host-writable
+STACT::	.WORD	0		; the data stream goes to the status line
+STCOL::	.WORD	0
+STDIRT::	.WORD	0
+STATT::	.WORD	0		; the status line's SGR attributes
+STMAT::	.WORD	0		; the screen's VPATTR and CLCUR, while the
+STMCL::	.WORD	0		; status line is active
+STBPH::	.WORD	0		; the blink and cursor phases it was drawn in
+STLR::	.WORD	-1
+STLC::	.WORD	0
+STBLK::	.WORD	40
+CLCUR::	.WORD	0		; color: fg high byte, bg low (0 default, 1-16)
+CLRON::	.WORD	0		; nonzero once any color was used
+CLPC::	.WORD	0		; color of the piece being drawn (0 default)
+CLSAV::	.WORD	0		; CLCUR saved by DECSC
+CLLC::	.WORD	-1,-1
+COLEN::	.WORD	0		; color is on: the default visual is a color one
+CLMADE::	.WORD	0		; the two color GCs exist		; color last set in the regular and bold color GCs
+VPLNA::	.WORD	0		; bits stored with the next character: VPPRT and the row's line attribute
+DBLMSK::	.WORD	0		; line attribute bits (60000) once the double-size fonts are open, else 0
+DBLCP::	.BLKW	6.		; SetClipRectangles parameters
+DBLRC::	.BLKW	4.		; and the rectangle
+DBLBF::	.BYTE	0,0		; bold double faces (wide, tall): DBLNAM mode, or 0
+DBLIM::	.WORD	0		; DBLROW: the cell where the color changes
+DBATT::	.WORD	0		; and the run's cell attribute
+VPSEL::	.WORD	0		; the erase in progress is selective
+RUNSPC::	.WORD	0		; the run being drawn is Special Graphics
+RUN16::	.BLKB	32.		; a chunk of 16-bit characters for ImageText16
+ .EVEN
+RUNEND::	.WORD	0
+	BUFIN
+RUNCHR::	.BLKB	SCRSTR
+	BUFOUT
+RUNATT::	.WORD	0
+BLINK::	.WORD	0
+ULRECT:	.BLKW	4
+ULPRM:	.BLKW	6
+GCIDX:	.WORD	0
+DRSCNT::	.WORD	0
+PTHOLD:	.WORD	0		; a redraw is being held back
+JUMPSC::	.WORD	1		; jumpScroll resource: defer redraws while scrolling
+FASTSC::	.WORD	1		; fastScroll resource: no forced redraw per page
+SCRKEY::	.WORD	1		; scrollKey: a key press goes to the live screen
+SCROUT::	.WORD	1		; scrollTtyOutput: so does output that scrolls
+VISBEL::	.WORD	0		; visualBell: flash the window, no beep
+BLKFOC::	.WORD	1		; the cursor blinks only with the focus (blinkOnlyWithFocus)
+BELLF::	.WORD	0		; a BEL arrived (1); the flash is up (2, 3);
+				; the margin bell 8 (high), 9 (low)
+CURBLK::	.WORD	1		; cursorBlink: the cursor blinks
+CURUL::	.WORD	0		; cursorUnderLine: an underline, not a block
+MBREM::	.WORD	-1		; columns left at which the margin bell rings, -1 none
+MBELLF::	.WORD	8.		; and what it sets BELLF to (8 high, 9 low)
+MARGN::	.WORD	10.		; nMarginBell: columns from the right margin
+MARBEL::	.WORD	0		; marginBell: 0 off, 1 high, 2 low
+WARBEL::	.WORD	0		; the warning bell: 0 high, 1 low, 2 off
+BKSP::	.WORD	0		; backarrowKey: the Backspace key sends BS, not DEL
+DIALCT::	.WORD	0		; keyboardDialect, an index (SUDIAL, rtsetc.mac)
+DECID::	.WORD	0		; decTerminalID, an index (SUDAID)
+UPSSN::	.WORD	2		; the supplemental set a reset designates: 2 MCS, 3 Latin-1
+MENUKY::	.WORD	144.		; menuKey: the KEYMAP code of F5 to F20 (F10), 0 none
+SUNB::	.BLKB	12.		; the Set-Up values 20 to 31, kept while requests go
+TICKIV:	.WORD	CURTICK		; cursor tick interval
+TARMED:	.WORD	0		; the cursor tick is armed (TICKARM)
+ROWY::	.WORD	0
+ROWIDX::	.WORD	0
+VTWCOUNT:
+	.WORD	0
+HSTNXT::
+	.WORD	0
+HISTCNT::
+	.WORD	0
+HISTON::
+	.WORD	0			; nonzero: scrollbar on, history kept
+VIEWBACK::
+	.WORD	0
+HISTIDX:
+	.WORD	0
+HISTADR:
+	.WORD	0
+VMESP::	.WORD	0
+VMNHD::	.WORD	0
+VMHDP::	.WORD	0
+VMHD0::	.WORD	0
+VMHD1::	.WORD	0
+VMIDX::	.WORD	0
+VMERR::	.WORD	0
+VMSTEP::	.WORD	0
+VMFATL::	.WORD	0
+VMIFLG::	.WORD	0
+; Tab stops, a bit a column (SCRSTR of them): one every 8 to begin with.
+TABSTP::
+	.REPT	SCRSTR/8.
+	.BYTE	1
+	.ENDR
+	.EVEN
+; Loaded ReGIS sets: the VALLOC handles of their pages (two a set, 0: none) and
+; the requests to GLYSVC: bits 0 to 2 allocate that set, bit 15 free them all.
+GLYH::	.BLKW	6
+GLYREQ::	.WORD	0
+VMFH64::	.WORD	0
+VMFH12::	.WORD	0
+; SNAP's request: window ID, width, height (rtsize.mac). It is written, so it
+; is here: a label in a code section names D space at the same address.
+SNPRM::	.WORD	0,0,0,0
+; The text window is a child of the top-level window (MKTXW, dblini.mac): WINL
+; names the child, so everything that draws or reads events there is unchanged,
+; and TOPL the top-level window, which the window manager and XWMAIN know.
+; BARH is the height of the menu bar above the text.
+TOPL::	.WORD	0
+TOPH::	.WORD	0
+BARH::	.WORD	0
+; The menu bar (rtmenu.mac): XWMENU's block, with its open state; POPL, POPH
+; and POPX the pulldown window's ID and left edge (POPL is 0 when no menu is
+; open) and MENLST the menu it belongs to.
+XEB::	.WORD	0,0,0,0,0,0,0,-1,-1
+	.BLKW	20.
+POPL::	.WORD	0
+POPH::	.WORD	0
+POPX::	.WORD	0
+MENLST::	.WORD	0
+BARHID::	.WORD	0		; the bar is hidden until the pointer reaches the top
+BARVIS::	.WORD	0		; (and it shows)
+FOCUS::	.WORD	1		; the window has the keyboard focus (its cursor is a block)
+SUREQ::	.WORD	0		; Set-Up (rtsetc.mac): 1 open it, 2 an event for it
+				; (100: the first pass applies the resources)
+SUOPEN::	.WORD	0		; its window is open
+SUOLD::	.WORD	0		; the settings as applied, and as checked
+SUNEW::	.WORD	0
+SUBTNS::	.WORD	0,0,0		; the buttons' pressed states
+SUMODE::	.WORD	0		; the worker's box: 0 Set-Up, 1 About
+HLPE::	.WORD	0		; the help task's exit status: -1 while it runs
+MENKC::	.WORD	0		; the menu key's keycode (F10), 0 if none
+VMAREN::	.WORD	0
+VMFREE::	.WORD	0
+VMA12::	.WORD	0
+VMF12::	.WORD	0
+VMFHPG::	.WORD	0
+VMAPG::	.WORD	0
+VMFPG::	.WORD	0
+VMLPG::	.WORD	0
+VMLIVE::	.WORD	0
+VML64::	.WORD	0
+VML12::	.WORD	0
+VMHIGH::	.WORD	0
+VMALCT::	.BLKW	2
+VMFRCT::	.BLKW	2
+$FRHD::	.BLKW	2
+$FRSIZ::	.WORD	0
+; The Motif scrollbar (XWSCROL): the widget block and the Motif block that XWMPIX
+; and XWMGC fill with the shadow pixels and GCs.
+XSBAR:	.BLKW	XS.SIZ/2
+XWBLK::	.BLKW	XB.SIZ/2
+SBTH:	.WORD	0
+SBTOP:	.WORD	0
+SBTRACK:
+	.WORD	0
+SBTOT:	.WORD	0
+SBDRAG::	.WORD	0
+SBOFF:	.WORD	0
+SBPOS:	.WORD	0
+SBTRAV:	.WORD	0
+SBPARM:	.BLKW	9.
+STIPY:	.WORD	0
+STIPEND:
+	.WORD	0
+STIPXS:	.WORD	0
+STIPXE:	.WORD	0
+STIPN:	.WORD	0
+STIPROWS:
+	.WORD	0
+STIPPHASE:
+	.WORD	0
+STIPPTR:
+	.WORD	0
+CURVIS::	.WORD	1
+; TKB binds SCRMEM to the APR7 VSECT. MAPSCR supplies its backing.
+	.PSECT	SCRMEM,D,RW,GBL,OVR,REL
+SCREEN::	.BLKB	SCRMAX*CELSIZ
+SELBUF::	.BLKB	SELMAX
+PASTBUF::	.BLKB	SELMAX
+	.PSECT	XDATA,D,RW
+	BUFIN
+VMHND::	.BLKW	HISTROWS/2
+SELHND::	.BLKW	SELNPG		; VM page handle of each selection chunk
+ROWBUF::	.BLKW	SCRSTR
+CLRTAB::	.BLKB	45.*CLRSLT	; live rows' color lists
+CLEXP::	.BLKW	SCRSTR		; one row's colors, a word a column
+ROWCB::	.BLKB	CLRSLT		; color list of a history row being drawn
+PALPIX::	.BLKW	32.		; the 16 palette pixels, two words each
+; ReGIS state (RG*.MAC), task state only. RGMG1/RGMG2 say whether the pen
+; GC was made (XBUF is not zeroed); REGINI clears RGST..RGEND.
+RGMG1::	.BLKW	1
+RGMG2::	.BLKW	1
+RGXPX::	.BLKW	2		; the pixel that complements
+RGFNC::	.BLKW	2		; pen GC function, just before RGLP (ChangeGC)
+RGLP::	.BLKW	2
+RGSEG::	.BLKW	4
+RGPRM::	.BLKW	12.
+RGRC::	.BLKW	4
+RGPW::	.BLKW	1		; pixmap width (0 = none); cleared per connection
+RGPH::	.BLKW	1
+RGPI::	.BLKW	1		; pixmap GC-index ID in use (19 or 20)
+RGARC::	.BLKW	6		; one PolyArc arc: x,y,w,h,angle1,angle2
+RGARF::	.BLKW	1		; REGDRW draws RGARC (not RGSEG) when non-zero
+RGCX::	.BLKW	1		; curve centre
+RGCY::	.BLKW	1
+RGDX::	.BLKW	1		; start point minus centre (y down)
+RGDY::	.BLKW	1
+RGVTX::	.BLKW	200.		; polygon corners (x,y), RGVMX of them
+RGSTK::	.BLKW	16.		; (B) saved positions (x,y)
+RGMLEN::	.BLKW	1		; bytes used in RGMAC; cleared per connection
+RGMAC::	.BLKB	1536.		; macrographs: letter, body, 0 (RGMMX bytes)
+RGTXT::	.BLKB	80.		; T: the string being read (RGTMX bytes)
+RGST::	.BLKW	1
+RGCMD::	.BLKW	1
+RGX::	.BLKW	1
+RGY::	.BLKW	1
+RGDEP::	.BLKW	1
+RGOPS::	.BLKB	8.		; the option letter read at each group depth
+RGVAL::	.BLKW	1
+RGHAV::	.BLKW	1
+RGSGN::	.BLKW	1
+RGBRK::	.BLKW	1
+RGFX::	.BLKW	1
+RGFY::	.BLKW	1
+RGARL::	.BLKW	1		; C: arc length in degrees, -360..360
+RGCTR::	.BLKW	1		; C(C): the brackets give the centre
+RGQUO::	.BLKW	1		; the open quote of a string being skipped, or 0
+RGSP::	.BLKW	1		; bytes used in RGSTK
+RGFILL::	.BLKW	1		; inside F( ): collect corners, do not draw
+RGNV::	.BLKW	1		; corners in RGVTX
+RGAT::	.BLKW	1		; where an @ sequence has got to
+RGMNEW::	.BLKW	1		; RGMLEN before the definition being read
+RGNEST::	.BLKW	1		; macrographs being played
+RGTLEN::	.BLKW	1		; bytes in RGTXT
+RGTW::	.BLKW	1		; text cell width and height
+RGTH::	.BLKW	1
+RGTDR::	.BLKW	1		; text baseline, 45 degree steps
+RGTSA::	.BLKW	5		; saved by T(B): cell, baseline, char angle, italic
+RGSPM::	.BLKW	1		; curve sequence: 0 none, 1 open, 2 closed
+RGSPN::	.BLKW	1		; points so far, counted to 4
+RGTOX::	.BLKW	1		; text origin, window pixels
+RGTOY::	.BLKW	1
+RGTAX::	.BLKW	1		; one character's advance
+RGTAY::	.BLKW	1
+RGSPW::	.BLKW	8.		; the last four points of a curve, x,y each
+RGSPF::	.BLKW	6		; its first three, to close it
+RGSPC::	.BLKW	8.		; one section's control points: x, then y
+RGSPK::	.BLKW	1		; the step being drawn
+RGFSV::	.BLKW	2		; where F( ) began
+RGBG::	.BLKW	1		; S(I): the erase color, -1 for the terminal's
+RGLPAT::	.BLKW	1		; the pattern the pen GC has
+RGNX::	.BLKW	1
+RGNY::	.BLKW	1
+RGALF::	.BLKW	1		; T: the loaded set, 1 to 3 (0: built in)
+RGTSAL::	.BLKW	1		; saved by T(B)
+LDSET::	.BLKW	1		; the L command (RGLOAD)
+LDQ::	.BLKW	1
+LDDEP::	.BLKW	1
+LDOPT::	.BLKW	1
+LDCH::	.BLKW	1
+LDROW::	.BLKW	1
+LDNIB::	.BLKW	1
+; S(A), RGSCR: the position in the program's coordinates, the screen position
+; it was last turned into, and the first corner as it is read.
+RGLX::	.BLKW	2		; x, y
+RGDVX::	.BLKW	2
+RGAP::	.BLKW	2
+RGACN::	.BLKW	1
+; The write settings, RGNWR words together: RGTEMP saves and restores them.
+RGWRT::
+RGPEN::	.BLKW	1
+RGPAT::	.BLKW	1		; W(P): the line pattern number
+RGWMD::	.BLKW	1		; writing mode: overlay, erase, complement
+RGMUL::	.BLKW	1		; W(M): pixels per pixel-vector digit
+RGSHD::	.BLKW	1		; W(S1): shade to the line y = RGREF
+RGREF::	.BLKW	1
+RGWSV::	.BLKW	6			; saved while a temporary W( holds
+RGTMP::	.BLKW	1
+RGTCM::	.BLKW	1
+RGTDP::	.BLKW	1
+RGTCA::	.BLKW	1		; T(D) second: the characters' angle, steps of 45
+RGTIT::	.BLKW	1		; T(I): the italic slant in fifths of the height
+RGTDN::	.BLKW	1		; D options read in this T( ) group
+RGTSX::	.BLKW	1		; x where the T string began, for CR
+RGQCL::	.BLKW	1		; the quote that just closed a string, or 0
+RGEND::
+; The text font belongs to the connection, not to a sequence: REGINI must not
+; clear it, or the open font is never closed and its ID cannot be reused.
+GLYNM::	.BLKB	36.		; loaded sets' names: length, 10 bytes (x 3)
+LDVAD::	.BLKW	1		; RGLOAD: the page locked
+GLUW::	.BLKW	1		; RGGLY: unit cell width, character, page,
+GLIX::	.BLKW	1		; cell address, row, its bits, column, box
+GLVAD::	.BLKW	1
+GLPTR::	.BLKW	1
+GLROW::	.BLKW	1
+GLBIT::	.BLKW	1
+GLCOL::	.BLKW	1
+GLX0::	.BLKW	1
+GLX1::	.BLKW	1
+GLY0::	.BLKW	1
+GLY1::	.BLKW	1
+GLCNR::	.BLKW	1
+RGTFI::	.BLKW	2		; the text font's ID, for ChangeGC
+RGTFW::	.BLKW	4		; cell, char angle, italic of the GC's font (0 = none)
+RGTOP::	.BLKW	1		; a text font is open
+; S(M): the output map, one X pixel per pen (set up by PALINI), the entry and
+; HLS values being read; and the reply R builds.
+RGOMP::	.BLKW	32.
+; S(A) stays in force from one sequence to the next: on, the upper left corner,
+; each axis's direction (1 or -1), and the scale as a fraction.
+; Graphics input (GINPUT): what ReGIS asked for, the mode (0 off, 1 one-shot,
+; 2 multiple), host output held for a one-shot report, and the cursor.
+GINREQ::	.BLKW	1
+GINON::	.BLKW	1
+GINHLD::	.BLKW	1
+GINX::	.BLKW	1
+GINY::	.BLKW	1
+RGAON::	.BLKW	1
+RGAX1::	.BLKW	2		; x, y
+RGASX::	.BLKW	2
+RGANUM::	.BLKW	1
+RGADEN::	.BLKW	1
+RGMRG::	.BLKW	1
+RGMH::	.BLKW	1
+RGML::	.BLKW	1
+RGMS::	.BLKW	1
+RGCV::	.BLKW	3		; c, x, 0 while converting
+RGRPB::	.BLKB	256.
+	BUFOUT
+SCRRDB:	RDBBK$	SCRBLK,,,<RS.ATT!RS.WRT!RS.RED>
+SCRWDB:	WDBBK$	SCRAPR,SCRBLK,,,,<WS.UDS!WS.64B!WS.MAP!WS.WRT>
+SCRCRR:	CRRG$	SCRRDB
+SCRCRW:	CRAW$	SCRWDB
+	BUFIN
+STIPBUF:
+	.BLKB	256.
+	BUFOUT
+; VTBUF and UICBUF are used by the SWSTK slices in rtpty.mac. System state
+; maps only the task's D APR5 and APR6, so they must stay in XDATA.
+VTBUF::	.BLKB	VTMAX
+; Keep the source UAB intact across the separate GI.UIC query.
+; GIN$ GI.UIC returns the issuing terminal login UIC in word 4.
+GILUIC	= 4*2
+UICBUF:	.BLKW	5.
+	BUFIN
+CMDLIN:	.BLKB	LINEMAX
+	BUFOUT
+VTIOSB:	.BLKW	2
+VTINLN:	.WORD	0
+VTOUTL:	.WORD	0
+VTOUTP:	.WORD	0
+VTOUFC:	.WORD	0
+VTINFL:	.WORD	0
+VTSBFL:	.WORD	0
+VTRSTS:	.WORD	0
+MCRCR:	.WORD	0
+BOOTVT:	.WORD	1
+MCRESB:	.WORD	0
+	.IF DF RTPTY
+MCRSP:	SPWN$	MCR...,,,,,MCREFN,,MCRESB,CMDLIN,0,0,TT
+	.IFF
+MCRSP:	SPWN$	MCR...,,,,,MCREFN,,MCRESB,CMDLIN,0,0
+	.ENDC
+DRVT:	RDEF$	VTEFN
+DRMCR:	RDEF$	MCREFN
+DRXREAD:
+	RDEF$	XREFN
+DRCUR:	RDEF$	CURTEFN
+EVKEY:	.WORD	0
+EVSTATE:
+	.WORD	0
+XERR:	.WORD	0
+XOP:	.WORD	0
+XSEQ:	.WORD	0
+GPRM::	.BLKW	8.
+CPPRM:	.BLKW	12.
+FPRM::	.BLKW	6.
+RPRM::	.BLKW	8.
+GCVAL::	.BLKW	6.
+CURVAL::	.BLKW	4.
+HPRM::	.BLKW	14.
+RECT::	.BLKW	8.
+CRRECT:	.BLKW	4.
+	.EVEN
+
+; Size the XBUF region to its contents (64-byte blocks) instead of a full
+; 8 KiB APR window: the virtual window stays 8 KiB, the physical reservation
+; is only what the buffers use.
+; The menu font's character widths, 32 to 123 (UIWID); UIFONT measures them.
+; Last in the region, so the buffers before it keep their places.
+	BUFIN
+UIWTAB::	.BLKB	92.
+XBUFEN::
+	BUFOUT
+XBBLK	= <XBUFEN-XBUFBS+77>/100
+	.IIF GT XBBLK-SCRBLK,.ERROR
+XBRDB:	RDBBK$	XBBLK,,,<RS.ATT!RS.WRT!RS.RED>
+XBWDB:	WDBBK$	XBAPR,XBBLK,,,,<WS.UDS!WS.64B!WS.MAP!WS.WRT>
+XBCRR:	CRRG$	XBRDB
+XBCRW:	CRAW$	XBWDB
+	.PSECT	XTEXT,D,RO
+VPDA::	.BYTE	33,'[,'?,'6,'c
+VPDAL==.-VPDA
+; Level 2 (VT220, service class 2: the manual's CSI ? 62 ; ... c) lists only what
+; is implemented: 3 ReGIS, 6 selective erase, 9 national replacement sets. Level 3 uses
+; class 63 with the same list: the VT340 extension numbers are not verified.
+VPDA2::	.BYTE	33,'[,'?,'6,'2,';,'3,';,'6,';,'9,'c
+VPDA2L==.-VPDA2
+VPDA3::	.BYTE	33,'[,'?,'6,'3,';,'3,';,'6,';,'9,'c
+VPDA3L==.-VPDA3
+VPDC2::	.BYTE	33,'[,'?,'6,'2,';,'3,';,'6,';,'9,';,'2,'2,'c
+VPDC2L==.-VPDC2
+VPDC3::	.BYTE	33,'[,'?,'6,'3,';,'3,';,'6,';,'9,';,'2,'2,'c
+VPDC3L==.-VPDC3
+; Secondary DA (CSI > c): VT220 form CSI > 1 ; Pv ; Po c, version 1.0, no options.
+VPDA1::	.BYTE	33,'[,'?,'1,';,'0,'c		; VT101
+VPDA1L==.-VPDA1
+VPDA0::	.BYTE	33,'[,'?,'1,';,'2,'c		; VT100
+VPDA0L==.-VPDA0
+VPSDA::	.BYTE	33,'[,'>,'1,';,'1,'0,';,'0,'c
+VPSDAL==.-VPSDA
+VPSDA3::	.BYTE	33,'[,'>,'1,'9,';,'1,';,'0,'c
+VPSDBL==.-VPSDA3
+VPDSR::	.BYTE	33,'[,'0,'n
+VPDSL==.-VPDSR
+	.EVEN
+; DEC Special Graphics: cell byte 200 to 237 octal is the set's 137 to 176 octal.
+; Each entry is a Unicode code point, high byte first (CHAR2B).
+SPTAB::	.BYTE	0,240,	045,306,	045,222,	044,11,	044,14,	044,15,	044,12,	0,260
+	.BYTE	0,261,	044,44,	044,13,	045,30,	045,20,	045,14,	045,24,	045,74
+	.BYTE	043,272,	043,273,	045,0,	043,274,	043,275,	045,34,	045,44,	045,64
+	.BYTE	045,54,	045,2,	042,144,	042,145,	003,300,	042,140,	0,243,	0,267
+ .EVEN
+VPGTAB::	.WORD	0,2*400,0,0,4*400,10*400,0,1*400
+	.EVEN
+OPTTAB:
+	.WORD	'G,1,GEOPRS
+	.WORD	"SB,2,SBPRS
+	.WORD	"FN,4,FNPRS
+	.WORD	"FG,10,FGPRS
+	.WORD	"BG,20,BGPRS
+	.WORD	"NA,200,NAPRS
+	.WORD	"BF,40,BFPRS
+	.WORD	0
+RESTAB:
+	.WORD	1,GEOPRS,GEONAM,GEOCLS
+	.WORD	2,SBRRES,SBNAM,SBCLS
+	.WORD	2,RSBRES,RSBNAM,RSBCLS
+	.WORD	4,FNPRS,FNNAM,FNCLS
+	.WORD	10,FGPRS,FGNAM,FGCLS
+	.WORD	20,BGPRS,BGNAM,BGCLS
+	.WORD	40,BFPRS,BFNAM,BFCLS
+	.WORD	100,CLIPRS,CLIPNM,CLIPCL
+	.WORD	100000,GENBOL,JSNAM,JSCLS
+	.WORD	2000,GENBOL,SKNAM,SKCLS
+	.WORD	4000,GENBOL,STNAM,STCLS
+	.WORD	10000,GENBOL,VBNAM,VBCLS
+	.WORD	20000,GENBOL,RWNAM,RWCLS
+	.WORD	20000,GENBOL,BFONM,BFOCL	; (no switch: any free bit)
+	.WORD	40000,GENBOL,FSNAM,FSCLS
+	.WORD	400,RGFRES,RGFNM,RGFCL
+	.WORD	1000,BARRES,BARNM,BARCL
+; RESNUM (rsxterm.mac) counts the entries.
+	.WORD	20000,GENBOL,CBNAM,CBCLS
+	.WORD	20000,GENBOL,CUNAM,CUCLS
+	.WORD	0
+; The variable of each GENBOL entry, one word per RESTAB entry in its order.
+BOOLVT:	.WORD	0,0,0,0,0,0,0,0
+	.WORD	JUMPSC
+	.WORD	SCRKEY
+	.WORD	SCROUT
+	.WORD	VISBEL
+	.WORD	VPRWM
+	.WORD	BLKFOC
+	.WORD	FASTSC
+	.WORD	0
+	.WORD	0
+	.WORD	CURBLK
+	.WORD	CURUL
+RESNAM:	.ASCIZ	/rsxterm/
+RESCLS:	.ASCIZ	/XTerm/
+GEONAM:	.ASCIZ	/geometry/
+GEOCLS:	.ASCIZ	/Geometry/
+SBNAM:	.ASCIZ	/scrollBar/
+SBCLS:	.ASCIZ	/ScrollBar/
+RSBNAM:	.ASCIZ	/rightScrollBar/
+RSBCLS:	.ASCIZ	/RightScrollBar/
+BARNM:	.ASCIZ	/menuBar/
+BARCL:	.ASCIZ	/MenuBar/
+RGFNM:	.ASCIZ	/regisDefaultFont/
+RGFCL:	.ASCIZ	/RegisDefaultFont/
+JSNAM:	.ASCIZ	/jumpScroll/
+JSCLS:	.ASCIZ	/JumpScroll/
+FSNAM:	.ASCIZ	/fastScroll/
+FSCLS:	.ASCIZ	/FastScroll/
+SKNAM:	.ASCIZ	/scrollKey/
+SKCLS:	.ASCIZ	/ScrollCond/
+STNAM:	.ASCIZ	/scrollTtyOutput/
+STCLS:	.ASCIZ	/ScrollCond/
+VBNAM:	.ASCIZ	/visualBell/
+VBCLS:	.ASCIZ	/VisualBell/
+RWNAM:	.ASCIZ	/reverseWrap/
+RWCLS:	.ASCIZ	/ReverseWrap/
+BFONM:	.ASCIZ	/blinkOnlyWithFocus/
+BFOCL:	.ASCIZ	/BlinkOnlyWithFocus/
+CBNAM:	.ASCIZ	/cursorBlink/
+CBCLS:	.ASCIZ	/CursorBlink/
+CUNAM:	.ASCIZ	/cursorUnderLine/
+CUCLS:	.ASCIZ	/CursorUnderLine/
+BOOLYES:	.ASCIZ	/TRUE/
+BOOLNO:	.ASCIZ	/FALSE/
+BARHDN:	.ASCII	/HIDE/
+FNNAM:	.ASCIZ	/font/
+FNCLS:	.ASCIZ	/Font/
+FGNAM:	.ASCIZ	/foreground/
+FGCLS:	.ASCIZ	/Foreground/
+BGNAM:	.ASCIZ	/background/
+BGCLS:	.ASCIZ	/Background/
+BFNAM:	.ASCIZ	/boldFont/
+BFCLS:	.ASCIZ	/BoldFont/
+CLIPNM:	.ASCIZ	/selectToClipboard/
+CLIPCL:	.ASCIZ	/SelectToClipboard/
+	.EVEN
+BLANKS:
+	.REPT	SCRSTR
+	.BYTE	40
+	.ENDR
+	.EVEN
+FONT:
+	.ASCII	/7x13/
+FONTLN	= .-FONT
+BFONT:
+	.ASCII	/7x13bold/
+BFONLN	= .-BFONT
+CLIPAM::
+	.ASCII	/CLIPBOARD/
+CLIPLN== .-CLIPAM
+TARGAM::
+	.ASCII	/TARGETS/
+TARGLN== .-TARGAM
+UTFATM::
+	.ASCII	/UTF8_STRING/
+UTFATL== .-UTFATM
+PROPAM::
+	.ASCII	/RSXTERM_SELECTION/
+PROPLN== .-PROPAM
+CLIPYES:
+	.ASCII	/TRUE/
+CLIPNO:
+	.ASCII	/FALSE/
+FXFONT:
+	.ASCII	/fixed/
+FXFNLN	= .-FXFONT
+	.EVEN
+DPYNAM:
+	.ASCII	/DECW$DISPLAY/
+
+DPNML	=.-DPYNAM
+	.EVEN
+SETUP:
+	.BYTE	'l,0,11.,0,0,0,0,0,0,0,0,0
+TITLE:
+	.ASCII	/RSX-11M RSXTERM/
+TITLEL	=.-TITLE
+COMMAND:
+	.IF DF RTVT
+	.ASCII	/RSXVT/
+	.IFF
+	.ASCII	/RSXTERM/
+	.ENDC
+	.BYTE	0
+COMLEN	=.-COMMAND
+READY:
+	.ASCII	/> /
+READYL	=.-READY
+	.EVEN

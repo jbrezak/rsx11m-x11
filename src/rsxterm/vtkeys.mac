@@ -1,0 +1,409 @@
+; vtkeys.mac -- function keys and reports
+;
+; VPKEY sends what a VT330/VT340 sends (Text Programming manual, chapter 3;
+; MAPSYM in RTKEY has the codes):
+;   keypad	digits - + . Enter, or SS3 p-y, m, l, n, M under DECKPAM
+;   = / *	themselves, or SS3 Q R S (PF2 to PF4) under DECKPAM
+;   Clear	ESC (what XQuartz calls it), or SS3 P (PF1) under DECKPAM
+;   PF1-PF4	SS3 P to S
+;   editing	CSI 1 ~ to CSI 6 ~ (Find Insert Remove Select Prev Next)
+;   F5-F20	CSI 15 ~ to CSI 34 ~ (F5 as xterm; a VT340 keeps F1-F5)
+; At level 1 (VT100 mode) the editing keys and F5 to F20 send nothing, except
+; F11 ESC, F12 BS and F13 LF.
+;
+; DECRQPSR (CSI 2 $ w) answers DECTABSR, DCS 2 $ u c/c/... ST, and DECRSPS,
+; DCS 2 $ t c/c/... ST, sets the stops from the same list.
+;
+; DA (primary and secondary) and DECRQSS are answered here too.  They are
+; reached by jumps only.
+;
+; A child overlay of the VT core: it may call the core and the root, and
+; nothing that the core calls may live here (tools/ovlchk.py checks).
+
+	.TITLE	VTKEYS
+	.SBTTL	RSXTERM VT function keys
+	.IDENT	/V0.01/
+	.LIBRARY	/LB:[1,1]BQTMAC/
+	.INCLUDE	/vtdef.mac/
+
+RESPL	= 96.				; VPRESP's size
+
+	.PSECT	VTCOD,I,RO
+
+; In:  R1 = the KEYMAP code, 5, 14 to 26, or 128 to 158 (sign-extended).
+; Out: C set if the key could not be sent, as PTKEY.
+	.ENABL	LSB
+VPKEY::
+	BIC	#^C377,R1
+	CMP	R1,#5			; Insert
+	BNE	10$
+	MOV	#2,R1
+	BR	XEDIT
+10$:	CMP	R1,#26.
+	BHI	20$
+	JMP	XPAD
+20$:	CMP	R1,#128.		; keypad Enter
+	BNE	30$
+	TST	VPKPAM
+	BEQ	25$
+	MOV	#'M,R1
+	BR	XSS3
+25$:	JMP	VPRET
+30$:	CMP	R1,#132.		; PF1 to PF4
+	BHI	40$
+	ADD	#'P-129.,R1
+	BR	XSS3
+40$:	CMP	R1,#137.		; Find to Next
+	BHI	50$
+	MOVB	XEDNO-133.(R1),R1
+	BR	XEDIT
+50$:	CMP	R1,#154.		; F5 to F20
+	BLOS	XFKEY
+	CMP	R1,#158.		; keypad Clear
+	BNE	55$
+	MOV	#'P,R1
+	TST	VPKPAM
+	BNE	XSS3
+	MOV	#VTESC,R1		; else it is Escape
+	JMP	PTKEY
+55$:	TST	VPKPAM			; 155 to 157: = / *
+	BEQ	60$
+	ADD	#'Q-155.,R1
+	BR	XSS3
+60$:	MOVB	XTOPC-155.(R1),R1
+	JMP	PTKEY
+
+; SS3 and the byte in R1.
+	.ENABL	LSB
+XSS3:	MOV	R1,-(SP)
+	MOV	#'O,R1
+	JSR	PC,VPINTR
+	MOV	(SP)+,R1
+	JMP	PTKEY
+
+; An editing key, R1 its number: CSI n ~, from level 2.
+	.ENABL	LSB
+XEDIT:	CMP	VPLVL,#2
+	BHIS	XTILD
+	CLC				; nothing sent is not a failure
+	RTS	PC
+
+; CSI R1 ~, R1 below 100.
+	.ENABL	LSB
+XTILD:	MOV	R1,-(SP)
+	MOV	#'[,R1
+	JSR	PC,VPINTR
+	MOV	(SP),R1
+	CLR	R0
+	DIV	#10.,R0
+	MOV	R1,(SP)			; the units
+	TST	R0
+	BEQ	10$
+	MOV	R0,R1
+	ADD	#'0,R1
+	JSR	PC,PTKEY
+10$:	MOV	(SP)+,R1
+	ADD	#'0,R1
+	JSR	PC,PTKEY
+	MOV	#'~,R1
+	JMP	PTKEY
+
+; F5 to F20 (codes 139 to 154).  The numbers run 17 on from F6, skipping 22,
+; 27 and 30.
+	.ENABL	LSB
+XFKEY:	CMP	VPLVL,#2
+	BHIS	10$
+	SUB	#145.,R1		; level 1: F11, F12, F13
+	BLO	90$
+	CMP	R1,#2
+	BHI	90$
+	MOVB	XOLD(R1),R1
+	JMP	PTKEY
+10$:	CMP	R1,#139.		; F5
+	BNE	20$
+	MOV	#15.,R1
+	BR	XTILD
+20$:	SUB	#123.,R1		; F6 (140) -> 17
+	CMP	R1,#21.
+	BLOS	30$
+	INC	R1
+30$:	CMP	R1,#26.
+	BLOS	40$
+	INC	R1
+40$:	CMP	R1,#29.
+	BLOS	50$
+	INC	R1
+50$:	BR	XTILD
+90$:	CLC				; (the caller takes carry for a failure)
+	RTS	PC
+
+; The keypad: codes 14 to 23 the digits, 24 to 26 - + and period.
+	.ENABL	LSB
+XPAD:	TST	VPKPAM
+	BEQ	20$
+	CMP	R1,#23.
+	BHI	10$
+	ADD	#'p-14.,R1
+	BR	XSS3
+10$:	MOVB	XPADA-24.(R1),R1
+	BR	XSS3
+20$:	CMP	R1,#23.
+	BHI	30$
+	ADD	#'0-14.,R1
+	JMP	PTKEY
+30$:	MOVB	XPADN-24.(R1),R1
+	JMP	PTKEY
+
+; DECRQPSR: only Ps 2, the tab stops, is answered.  Columns count from 1; the
+; first column is never listed.  The list stops where the reply buffer does.
+	.ENABL	LSB
+VPRQPS::
+	CMP	VPNUM,#2
+	BNE	90$
+	MOV	#VPRESP,R3		; R3 builds the reply
+	MOVB	#VTESC,(R3)+
+	MOVB	#'P,(R3)+
+	MOVB	#'2,(R3)+
+	MOVB	#'$,(R3)+
+	MOVB	#'u,(R3)+
+	MOV	#1,R2			; the column, from 0
+10$:	JSR	PC,VPTBIT
+	BITB	R5,(R0)
+	BEQ	30$
+	CMP	R3,#VPRESP+RESPL-5	; room for /nn and ST?
+	BHIS	40$
+	CMP	R3,#VPRESP+5		; not before the first
+	BLOS	20$
+	MOVB	#'/,(R3)+
+20$:	MOV	R2,R1
+	INC	R1
+	MOV	R2,-(SP)
+	MOV	R3,R2
+	JSR	PC,VPDEC
+	MOV	R2,R3
+	MOV	(SP)+,R2
+30$:	INC	R2
+	CMP	R2,#SCRSTR
+	BLO	10$
+40$:	MOVB	#VTESC,(R3)+
+	MOVB	#'\,(R3)+
+	MOV	#VPRESP,VPRPTR
+	SUB	#VPRESP,R3
+	MOV	R3,VPRLEN
+90$:	RTS	PC
+
+; DECRSPS: clear the stops and read the columns that follow.
+	.ENABL	LSB
+VPTBST::
+	MOV	#TABSTP,R0
+	MOV	#SCRSTR/8.,R1
+10$:	CLRB	(R0)+
+	SOB	R1,10$
+	CLR	VPTBAC
+	MOV	#2,VPRQF
+	MOV	#VPTABS,VPST
+	RTS	PC
+
+; A byte of the list: a digit, or / after a column.  VPTBND also takes the
+; last column at ST.
+	.ENABL	LSB
+VPTBCH::
+	CMP	R0,#'/
+	BEQ	VPTBND
+	SUB	#'0,R0
+	BLO	80$
+	CMP	R0,#9.
+	BHI	80$
+	MOV	VPTBAC,R1
+	CMP	R1,#SCRSTR
+	BHI	80$			; already past the line
+	MUL	#10.,R1
+	ADD	R0,R1
+	MOV	R1,VPTBAC
+80$:	RTS	PC
+VPTBND::
+	MOV	VPTBAC,R2
+	CLR	VPTBAC
+	DEC	R2			; columns count from 1
+	BLT	90$
+	CMP	R2,#SCRSTR
+	BHIS	90$
+	JSR	PC,VPTBIT
+	BISB	R5,(R0)
+90$:	RTS	PC
+
+; What the keys send that is not a run of letters.
+	.PSECT	VTDAT,D,RO
+XEDNO:	.BYTE	1,3,4,5,6		; Find Remove Select Prev Next
+XTOPC:	.BYTE	'=,'/,'*
+XPADA:	.BYTE	'm,'l,'n		; - + . under DECKPAM
+XPADN:	.BYTE	'-,'+,'.
+XOLD:	.BYTE	33,10,12		; F11 to F13 at level 1
+ .EVEN
+	.PSECT	VTCOD,I,RO
+
+; ; VPDAS -- primary device attributes.  Out: VPRPTR/VPRLEN, the reply that
+; ; matches the conformance level and whether color is available.
+; Primary DA (DECID, CSI c): the reply for the level in force.
+	.ENABL	LSB
+VPDAS::
+	MOV	#VPDA,VPRPTR		; level 1: a VT102
+	MOV	#VPDAL,VPRLEN
+	CMP	VPLVL,#2
+	BLO	90$			; up to here if level 1
+	MOV	#VPDA2,VPRPTR		; level 2: a VT220
+	MOV	#VPDA2L,VPRLEN
+	TST	COLEN			; 22 (ANSI color) if color
+	BEQ	5$
+	MOV	#VPDC2,VPRPTR		; ... with color
+	MOV	#VPDC2L,VPRLEN
+5$:	CMP	VPLVL,#3		; level 3: a VT330/VT340
+	BLO	90$
+	MOV	#VPDA3,VPRPTR
+	MOV	#VPDA3L,VPRLEN
+	TST	COLEN
+	BEQ	90$
+	MOV	#VPDC3,VPRPTR		; ... with color
+	MOV	#VPDC3L,VPRLEN
+90$:	MOV	DECID,R0		; decTerminalID: another terminal's reply
+	BEQ	95$
+	ASL	R0
+	ASL	R0
+	MOV	DAIDT-4(R0),VPRPTR
+	MOV	DAIDT-2(R0),VPRLEN
+95$:	RTS	PC
+
+; The replies by DECID, from 1: VT220, VT102, VT101, VT100.
+	.PSECT	VTDAT,D,RO
+DAIDT:	.WORD	VPDA2,VPDA2L,VPDA,VPDAL,VPDA1,VPDA1L,VPDA0,VPDA0L
+	.PSECT	VTCOD,I,RO
+
+; ; VPDA2R -- secondary device attributes (CSI > c).
+; Secondary DA for level 2 and up: level 3 reports a VT340 (Pp 19).
+	.ENABL	LSB
+VPDA2R::
+	CMP	VPLVL,#2		; level 1 does not answer
+	BLO	90$
+	CMP	DECID,#2		; nor does a VT102 or below
+	BHIS	90$
+	MOV	#VPSDA,VPRPTR		; level 2 answer
+	MOV	#VPSDAL,VPRLEN
+	CMP	VPLVL,#3
+	BLO	90$
+	MOV	#VPSDA3,VPRPTR		; level 3 answer
+	MOV	#VPSDBL,VPRLEN
+90$:	RTS	PC
+
+; DECRQSS: answer DCS 1 $ r Pt ST for m (SGR), r (DECSTBM), " p (DECSCL) and
+; " q (DECSCA, 0 or 1), $ } (DECSASD) and $ ~ (DECSSDT); DCS 0 $ r ST for anything else. The second
+; parameter of DECSCL is reported as 1 for 7-bit and 0 for 8-bit controls.
+	.ENABL	LSB
+; ; VPRQSS -- DECRQSS, DCS $ q Pt ST.
+; ; In:  VPRQB/VPRQN the request text Pt (one or two bytes).
+; ; Out: DCS 1 $ r value Pt ST, or DCS 0 $ r ST, queued.  Uses R0-R5.
+VPRQSS::
+	MOV	#VPRESP,R2		; the reply starts DCS
+	MOVB	#VTESC,(R2)+
+	MOVB	#'P,(R2)+
+	MOV	VPRQN,R1		; the request's length
+	CMP	R1,#1			; one character: m or r
+	BNE	20$
+	MOVB	VPRQB,R0
+	CMP	R0,#'m
+	BEQ	30$
+	CMP	R0,#'r
+	BEQ	40$
+15$:	JMP	80$
+20$:	CMP	R1,#2			; two characters: "p "q $} $~
+	BNE	15$
+	CMPB	VPRQB,#'$
+	BNE	22$
+	MOV	STACT,R1
+	CMPB	VPRQB+1,#'}
+	BEQ	60$
+	MOV	STSTAT,R1
+	CMPB	VPRQB+1,#'~
+	BNE	15$
+60$:	JSR	PC,VPRQH		; header, the value, $ and the
+	ADD	#'0,R1			; final
+	MOVB	R1,(R2)+
+	MOVB	#'$,(R2)+
+	MOVB	VPRQB+1,(R2)+
+	BR	90$
+22$:	CMPB	VPRQB,#'"
+	BNE	80$
+	CMPB	VPRQB+1,#'p
+	BEQ	50$
+	CMPB	VPRQB+1,#'q
+	BNE	80$
+	JSR	PC,VPRQH		; DECSCA: header,
+	MOVB	#'0,(R2)+		; then 0 or 1 ...
+	TST	VPPRT
+	BEQ	25$
+	INCB	-1(R2)
+25$:	MOVB	#'",(R2)+		; ... and "q
+	MOVB	#'q,(R2)+
+	BR	90$
+30$:	JSR	PC,VPRQH		; SGR: header, then 0 and a
+	MOVB	#'0,(R2)+		; ;n for each attribute on
+	MOV	VPATTR,R3
+	BIT	#2*400,R3		; bold
+	BEQ	32$
+	MOVB	#';,(R2)+
+	MOVB	#'1,(R2)+
+32$:	BIT	#4*400,R3		; underline
+	BEQ	34$
+	MOVB	#';,(R2)+
+	MOVB	#'4,(R2)+
+34$:	BIT	#10*400,R3		; blink
+	BEQ	36$
+	MOVB	#';,(R2)+
+	MOVB	#'5,(R2)+
+36$:	BIT	#1*400,R3		; reverse
+	BEQ	38$
+	MOVB	#';,(R2)+
+	MOVB	#'7,(R2)+
+38$:	MOVB	#'m,(R2)+		; m
+	BR	90$
+40$:	JSR	PC,VPRQH		; DECSTBM: header, then
+	JSR	PC,VPMARG		; the margins, one based:
+	MOV	R4,R1			; top ;
+	INC	R1
+	JSR	PC,VPDEC
+	MOVB	#';,(R2)+
+	MOV	R5,R1			; bottom r
+	JSR	PC,VPDEC
+	MOVB	#'r,(R2)+
+	BR	90$
+50$:	JSR	PC,VPRQH		; DECSCL: header, then 6n for
+	MOVB	#'6,(R2)+		; the level ...
+	MOV	VPLVL,R1
+	ADD	#'0,R1
+	MOVB	R1,(R2)+
+	MOVB	#';,(R2)+
+	MOV	#'1,R1			; ... ; 1 for 7-bit controls
+	TST	VPS8			; or 0 for 8-bit, and "p
+	BEQ	52$
+	MOV	#'0,R1
+52$:	MOVB	R1,(R2)+
+	MOVB	#'",(R2)+
+	MOVB	#'p,(R2)+
+	BR	90$
+80$:	MOVB	#'0,(R2)+		; not one we know: 0 $ r
+	MOVB	#'$,(R2)+
+	MOVB	#'r,(R2)+
+90$:	MOVB	#VTESC,(R2)+		; ST
+	MOVB	#'\,(R2)+
+	MOV	#VPRESP,VPRPTR		; queue it
+	SUB	#VPRESP,R2
+	MOV	R2,VPRLEN
+	RTS	PC
+
+; The valid-request header 1 $ r.
+; ; VPRQH -- append the header of a valid answer, "1$r", at (R2)+.
+VPRQH:
+	MOVB	#'1,(R2)+
+	MOVB	#'$,(R2)+
+	MOVB	#'r,(R2)+
+	RTS	PC
+	.END

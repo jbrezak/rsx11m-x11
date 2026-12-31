@@ -1,0 +1,163 @@
+; rgpos.mac -- ReGIS position, vectors and pixel vectors
+;
+; Everything that moves the current point: P, V, pixel vectors and the (B)
+; (E) position stack.
+;
+; State: RGX,RGY the current point (0..799, 0..479); RGSEG the segment being
+; drawn; RGSTK,RGSP the saved points; RGMUL the pixel-vector multiplier.
+
+	.TITLE	RGPOS
+	.SBTTL	RSXTERM ReGIS position
+	.IDENT	/V0.02/
+	.LIBRARY	/LB:[1,1]BQTMAC/
+	.INCLUDE	/rgdef.mac/
+
+	.PSECT	VTCOD,I,RO
+
+; Take the pair read from [ ] (or made by a pixel vector) as the new current
+; point, then let the command act on the move (REGTPO).
+; In:  RGFX,RGNX and RGFY,RGNY = how (0 omitted, 1 absolute, 2 relative)
+;      and how much. Out: RGSEG,RGSEG+2 = the old point; RGX,RGY the new.
+	.ENABL	LSB
+REGGO::
+	TST	RGDEP			; [w,h] of a T option is a size
+	BEQ	10$
+	CMP	RGCMD,#'T
+	BNE	5$
+	JMP	REGTBR
+5$:	CMP	RGCMD,#'S		; S(A[ ][ ])
+	BNE	10$
+	JMP	REGADR
+10$:	MOV	RGX,RGSEG		; remember the old point
+	MOV	RGY,RGSEG+2.
+	TST	RGAON			; S(A) in force: the program's own
+	BEQ	20$			; coordinates (RGSCR)
+	JSR	PC,REGADM
+	BR	30$
+20$:	MOV	RGX,R3			; new x from the old, how and how much
+	MOV	RGFX,R1
+	MOV	RGNX,R2
+	JSR	PC,REGAX
+	MOV	R3,RGX
+	MOV	RGY,R3			; the same for y
+	MOV	RGFY,R1
+	MOV	RGNY,R2
+	JSR	PC,REGAX
+	MOV	R3,RGY
+30$:	MOV	RGCMD,R1		; what does this command do with it?
+	JMP	REGTPO
+
+; V: draw from the old point to the new one. Inside F( ) the new point is a
+; corner of the figure instead; with W(S1) the area down to the shading line
+; is filled first.
+; In:  RGSEG,RGSEG+2 = the old point.
+	.ENABL	LSB
+REGVEC::
+	TST	RGFILL			; inside F( ): only a corner
+	BEQ	10$
+	MOV	RGSEG,R0		; both ends of it
+	MOV	RGSEG+2.,R2
+	JSR	PC,REGVXY
+	JMP	REGVTX
+10$:	MOV	RGX,RGSEG+4.		; complete the segment
+	MOV	RGY,RGSEG+6.
+	ADD	#REGOFS,RGSEG		; to window pixels
+	ADD	#REGOFS,RGSEG+2.
+	ADD	#REGOFS,RGSEG+4.
+	ADD	#REGOFS,RGSEG+6.
+	TST	RGSHD			; W(S1): fill under it first
+	BEQ	20$
+	JSR	PC,REGSHV
+20$:	JMP	REGDRW
+
+; A position under C: the next point of a curve sequence, else a circle or arc.
+; (The two are in different sub-overlays.)
+	.ENABL	LSB
+REGCPS::
+	TST	RGSPM
+	BNE	10$
+	JMP	REGCUR
+10$:	JMP	REGSPP
+
+; One axis of a move. The result may be off the screen: the server clips.
+; In:  R3 = current value, R2 = value, R1 = how: 0 omitted, 1 absolute (-1 a
+;      saved screen position), 2 relative (3 a pixel vector).
+; Out: R3 = the new value, held to +-RGLIM so the arithmetic cannot wrap.
+	.ENABL	LSB
+REGAX::
+	TST	R1			; omitted: unchanged
+	BEQ	90$
+	CMP	R1,#2			; relative
+	BGE	10$
+	MOV	R2,R3			; absolute
+	BR	20$
+10$:	ADD	R2,R3
+	BVC	20$
+	MOV	#RGLIM,R3		; wrapped: the sign of R2 says which
+	TST	R2
+	BPL	90$
+	NEG	R3
+	BR	90$
+20$:	CMP	R3,#RGLIM
+	BLE	30$
+	MOV	#RGLIM,R3
+30$:	CMP	R3,#-RGLIM
+	BGE	90$
+	MOV	#-RGLIM,R3
+90$:	RTS	PC
+
+; A pixel vector: one digit, 0 to 7 (right, then anticlockwise in 45 degree
+; steps), moves P or draws V by W(M) pixels. The two constants hold dx+1 and
+; dy+1 (y down), two bits for each direction.
+; In:  R0 = the digit character.
+	.ENABL	LSB
+REGPV::
+	SUB	#'0,R0
+	CMP	R0,#7			; 8 and 9 do nothing
+	BHI	90$
+	ASL	R0
+	NEG	R0			; shift right by twice the direction
+	MOV	#36890.,R2		; dx+1 for directions 0..7
+	ASH	R0,R2
+	BIC	#^C3,R2
+	DEC	R2
+	MOV	#43265.,R4		; dy+1
+	ASH	R0,R4
+	BIC	#^C3,R4
+	DEC	R4
+	MUL	RGMUL,R2		; the low words are R3 and R5
+	MUL	RGMUL,R4
+	MOV	#3,RGFX			; relative in both, in screen
+	MOV	R3,RGNX			; directions
+	MOV	#3,RGFY
+	MOV	R5,RGNY
+	JSR	PC,REGGO
+90$:	RTS	PC
+
+; (B): save the current point. Saves past the stack's depth are dropped.
+	.ENABL	LSB
+REGPSH::
+	CMP	RGSP,#RGSMX		; full
+	BHIS	90$
+	MOV	RGSP,R1
+	MOV	RGX,RGSTK(R1)
+	MOV	RGY,RGSTK+2.(R1)
+	ADD	#4,RGSP
+90$:	RTS	PC
+
+; (E): go back to the last saved point. Under V this draws there, which is
+; how V(B)...V(E) closes a figure.
+	.ENABL	LSB
+REGPOP::
+	TST	RGSP			; empty
+	BEQ	90$
+	SUB	#4,RGSP
+	MOV	RGSP,R1
+	MOV	#-1,RGFX		; absolute, a screen position
+	MOV	RGSTK(R1),RGNX
+	MOV	#-1,RGFY
+	MOV	RGSTK+2.(R1),RGNY
+	JMP	REGGO
+90$:	RTS	PC
+
+	.END

@@ -1,0 +1,318 @@
+; XWMOT.MAC -- Motif look: palette, shadow GCs and bevelled boxes.
+; Reentrant, code only. All state lives in the caller's frame descriptor (XWN$)
+; and Motif block (XWB$, XB.*); a box is described by the XR.* block.
+;
+; Palette (the OSF/Motif defaults of the decfiles prototype): face #c4c7cc,
+; top shadow #e5e7eb, bottom shadow #4b5563, scrollbar trough #9ea3ab.
+;
+; XWMPIX  R0 = frame descriptor, R1 = Motif block. After XWNSET and before the
+;         window exists (X11PIX reads the next packet as its reply, so no events
+;         may be queued). Allocates the shadow and trough pixels into XB.TSP,
+;         XB.BSP and XB.TRP. Unless XWNSET found a background resource (it sets
+;         XWNRBG in XWDFLG), allocates the face color and makes it the white
+;         pixel, which is the window background; XB.FCP receives the white pixel
+;         either way. C set on failure. Clobbers R0-R5.
+; XWMGC   R0 = frame descriptor, R1 = Motif block. After XWNWIN. Creates the
+;         four fill GCs (XB.TSG, XB.BSG, XB.FCG, XB.TRG). C set on failure.
+;         Clobbers R0-R5.
+; XWMBEV  R0 = frame descriptor, R1 = Motif block, R2 = box block. Draws the box
+;         with a XR.T pixel shadow: light on top and left, dark on bottom and
+;         right, swapped when XBIN is set; XBFIL fills it with the face first.
+;         C set on failure. Clobbers R0-R5.
+
+	.TITLE	XWMOT Motif look
+	.IDENT	/V0.01/
+	.LIBRARY	/SY:[X11]X11.MLB/
+	.MCALL	XWN$, XWB$
+	XWN$
+	XWB$
+	.PSECT	XWCODE,I,RO
+
+; XWMPIX stack: 8 bytes of scratch (the color name), then these.
+PXDESC	= 8.
+PXBLK	= 10.
+
+	.ENABL	LSB
+XWMPIX::
+	MOV	R5,-(SP)
+	MOV	R4,-(SP)
+	MOV	R1,-(SP)
+	MOV	R0,-(SP)
+	SUB	#8.,SP
+	MOV	PXDESC(SP),R5
+	BIT	#XWNRBG,XWDFLG(R5)
+	BNE	30$			; a background resource: keep it
+	MOV	#"#c,(SP)
+	MOV	#"4c,2(SP)
+	MOV	#"7c,4(SP)
+	MOVB	#'c,6(SP)
+	JSR	PC,PXALC
+	BCS	90$
+	MOV	PXDESC(SP),R5
+	MOV	R0,XWDWHT(R5)
+	MOV	R1,XWDWHT+2(R5)
+30$:
+	MOV	PXDESC(SP),R5
+	MOV	PXBLK(SP),R4
+	MOV	XWDWHT(R5),XB.FCP(R4)
+	MOV	XWDWHT+2(R5),XB.FCP+2(R4)
+	MOV	#"#e,(SP)
+	MOV	#"5e,2(SP)
+	MOV	#"7e,4(SP)
+	MOVB	#'b,6(SP)
+	JSR	PC,PXALC
+	BCS	90$
+	MOV	PXBLK(SP),R4
+	MOV	R0,XB.TSP(R4)
+	MOV	R1,XB.TSP+2(R4)
+	MOV	#"#4,(SP)
+	MOV	#"b5,2(SP)
+	MOV	#"56,4(SP)
+	MOVB	#'3,6(SP)
+	JSR	PC,PXALC
+	BCS	90$
+	MOV	PXBLK(SP),R4
+	MOV	R0,XB.BSP(R4)
+	MOV	R1,XB.BSP+2(R4)
+	MOV	#"#9,(SP)
+	MOV	#"ea,2(SP)
+	MOV	#"3a,4(SP)
+	MOVB	#'b,6(SP)
+	JSR	PC,PXALC
+	BCS	90$
+	MOV	PXBLK(SP),R4
+	MOV	R0,XB.TRP(R4)
+	MOV	R1,XB.TRP+2(R4)
+	ADD	#8.,SP
+	MOV	(SP)+,R4
+	MOV	(SP)+,R4
+	MOV	(SP)+,R4
+	MOV	(SP)+,R5
+	CLC
+	RTS	PC
+90$:
+	ADD	#8.,SP
+	MOV	(SP)+,R4
+	MOV	(SP)+,R4
+	MOV	(SP)+,R4
+	MOV	(SP)+,R5
+	SEC
+	RTS	PC
+
+; Allocate the seven-character color name at the scratch area; returns the pixel.
+; The descriptor is at PXDESC+2 because of the return address.
+	.ENABL	LSB
+PXALC:
+	MOV	PXDESC+2(SP),R5
+	MOV	R5,R0
+	ADD	#XWDCMP,R0
+	MOV	R5,R1
+	ADD	#XWDWR,R1
+	MOV	SP,R2
+	ADD	#2,R2
+	MOV	#7.,R3
+	CALL	X11PIX
+	RTS	PC
+
+; XWMGC stack: the create-GC parameter block (16 bytes), the foreground value
+; (4), then the descriptor and the Motif block.
+GCDESC	= 20.
+GCBLK	= 22.
+	.ENABL	LSB
+XWMGC::
+	MOV	R5,-(SP)
+	MOV	R4,-(SP)
+	MOV	R1,-(SP)
+	MOV	R0,-(SP)
+	SUB	#20.,SP
+	MOV	#XB.TSP,R4
+	MOV	#XB.TSG,R3
+	JSR	PC,GCONE
+	BCS	90$
+	MOV	#XB.BSP,R4
+	MOV	#XB.BSG,R3
+	JSR	PC,GCONE
+	BCS	90$
+	MOV	#XB.FCP,R4
+	MOV	#XB.FCG,R3
+	JSR	PC,GCONE
+	BCS	90$
+	MOV	#XB.TRP,R4
+	MOV	#XB.TRG,R3
+	JSR	PC,GCONE
+	BCS	90$
+	ADD	#20.,SP
+	MOV	(SP)+,R4
+	MOV	(SP)+,R4
+	MOV	(SP)+,R4
+	MOV	(SP)+,R5
+	CLC
+	RTS	PC
+90$:
+	ADD	#20.,SP
+	MOV	(SP)+,R4
+	MOV	(SP)+,R4
+	MOV	(SP)+,R4
+	MOV	(SP)+,R5
+	SEC
+	RTS	PC
+
+; One GC: R4 = offset of the pixel, R3 = offset of the GC ID, in the Motif block.
+; A GC that is not forced to carry anything else keeps the default function.
+; Offsets inside include the return address.
+	.ENABL	LSB
+GCONE:
+	MOV	GCDESC+2(SP),R5
+	MOV	R5,R0
+	ADD	#XWDIDB,R0
+	MOV	R3,-(SP)
+	MOV	R4,-(SP)
+	CALL	XIDALC
+	MOV	(SP)+,R4
+	MOV	(SP)+,R3
+	BCS	90$
+	MOV	GCBLK+2(SP),R5
+	ADD	R5,R3
+	MOV	R0,(R3)+
+	MOV	R1,(R3)
+	MOV	R5,R3
+	ADD	R4,R3
+	MOV	(R3)+,16.+2(SP)
+	MOV	(R3),18.+2(SP)
+	MOV	R0,2(SP)
+	MOV	R1,4(SP)
+	MOV	GCDESC+2(SP),R5
+	MOV	XWDWIN(R5),6(SP)
+	MOV	XWDWIN+2(R5),8.(SP)
+	MOV	#4.,10.(SP)
+	CLR	12.(SP)
+	MOV	SP,R0
+	ADD	#18.,R0
+	MOV	R0,14.(SP)
+	MOV	#1,16.(SP)
+	MOV	XWDOBF(R5),R0
+	MOV	SP,R1
+	ADD	#2,R1
+	CLR	R2
+	CALL	XCRGC
+	MOV	GCDESC+2(SP),R2
+	JSR	PC,@XWDWR(R2)
+90$:
+	RTS	PC
+
+; XWMBEV stack: the fill parameter block (12 bytes), two rectangles (16), then
+; the descriptor, the Motif block and the box block.
+BVDESC	= 28.
+BVMOT	= 30.
+BVBOX	= 32.
+	.ENABL	LSB
+XWMBEV::
+	MOV	R5,-(SP)
+	MOV	R4,-(SP)
+	MOV	R3,-(SP)
+	MOV	R2,-(SP)
+	MOV	R1,-(SP)
+	MOV	R0,-(SP)
+	SUB	#28.,SP
+	MOV	BVBOX(SP),R3
+	BIT	#XBFIL,XR.TYP(R3)
+	BEQ	10$
+	MOV	(R3),12.(SP)
+	MOV	2(R3),14.(SP)
+	MOV	4(R3),16.(SP)
+	MOV	6(R3),18.(SP)
+	MOV	BVMOT(SP),R1
+	ADD	#XB.FCG,R1
+	MOV	#1,R2
+	JSR	PC,BVFILL
+	BCS	90$
+10$:
+	MOV	BVBOX(SP),R3
+	TST	XR.T(R3)
+	BEQ	80$
+	MOV	(R3),12.(SP)
+	MOV	2(R3),14.(SP)
+	MOV	4(R3),16.(SP)
+	MOV	XR.T(R3),18.(SP)
+	MOV	(R3),20.(SP)
+	MOV	2(R3),22.(SP)
+	MOV	XR.T(R3),24.(SP)
+	MOV	6(R3),26.(SP)
+	MOV	BVMOT(SP),R1
+	ADD	#XB.TSG,R1
+	BIT	#XBIN,XR.TYP(R3)
+	BEQ	20$
+	MOV	BVMOT(SP),R1
+	ADD	#XB.BSG,R1
+20$:
+	MOV	#2,R2
+	JSR	PC,BVFILL
+	BCS	90$
+	MOV	BVBOX(SP),R3
+	MOV	(R3),12.(SP)
+	MOV	2(R3),R0
+	ADD	6(R3),R0
+	SUB	XR.T(R3),R0
+	MOV	R0,14.(SP)
+	MOV	4(R3),16.(SP)
+	MOV	XR.T(R3),18.(SP)
+	MOV	(R3),R0
+	ADD	4(R3),R0
+	SUB	XR.T(R3),R0
+	MOV	R0,20.(SP)
+	MOV	2(R3),22.(SP)
+	MOV	XR.T(R3),24.(SP)
+	MOV	6(R3),26.(SP)
+	MOV	BVMOT(SP),R1
+	ADD	#XB.BSG,R1
+	BIT	#XBIN,XR.TYP(R3)
+	BEQ	30$
+	MOV	BVMOT(SP),R1
+	ADD	#XB.TSG,R1
+30$:
+	MOV	#2,R2
+	JSR	PC,BVFILL
+	BCS	90$
+80$:
+	ADD	#28.,SP
+	MOV	(SP)+,R0
+	MOV	(SP)+,R1
+	MOV	(SP)+,R2
+	MOV	(SP)+,R3
+	MOV	(SP)+,R4
+	MOV	(SP)+,R5
+	CLC
+	RTS	PC
+90$:
+	ADD	#28.,SP
+	MOV	(SP)+,R0
+	MOV	(SP)+,R1
+	MOV	(SP)+,R2
+	MOV	(SP)+,R3
+	MOV	(SP)+,R4
+	MOV	(SP)+,R5
+	SEC
+	RTS	PC
+
+; Fill R2 rectangles (at 14(SP) here) with the GC ID pair at R1.
+	.ENABL	LSB
+BVFILL:
+	MOV	BVDESC+2(SP),R3
+	MOV	XWDWIN(R3),2(SP)
+	MOV	XWDWIN+2(R3),4(SP)
+	MOV	(R1)+,6(SP)
+	MOV	(R1),8.(SP)
+	MOV	SP,R0
+	ADD	#14.,R0
+	MOV	R0,10.(SP)
+	MOV	R2,12.(SP)
+	MOV	XWDOBF(R3),R0
+	MOV	SP,R1
+	ADD	#2,R1
+	CLR	R2
+	CALL	XPFREC
+	MOV	BVDESC+2(SP),R2
+	JSR	PC,@XWDWR(R2)
+	RTS	PC
+
+	.END

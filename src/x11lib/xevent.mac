@@ -1,0 +1,113 @@
+; XEVENT.MAC -- Core input event decoders for X11 clients.
+; X11BTN/X11KEY: R0=32-byte event, R1=byte order, R2=30-byte output.
+; Output words: time low/high, root/event/child IDs low/high, root X/Y,
+; event X/Y, state, detail and same-screen. No I/O or static data.
+
+	.TITLE	XEVENT input event decoders
+	.IDENT	/V0.01/
+	.LIBRARY	/SY:[X11]X11.MLB/
+	.MCALL	X11EV$
+	X11EV$
+	.PSECT	XCODE,I,RO
+
+; Decode ButtonPress after the caller checks the event type.
+	.ENABL	LSB
+X11BTN::
+	BR	X11INP
+
+; Decode KeyPress after the caller checks the event type.
+	.ENABL	LSB
+X11KEY::
+	BR	X11INP
+
+; Decode the common button/key event fields into caller storage.
+	.ENABL	LSB
+X11INP:
+	MOV	R0,-(SP)
+	MOV	R1,-(SP)
+	MOV	R2,-(SP)
+	MOV	4(SP),R0
+	ADD	#XEVTIM,R0
+	MOV	2(SP),R1
+	CALL	X11G32
+	MOV	(SP),R4
+	MOV	R0,(R4)+
+	MOV	R1,(R4)+
+	MOV	R4,(SP)
+	MOV	4(SP),R0
+	ADD	#XEVROOT,R0
+	MOV	2(SP),R1
+	CALL	X11G32
+	MOV	(SP),R4
+	MOV	R0,(R4)+
+	MOV	R1,(R4)+
+	MOV	R4,(SP)
+	MOV	4(SP),R0
+	ADD	#XEVEVENT,R0
+	MOV	2(SP),R1
+	CALL	X11G32
+	MOV	(SP),R4
+	MOV	R0,(R4)+
+	MOV	R1,(R4)+
+	MOV	R4,(SP)
+	MOV	4(SP),R0
+	ADD	#XEVCHLD,R0
+	MOV	2(SP),R1
+	CALL	X11G32
+	MOV	(SP),R4
+	MOV	R0,(R4)+
+	MOV	R1,(R4)+
+	MOV	R4,(SP)
+	MOV	4(SP),R0
+	ADD	#XEVRX,R0
+	MOV	2(SP),R1
+	CALL	X11G16
+	MOV	(SP),R4
+	MOV	R0,(R4)+
+	MOV	R4,(SP)
+	MOV	4(SP),R0
+	ADD	#XEVRY,R0
+	MOV	2(SP),R1
+	CALL	X11G16
+	MOV	(SP),R4
+	MOV	R0,(R4)+
+	MOV	R4,(SP)
+	MOV	4(SP),R0
+	ADD	#XEVX,R0
+	MOV	2(SP),R1
+	CALL	X11G16
+	MOV	(SP),R4
+	MOV	R0,(R4)+
+	MOV	R4,(SP)
+	MOV	4(SP),R0
+	ADD	#XEVY,R0
+	MOV	2(SP),R1
+	CALL	X11G16
+	MOV	(SP),R4
+	MOV	R0,(R4)+
+	MOV	R4,(SP)
+	MOV	4(SP),R0
+	ADD	#XEVSTATE,R0
+	MOV	2(SP),R1
+	CALL	X11G16
+	MOV	(SP),R4
+	MOV	R0,(R4)+
+	MOV	R4,(SP)
+	MOV	4(SP),R4
+	MOVB	XEVDET(R4),R0
+	BIC	#^C377,R0
+	MOV	(SP),R4
+	MOV	R0,(R4)+
+	MOV	R4,(SP)
+	MOV	4(SP),R3
+	MOVB	XEVSAME(R3),R0
+	BIC	#^C377,R0
+	MOV	(SP),R4
+	MOV	R0,(R4)
+	MOV	(SP),R0
+	SUB	#30.,R0
+	ADD	#6.,SP
+	MOV	#30.,R1
+	RTS	PC
+
+	.END

@@ -1,0 +1,865 @@
+; XWMENU.MAC -- Motif menu bar and pulldown menus.
+; Reentrant, code only. The caller owns the menu block (XE.* offsets from XWE$ in
+; X11.MLB), the menu and item tables and the Motif block (XWB$, after XWMPIX and
+; XWMGC). The widget lays out, draws and hit-tests; it reports which command to run
+; and the client runs it.
+;
+; The bar is XE.H high (22): a raised box with a flat XWBTN button per menu title,
+; the title of the open menu raised (armed). The pulldown is a raised box under
+; its title: a separator is an etched line, a selected radio item (XEFCHK) has a
+; diamond, the armed item is a raised box, and an item's accelerator text is
+; right aligned. A disabled item's label and accelerator are grey. Item
+; rows are 20 pixels (separators 8), the label starts 26 pixels from the left
+; edge and the baseline is 14 pixels down the row. The text is drawn in the main
+; window's GC.
+;
+; Menu records (4 words): title text, title length, item table, item count.
+; Item records (8 words, XEI.*): label, length, accelerator, length, command,
+; flags (XEFSEP, XEFCHK, XEFDIS), spare. The client keeps the tables, and for a
+; menu whose items change (a device list) the XE.HOK routine refreshes the table
+; and the item count in the menu record just before the menu opens.
+;
+; XWELAY  R0 = menu block. Computes the title positions XE.MX and widths XE.MW
+;         (the text width plus 16, from 8 pixels in; the XE.RGT menu goes to the
+;         right edge). Call it once the widths are known and when XE.W changes.
+;         Clobbers R0-R4.
+; XWEOPN  R0 = menu block, R1 = menu index. Opens the menu: calls XE.HOK, sets
+;         XE.OPN, clears XE.SEL and computes the dropdown XE.DX, XE.DW, XE.DH
+;         (kept inside the bar width). Clobbers R0-R4.
+; XWECLS  R0 = menu block. Closes the menu (XE.OPN and XE.SEL become -1).
+;         Clobbers nothing.
+; XWEHIT  R0 = menu block, R1 = x, R2 = y of a button press. Returns R0 = the part
+;         and R1 = its index: XEPBAR (a title: R1 = menu), XEPITM (an item that can
+;         run: R1 = item), XEPDIS (a separator or disabled item, R1 = item: do
+;         nothing) or XEPNON (anywhere else: close the menu). Clobbers R0-R4.
+; XWEKEY  R0 = menu block, R1 = XEK action (Up, Down, Left, Right, Return, Escape),
+;         for use while a menu is open. Up and Down arm the next item that can run
+;         (wrapping); Left and Right open the neighbouring menu; Return runs the
+;         armed item; Escape closes. Returns R0 = XERRUN with the command in R1
+;         (the menu is closed), XERCLS (it was closed) or XERNON. Clobbers R0-R4.
+; XWERUN  R0 = menu block, R1 = an item of the open menu (from XWEHIT). Closes the
+;         menu and returns R0 = XERRUN with the item's command in R1. Clobbers
+;         R0-R3.
+; XWEDRW  R0 = main window descriptor (XWD*), R1 = Motif block, R2 = menu block.
+;         Draws the bar (none when XE.CNT is 0) and the open pulldown. C set on
+;         failure. Clobbers R0-R5.
+; The width routine XE.WFN must keep R2 for its result and may clobber only R0,
+; R1 and R3.
+
+	.TITLE	XWMENU Motif menu bar and menus
+	.IDENT	/V0.02/
+	.LIBRARY	/SY:[X11]X11.MLB/
+	.MCALL	XWN$, XWB$, XWF$, XWQ$, XWE$
+	XWN$
+	XWB$
+	XWF$
+	XWQ$
+	XWE$
+	.PSECT	XWCODE,I,RO
+
+XEIRH	= 20.			; item row height
+XEISEP	= 8.			; separator row height
+
+; Menu record R0 of the block at R5: R3 = its address.
+	.ENABL	LSB
+MREC:
+	MOV	R0,R3
+	ASL	R3
+	ASL	R3
+	ASL	R3
+	ADD	XE.TAB(R5),R3
+	RTS	PC
+
+; Item R0 of the open menu (block R5): R1 = its top y, R2 = its height, R3 = its
+; record. The item follows the heights of the items above it. Clobbers R0.
+	.ENABL	LSB
+ITEM:
+	MOV	R0,-(SP)
+	MOV	XE.OPN(R5),R0
+	JSR	PC,MREC
+	MOV	4.(R3),R3		; the item table
+	MOV	XE.DY(R5),R1
+	ADD	#2,R1
+	MOV	(SP),R0
+	BEQ	30$
+20$:
+	MOV	#XEIRH,R2
+	BIT	#XEFSEP,XEI.FLG(R3)
+	BEQ	25$
+	MOV	#XEISEP,R2
+25$:
+	ADD	R2,R1
+	ADD	#XEI.SIZ,R3
+	DEC	R0
+	BNE	20$
+30$:
+	MOV	#XEIRH,R2
+	BIT	#XEFSEP,XEI.FLG(R3)
+	BEQ	40$
+	MOV	#XEISEP,R2
+40$:
+	TST	(SP)+
+	RTS	PC
+
+	.ENABL	LSB
+XWELAY::
+	MOV	R5,-(SP)
+	MOV	R0,R5
+	CLR	R4
+	MOV	#8.,-(SP)		; the running x
+10$:
+	CMP	R4,XE.CNT(R5)
+	BHIS	50$
+	MOV	R4,R0
+	JSR	PC,MREC
+	MOV	(R3)+,R0
+	MOV	(R3),R1
+	JSR	PC,@XE.WFN(R5)
+	ADD	#16.,R2
+	MOV	R4,R3
+	ASL	R3
+	ADD	R5,R3
+	MOV	R2,XE.MW(R3)
+	MOV	(SP),XE.MX(R3)
+	ADD	R2,(SP)
+	INC	R4
+	BR	10$
+50$:
+	TST	(SP)+
+	MOV	XE.RGT(R5),R4
+	BMI	90$
+	MOV	R4,R3
+	ASL	R3
+	ADD	R5,R3
+	MOV	XE.W(R5),R0
+	SUB	#8.,R0
+	SUB	XE.MW(R3),R0
+	MOV	R0,XE.MX(R3)
+90$:
+	MOV	(SP)+,R5
+	RTS	PC
+
+	.ENABL	LSB
+XWEOPN::
+	MOV	R5,-(SP)
+	MOV	R0,R5
+	MOV	R1,XE.OPN(R5)
+	MOV	#-1,XE.SEL(R5)
+	TST	XE.HOK(R5)
+	BEQ	5$
+	MOV	R1,R0
+	JSR	PC,@XE.HOK(R5)
+5$:
+	MOV	XE.OPN(R5),R0
+	JSR	PC,MREC
+	MOV	6.(R3),-(SP)		; the item count
+	CLR	XE.DW(R5)
+	MOV	#4.,XE.DH(R5)
+	CLR	R4
+10$:
+	CMP	R4,(SP)
+	BHIS	50$
+	MOV	R4,R0
+	JSR	PC,ITEM
+	ADD	R2,XE.DH(R5)
+	BIT	#XEFSEP,XEI.FLG(R3)
+	BNE	40$
+	MOV	R3,-(SP)
+	MOV	(R3),R0
+	MOV	2.(R3),R1
+	JSR	PC,@XE.WFN(R5)
+	MOV	R2,-(SP)		; the label width
+	MOV	2.(SP),R3
+	MOV	XEI.ACC(R3),R0
+	MOV	XEI.ALN(R3),R1
+	JSR	PC,@XE.WFN(R5)
+	MOV	R2,R3
+	BEQ	30$
+	ADD	#24.,R3			; room for the accelerator
+30$:
+	ADD	(SP)+,R3
+	TST	(SP)+
+	CMP	R3,XE.DW(R5)
+	BLOS	40$
+	MOV	R3,XE.DW(R5)
+40$:
+	INC	R4
+	BR	10$
+50$:
+	TST	(SP)+
+	ADD	#32.,XE.DW(R5)
+	MOV	XE.OPN(R5),R0
+	ASL	R0
+	ADD	R5,R0
+	MOV	XE.MX(R0),XE.DX(R5)	; under its title, kept inside the bar width
+	MOV	XE.DX(R5),R1
+	ADD	XE.DW(R5),R1
+	MOV	XE.W(R5),R2
+	SUB	#4.,R2
+	CMP	R1,R2
+	BLOS	60$
+	MOV	R2,XE.DX(R5)
+	SUB	XE.DW(R5),XE.DX(R5)
+60$:
+	MOV	XE.H(R5),XE.DY(R5)
+	MOV	(SP)+,R5
+	RTS	PC
+
+; XWEPOP opens menu R1 (an index at or past XE.CNT: its record is in the table but
+; has no title on the bar) as a popup at window position R2, R3. R4 = the window
+; height. The dropdown is moved to keep inside the window. Keys and the pointer
+; then go through XWEKEY and XWEHIT as for a pulldown. Clobbers R0-R4.
+	.ENABL	LSB
+XWEPOP::
+	MOV	R5,-(SP)
+	MOV	R4,-(SP)
+	MOV	R3,-(SP)
+	MOV	R2,-(SP)
+	MOV	R0,-(SP)
+	JSR	PC,XWEOPN
+	MOV	(SP)+,R5		; the block
+	MOV	(SP)+,R2		; x
+	MOV	(SP)+,R3		; y
+	MOV	(SP)+,R1		; the window height
+	MOV	R2,R0			; x: inside the window width
+	ADD	XE.DW(R5),R0
+	MOV	XE.W(R5),R4
+	SUB	#4.,R4
+	CMP	R0,R4
+	BLOS	10$
+	MOV	R4,R2
+	SUB	XE.DW(R5),R2
+	BGE	10$
+	CLR	R2
+10$:
+	MOV	R2,XE.DX(R5)
+	MOV	R3,R0			; y: inside the window height
+	ADD	XE.DH(R5),R0
+	SUB	#2.,R1
+	CMP	R0,R1
+	BLOS	20$
+	MOV	R1,R3
+	SUB	XE.DH(R5),R3
+	BGE	20$
+	CLR	R3
+20$:
+	MOV	R3,XE.DY(R5)
+	MOV	(SP)+,R5
+	RTS	PC
+
+	.ENABL	LSB
+XWECLS::
+	MOV	#-1,XE.OPN(R0)
+	MOV	#-1,XE.SEL(R0)
+	RTS	PC
+
+	.ENABL	LSB
+XWEHIT::
+	MOV	R5,-(SP)
+	MOV	R0,R5
+	MOV	R2,-(SP)		; y at 2(SP)
+	MOV	R1,-(SP)		; x at (SP)
+	TST	XE.OPN(R5)
+	BMI	3$
+	CMP	XE.OPN(R5),XE.CNT(R5)
+	BGE	40$			; a popup menu: the whole window is the dropdown's
+3$:
+	CMP	2.(SP),XE.H(R5)
+	BHIS	40$
+	CLR	R4
+10$:
+	CMP	R4,XE.CNT(R5)
+	BHIS	80$
+	MOV	R4,R3
+	ASL	R3
+	ADD	R5,R3
+	CMP	(SP),XE.MX(R3)
+	BLO	20$
+	MOV	XE.MX(R3),R0
+	ADD	XE.MW(R3),R0
+	CMP	(SP),R0
+	BHIS	20$
+	MOV	#XEPBAR,R0
+	MOV	R4,R1
+	BR	90$
+20$:
+	INC	R4
+	BR	10$
+40$:
+	TST	XE.OPN(R5)
+	BMI	80$
+	CMP	(SP),XE.DX(R5)
+	BLO	80$
+	MOV	XE.DX(R5),R0
+	ADD	XE.DW(R5),R0
+	CMP	(SP),R0
+	BHIS	80$
+	MOV	XE.OPN(R5),R0
+	JSR	PC,MREC
+	MOV	6.(R3),-(SP)		; the item count: now x at 2(SP), y at 4(SP)
+	CLR	R4
+50$:
+	CMP	R4,(SP)
+	BHIS	75$
+	MOV	R4,R0
+	JSR	PC,ITEM
+	CMP	4.(SP),R1
+	BLO	75$
+	ADD	R2,R1
+	CMP	4.(SP),R1
+	BHIS	55$
+	MOV	#XEPITM,R0
+	BIT	#XEFDIS!XEFSEP,XEI.FLG(R3)
+	BEQ	52$
+	MOV	#XEPDIS,R0
+52$:
+	MOV	R4,R1
+	TST	(SP)+
+	BR	90$
+55$:
+	INC	R4
+	BR	50$
+75$:
+	TST	(SP)+
+80$:
+	CLR	R0
+	CLR	R1
+90$:
+	ADD	#4.,SP
+	MOV	(SP)+,R5
+	RTS	PC
+
+	.ENABL	LSB
+XWEKEY::
+	MOV	R5,-(SP)
+	MOV	R0,R5
+	CMP	R1,#XEKESC
+	BNE	10$
+	MOV	R5,R0
+	JSR	PC,XWECLS
+	MOV	#XERCLS,R0
+	BR	90$
+10$:
+	CMP	R1,#XEKDWN
+	BEQ	20$
+	CMP	R1,#XEKUP
+	BEQ	20$
+	CMP	R1,#XEKRGT
+	BEQ	50$
+	CMP	R1,#XEKLFT
+	BEQ	55$
+	CMP	R1,#XEKRET
+	BEQ	60$
+80$:
+	CLR	R0
+	BR	90$
+; Up and Down: arm the next item that can run, wrapping at the ends.
+20$:
+	MOV	#1,R4
+	CMP	R1,#XEKDWN
+	BEQ	22$
+	MOV	#-1,R4
+22$:
+	MOV	XE.OPN(R5),R0
+	JSR	PC,MREC
+	MOV	6.(R3),-(SP)		; the item count
+	BEQ	28$
+	MOV	R4,-(SP)		; the step
+	MOV	XE.SEL(R5),R4
+	MOV	2.(SP),-(SP)		; items left to try
+25$:
+	ADD	2.(SP),R4
+	BPL	26$
+	MOV	4.(SP),R4
+	DEC	R4
+26$:
+	CMP	R4,4.(SP)
+	BLO	27$
+	CLR	R4
+27$:
+	MOV	R4,R0
+	JSR	PC,ITEM
+	BIT	#XEFSEP!XEFDIS,XEI.FLG(R3)
+	BEQ	29$
+	DEC	(SP)
+	BNE	25$
+	BR	30$
+29$:
+	MOV	R4,XE.SEL(R5)
+30$:
+	CMP	(SP)+,(SP)+		; items left and the step
+28$:
+	TST	(SP)+			; the count
+	BR	80$
+; Right and Left: open the neighbouring menu, wrapping.
+50$:
+	CMP	XE.OPN(R5),XE.CNT(R5)
+	BLT	51$
+	JMP	80$			; a popup menu has no neighbours
+51$:
+	MOV	XE.OPN(R5),R1
+	INC	R1
+	CMP	R1,XE.CNT(R5)
+	BLO	57$
+	CLR	R1
+	BR	57$
+55$:
+	CMP	XE.OPN(R5),XE.CNT(R5)
+	BLT	56$
+	JMP	80$
+56$:
+	MOV	XE.OPN(R5),R1
+	DEC	R1
+	BPL	57$
+	MOV	XE.CNT(R5),R1
+	DEC	R1
+57$:
+	MOV	R5,R0
+	JSR	PC,XWEOPN
+	BR	80$
+; Return: run the armed item and close the menu.
+60$:
+	MOV	XE.SEL(R5),R1
+	BMI	80$
+	MOV	R5,R0
+	JSR	PC,XWERUN
+90$:
+	MOV	(SP)+,R5
+	RTS	PC
+
+	.ENABL	LSB
+XWERUN::
+	MOV	R5,-(SP)
+	MOV	R0,R5
+	MOV	R1,R0
+	JSR	PC,ITEM
+	MOV	XEI.CMD(R3),-(SP)
+	MOV	R5,R0
+	JSR	PC,XWECLS
+	MOV	(SP)+,R1
+	MOV	#XERRUN,R0
+	MOV	(SP)+,R5
+	RTS	PC
+
+; XWEDRW stack: the frame block for XWFDRW (12 bytes), the PolyFillRectangle
+; parameter block (12), nine rectangles (72), the ImageText8 parameter block (16),
+; the XWBTN block (24) and six locals; then the saved R0-R5 with the main window
+; descriptor, the Motif block and the menu block at these offsets. The helpers
+; are entered by JSR, so they see every offset 2 higher.
+EFB	= 0.
+EPB	= 12.
+ERS	= 24.
+ETP	= 96.
+EQB	= 112.
+ELP	= 136.			; loop counter
+EY	= 138.			; the item's top y
+ER	= 140.			; the item record
+EC	= 142.			; the item count
+ECX	= 144.			; the diamond's centre x
+ECY	= 146.			; and its top y
+EDESC	= 148.
+EMOT	= 150.
+EBLK	= 152.
+
+; Draw the frame block at 2(SP) through XWFDRW.
+	.ENABL	LSB
+EBOX:
+	MOV	EDESC+2(SP),R0
+	MOV	EMOT+2(SP),R1
+	MOV	SP,R2
+	ADD	#2,R2
+	CALL	XWFDRW
+	RTS	PC
+
+; Fill R2 rectangles (those at 26(SP) here) with the GC ID pair at R1.
+	.ENABL	LSB
+EFIL:
+	MOV	EDESC+2(SP),R3
+	MOV	XWDWIN(R3),EPB+2(SP)
+	MOV	XWDWIN+2(R3),EPB+4(SP)
+	MOV	(R1)+,EPB+6(SP)
+	MOV	(R1),EPB+8.(SP)
+	MOV	SP,R0
+	ADD	#ERS+2,R0
+	MOV	R0,EPB+10.(SP)
+	MOV	R2,EPB+12.(SP)
+	MOV	XWDOBF(R3),R0
+	MOV	SP,R1
+	ADD	#EPB+2,R1
+	CLR	R2
+	CALL	XPFREC
+	MOV	EDESC+2(SP),R2
+	JSR	PC,@XWDWR(R2)
+	RTS	PC
+
+; Draw the R1 characters at R0 at x = R2, baseline y = R3, in the window's GC.
+	.ENABL	LSB
+ETXT:
+	MOV	EDESC+2(SP),R5
+	MOV	XWDWIN(R5),ETP+2(SP)
+	MOV	XWDWIN+2(R5),ETP+4(SP)
+	MOV	XWDGC(R5),ETP+6(SP)
+	MOV	XWDGC+2(R5),ETP+8.(SP)
+	MOV	R2,ETP+10.(SP)
+	MOV	R3,ETP+12.(SP)
+	MOV	R1,ETP+14.(SP)
+	MOV	R0,ETP+16.(SP)
+	MOV	XWDOBF(R5),R0
+	MOV	SP,R1
+	ADD	#ETP+2,R1
+	CLR	R2
+	CALL	XIMTXT
+	MOV	EDESC+2(SP),R2
+	JSR	PC,@XWDWR(R2)
+	RTS	PC
+
+; ETXT for the label or accelerator of item ER: a disabled item's is drawn in
+; the dark shadow color (grey), with PolyText8 so that it has no background.
+	.ENABL	LSB
+EITXT:
+	MOV	ER+2(SP),R5
+	BIT	#XEFDIS,XEI.FLG(R5)
+	BEQ	ETXT
+	MOV	EDESC+2(SP),R5
+	MOV	XWDWIN(R5),ETP+2(SP)
+	MOV	XWDWIN+2(R5),ETP+4(SP)
+	MOV	EMOT+2(SP),R5
+	MOV	XB.BSG(R5),ETP+6(SP)
+	MOV	XB.BSG+2(R5),ETP+8.(SP)
+	MOV	R2,ETP+10.(SP)
+	MOV	R3,ETP+12.(SP)
+	MOV	R1,ETP+14.(SP)
+	MOV	R0,ETP+16.(SP)
+	MOV	EDESC+2(SP),R5
+	MOV	XWDOBF(R5),R0
+	MOV	SP,R1
+	ADD	#ETP+2,R1
+	CLR	R2
+	CALL	XPTX8
+	MOV	EDESC+2(SP),R2
+	JSR	PC,@XWDWR(R2)
+	RTS	PC
+
+; One menu bar title (index R4) as a flat XWBTN button, raised and armed while its
+; menu is open.
+	.ENABL	LSB
+ETTL:
+	MOV	EBLK+2(SP),R5
+	MOV	R4,R3
+	ASL	R3
+	ADD	R5,R3
+	MOV	XE.MX(R3),EQB+2+XQ.X(SP)
+	MOV	#2,EQB+2+XQ.Y(SP)
+	MOV	XE.MW(R3),EQB+2+XQ.W(SP)
+	MOV	XE.H(R5),R0
+	SUB	#4.,R0
+	MOV	R0,EQB+2+XQ.H(SP)
+	MOV	R4,R0
+	JSR	PC,MREC
+	MOV	(R3),R0
+	MOV	R0,EQB+2+XQ.TXT(SP)
+	MOV	2.(R3),R1
+	MOV	R1,EQB+2+XQ.LEN(SP)
+	JSR	PC,@XE.WFN(R5)
+	MOV	R2,EQB+2+XQ.TW(SP)
+	MOV	#14.,EQB+2+XQ.TY(SP)
+	MOV	#XQFLT,EQB+2+XQ.FLG(SP)
+	CMP	R4,XE.OPN(R5)
+	BNE	10$
+	BIS	#XQARM,EQB+2+XQ.FLG(SP)
+10$:
+	CLR	EQB+2+XQ.TH(SP)
+	CLR	EQB+2+XQ.DGC(SP)
+	CLR	EQB+2+XQ.WFN(SP)	; XQ.TW is set above
+	MOV	EDESC+2(SP),R0
+	MOV	EMOT+2(SP),R1
+	MOV	SP,R2
+	ADD	#EQB+2,R2
+	CALL	XWBTN
+	RTS	PC
+
+	.ENABL	LSB
+XWEDRW::
+	MOV	R5,-(SP)
+	MOV	R4,-(SP)
+	MOV	R3,-(SP)
+	MOV	R2,-(SP)
+	MOV	R1,-(SP)
+	MOV	R0,-(SP)
+	SUB	#148.,SP
+; the bar: a raised box, then a flat button for each title. A block with no
+; titles (XE.CNT 0: popups only, as for an option box) has no bar.
+	MOV	EBLK(SP),R5
+	TST	XE.CNT(R5)
+	BEQ	20$
+	CLR	EFB(SP)
+	CLR	EFB+2(SP)
+	MOV	XE.W(R5),EFB+4(SP)
+	MOV	XE.H(R5),EFB+6(SP)
+	MOV	#2,EFB+8.(SP)
+	MOV	#XFFIL!XFOUT,EFB+10.(SP)
+	JSR	PC,EBOX
+	BCS	86$
+	CLR	ELP(SP)
+10$:
+	MOV	EBLK(SP),R5
+	CMP	ELP(SP),XE.CNT(R5)
+	BHIS	20$
+	MOV	ELP(SP),R4
+	JSR	PC,ETTL
+	BCS	86$
+	INC	ELP(SP)
+	BR	10$
+20$:
+	MOV	EBLK(SP),R5
+	TST	XE.OPN(R5)
+	BPL	25$
+	JMP	89$
+86$:
+	ADD	#148.,SP
+	MOV	(SP)+,R0
+	MOV	(SP)+,R1
+	MOV	(SP)+,R2
+	MOV	(SP)+,R3
+	MOV	(SP)+,R4
+	MOV	(SP)+,R5
+	SEC
+	RTS	PC
+25$:
+; the pulldown: a raised box
+	MOV	XE.DX(R5),EFB(SP)
+	MOV	XE.DY(R5),EFB+2(SP)
+	MOV	XE.DW(R5),EFB+4(SP)
+	MOV	XE.DH(R5),EFB+6(SP)
+	MOV	#2,EFB+8.(SP)
+	MOV	#XFFIL!XFOUT,EFB+10.(SP)
+	JSR	PC,EBOX
+	BCS	86$
+	MOV	EBLK(SP),R5
+	MOV	XE.OPN(R5),R0
+	JSR	PC,MREC
+	MOV	6.(R3),EC(SP)
+	CLR	ELP(SP)
+30$:
+	MOV	EBLK(SP),R5
+	CMP	ELP(SP),EC(SP)
+	BHIS	87$
+	MOV	ELP(SP),R0
+	JSR	PC,ITEM
+	MOV	R1,EY(SP)
+	MOV	R3,ER(SP)
+	BIT	#XEFSEP,XEI.FLG(R3)
+	BEQ	40$
+; a separator: a dark line over a light one
+	MOV	XE.DX(R5),R0
+	ADD	#4.,R0
+	MOV	R0,ERS(SP)
+	MOV	EY(SP),R0
+	ADD	#3.,R0
+	MOV	R0,ERS+2(SP)
+	MOV	XE.DW(R5),R0
+	SUB	#8.,R0
+	MOV	R0,ERS+4(SP)
+	MOV	#1,ERS+6(SP)
+	MOV	EMOT(SP),R1
+	ADD	#XB.BSG,R1
+	MOV	#1,R2
+	JSR	PC,EFIL
+	BCS	88$
+	INC	ERS+2(SP)
+	MOV	EMOT(SP),R1
+	ADD	#XB.TSG,R1
+	MOV	#1,R2
+	JSR	PC,EFIL
+	BCS	88$
+	JMP	85$
+87$:
+	ADD	#148.,SP
+	MOV	(SP)+,R0
+	MOV	(SP)+,R1
+	MOV	(SP)+,R2
+	MOV	(SP)+,R3
+	MOV	(SP)+,R4
+	MOV	(SP)+,R5
+	CLC
+	RTS	PC
+88$:
+	ADD	#148.,SP
+	MOV	(SP)+,R0
+	MOV	(SP)+,R1
+	MOV	(SP)+,R2
+	MOV	(SP)+,R3
+	MOV	(SP)+,R4
+	MOV	(SP)+,R5
+	SEC
+	RTS	PC
+40$:
+; the armed item: a raised box
+	CMP	ELP(SP),XE.SEL(R5)
+	BNE	45$
+	MOV	XE.DX(R5),R0
+	ADD	#2,R0
+	MOV	R0,EFB(SP)
+	MOV	EY(SP),EFB+2(SP)
+	MOV	XE.DW(R5),R0
+	SUB	#4.,R0
+	MOV	R0,EFB+4(SP)
+	MOV	#XEIRH,EFB+6(SP)
+	MOV	#2,EFB+8.(SP)
+	MOV	#XFFIL!XFOUT,EFB+10.(SP)
+	JSR	PC,EBOX
+	BCS	88$
+45$:
+; a selected radio item: a diamond, 9 pixels across, centre DX+15
+	MOV	EBLK(SP),R5
+	MOV	ER(SP),R3
+	BIT	#XEFCHK,XEI.FLG(R3)
+	BNE	44$
+	JMP	60$
+44$:
+	MOV	XE.DX(R5),R0
+	ADD	#15.,R0
+	MOV	R0,ECX(SP)
+	MOV	EY(SP),R0
+	ADD	#5.,R0
+	MOV	R0,ECY(SP)
+; the outline: the left edge of each row (rows 0 to 8), then the right edge
+	CLR	R4
+	MOV	SP,R5
+	ADD	#ERS,R5
+46$:
+	MOV	R4,R0
+	CMP	R0,#4.
+	BLOS	47$
+	MOV	#8.,R0
+	SUB	R4,R0
+47$:
+	MOV	ECX(SP),R1
+	SUB	R0,R1
+	MOV	R1,(R5)+
+	MOV	ECY(SP),R1
+	ADD	R4,R1
+	MOV	R1,(R5)+
+	MOV	#1,(R5)+
+	MOV	#1,(R5)+
+	INC	R4
+	CMP	R4,#9.
+	BLO	46$
+	MOV	EDESC(SP),R1
+	ADD	#XWDGC,R1
+	MOV	#9.,R2
+	JSR	PC,EFIL
+	BCS	88$
+	CLR	R4
+	MOV	SP,R5
+	ADD	#ERS,R5
+48$:
+	MOV	R4,R0
+	CMP	R0,#4.
+	BLOS	49$
+	MOV	#8.,R0
+	SUB	R4,R0
+49$:
+	MOV	ECX(SP),R1
+	ADD	R0,R1
+	MOV	R1,(R5)+
+	MOV	ECY(SP),R1
+	ADD	R4,R1
+	MOV	R1,(R5)+
+	MOV	#1,(R5)+
+	MOV	#1,(R5)+
+	INC	R4
+	CMP	R4,#9.
+	BLO	48$
+	MOV	EDESC(SP),R1
+	ADD	#XWDGC,R1
+	MOV	#9.,R2
+	JSR	PC,EFIL
+	BCS	91$
+; the dark centre, rows 1 to 7
+	MOV	#1,R4
+	MOV	SP,R5
+	ADD	#ERS,R5
+50$:
+	MOV	R4,R0
+	CMP	R0,#4.
+	BLOS	51$
+	MOV	#8.,R0
+	SUB	R4,R0
+51$:
+	MOV	ECX(SP),R1
+	SUB	R0,R1
+	INC	R1
+	MOV	R1,(R5)+
+	MOV	ECY(SP),R1
+	ADD	R4,R1
+	MOV	R1,(R5)+
+	ASL	R0
+	DEC	R0
+	MOV	R0,(R5)+
+	MOV	#1,(R5)+
+	INC	R4
+	CMP	R4,#8.
+	BLO	50$
+	MOV	EMOT(SP),R1
+	ADD	#XB.BSG,R1
+	MOV	#7.,R2
+	JSR	PC,EFIL
+	BCS	91$
+60$:
+; the label, and the accelerator at the right edge
+	MOV	EBLK(SP),R5
+	MOV	ER(SP),R3
+	MOV	(R3),R0
+	MOV	2.(R3),R1
+	MOV	XE.DX(R5),R2
+	ADD	#26.,R2
+	MOV	EY(SP),R3
+	ADD	#14.,R3
+	JSR	PC,EITXT
+	BCS	91$
+	MOV	EBLK(SP),R5
+	MOV	ER(SP),R3
+	TST	XEI.ALN(R3)
+	BEQ	85$
+	MOV	XEI.ACC(R3),R0
+	MOV	XEI.ALN(R3),R1
+	MOV	R0,-(SP)
+	MOV	R1,-(SP)
+	JSR	PC,@XE.WFN(R5)
+	MOV	(SP)+,R1
+	MOV	(SP)+,R0
+	MOV	XE.DX(R5),R3
+	ADD	XE.DW(R5),R3
+	SUB	#12.,R3
+	SUB	R2,R3
+	MOV	R3,R2
+	MOV	EY(SP),R3
+	ADD	#14.,R3
+	JSR	PC,EITXT
+	BCS	91$
+85$:
+	INC	ELP(SP)
+	JMP	30$
+89$:
+	ADD	#148.,SP		; the stack first: ADD changes carry
+	MOV	(SP)+,R0
+	MOV	(SP)+,R1
+	MOV	(SP)+,R2
+	MOV	(SP)+,R3
+	MOV	(SP)+,R4
+	MOV	(SP)+,R5
+	CLC
+	RTS	PC
+91$:
+	ADD	#148.,SP
+	MOV	(SP)+,R0
+	MOV	(SP)+,R1
+	MOV	(SP)+,R2
+	MOV	(SP)+,R3
+	MOV	(SP)+,R4
+	MOV	(SP)+,R5
+	SEC
+	RTS	PC
+
+	.END

@@ -1,0 +1,1401 @@
+; XHPARS.MAC -- XHELP help file model (doc/xhelp.md section 2): the headings of
+; a file, the children of a topic with includes ("@file"), HELP's keyword
+; matching, and the text of a topic as a RAM file image for XFVTXT.
+;
+; Files are read only through XFVTXT (TXREC). The client supplies
+;   HOPEN  R0 = address of a file's 10 byte upper case name, blank padded:
+;          close the open file, open NAME.HLP in the help directory, set the
+;          XFVTXT variables for it and TXRSET. C set if it cannot be read.
+;
+; A file's headings are scanned once into a slot (two slots, the least
+; recently used one is replaced). A topic is a node of ND.SZ bytes:
+;   ND.FID  file id (HPFID)          ND.IDX  heading index, -1 for the file
+;   ND.DEL  levels taken off         ND.LEV  its level (the file itself is 0)
+;
+; HPFID   R0 = address of a 10 byte name -> R0 = file id. C set if full.
+; HPKIDS  R0 = node. Lists its children in KIDS (KCNT of them, KSZ bytes
+;         each: file id, heading index, delta): the headings of the file it
+;         includes first, then its own. C set if a file cannot be read.
+; HPNAME  R0 = child number -> R0 = its name (NAMEL bytes, upper case, blank
+;         padded) in NAMBUF. C set on error.
+; HPFIND  R0 = word address, R1 = its length -> R0 = child number, -1 none,
+;         -2 ambiguous (HELP's rule: the first child the word is a prefix of;
+;         an exact match is final; ambiguous if the next child matches too).
+;         A "#" synonym is followed (10 hops).
+; HPHAS   R0 = child number -> R0 = 1 if it can have children (it includes a
+;         file, or the next heading of its file is deeper), else 0.
+; HPROOT  R0 = file id, R1 = node -> the file as a node (levels lowered so the
+;         first heading is level 1). C set if it cannot be read.
+; HPNODE  R0 = child number, R1 = node -> fills the node. C set on error.
+; HPBODY  R0 = node. Describes its text to XHDOC (the file ranges it is read
+;         from, nothing is copied) and has XHDOC read it through once. C set on
+;         error.
+; HPDOC   Makes the document the file XFVTXT reads (TXGET = DGET and the
+;         others) and does TXRSET. BODYBL gets the number of blocks.
+
+	.TITLE	XHPARS XHELP help file model
+	.IDENT	/V0.01/
+	.ENABL	GBL
+
+ND.FID	= 0.
+ND.IDX	= 2.
+ND.DEL	= 4.
+ND.LEV	= 6.
+ND.SZ	= 8.
+
+HE.LV	= 0.		; heading level (digit), byte
+HE.FL	= 1.		; flags, byte
+HE.NM	= 2.		; name, 14 bytes
+HE.PH	= 16.		; position of the heading record: block high, low, offset
+HE.PL	= 18.
+HE.PO	= 20.
+HE.IX	= 22.		; pool entry of its include or synonym target
+HE.SZ	= 24.
+NAMEL	= 14.
+HF.INC	= 1		; "@file" follows the heading
+HF.SYN	= 2		; "#key"
+HF.STR	= 4		; "=string"
+
+MAXE	= 448.		; headings in a file
+MAXP	= 112.		; include and synonym targets in a file
+SL.FID	= 0.
+SL.CNT	= 2.
+SL.BAS	= 4.		; level of the first heading
+SL.USE	= 6.
+SL.NPL	= 8.
+SL.END	= 10.		; the next free entry
+SL.TAB	= 12.
+SL.POL	= SL.TAB+<MAXE*HE.SZ>
+SL.SZ	= SL.POL+<MAXP*10.>
+MAXF	= 256.		; file names
+KMAX	= 200.		; children listed
+KSZ	= 6.
+RBUFL	= 3072.	; room for the records built by hand (the contents page)
+
+	.PSECT	XPDATA,D,RW
+FNAMES:	.BLKB	MAXF*10.
+NFID:	.WORD	0
+CLOCK:	.WORD	0
+SLOT0:	.WORD	-1
+	.BLKB	SL.SZ-2
+SLOT1:	.WORD	-1
+	.BLKB	SL.SZ-2
+KIDS::	.BLKB	KMAX*KSZ
+KCNT::	.WORD	0
+RBUF::	.BLKB	RBUFL
+RBSZ::	.WORD	0		; bytes of RBUF in use
+BODYBL::
+	.WORD	0
+FLGS:	.WORD	0		; the topic's text rules (XHDOC's FL)
+AFTER:	.WORD	0
+SLP:	.WORD	0		; the slot being scanned (TXREC clobbers R5)
+SLFID:	.WORD	0
+SPOS:	.WORD	0,0,0
+EPOS:	.WORD	0,0,0
+LOW:	.WORD	0
+FULLF::	.WORD	0
+DELTA:	.WORD	0
+NLEV:	.WORD	0
+NIDX:	.WORD	0
+NFIDV:	.WORD	0
+WPTR:	.WORD	0
+WLEN:	.WORD	0
+HOPS:	.WORD	0
+SYNLV:	.WORD	0		; SYNHOP: the level, the key, the first prefix
+SYNKY:	.WORD	0
+SYNPF:	.WORD	0
+SYNID:	.WORD	0		; SYNNOT: the heading asked for, TXLBUF kept
+SYNTX:	.WORD	0
+SYNT1:	.ASCII	/(Same text as /
+SYNT1L	= .-SYNT1
+SYNLN:	.BLKB	SYNT1L+12.	; the line: text, the name, ".)"
+	.EVEN
+KMR3:	.WORD	0
+CURK:	.WORD	0
+WORDB:	.BLKB	NAMEL+2
+NAMBUF::
+	.BLKB	NAMEL+2
+INCN:	.BLKB	12.		; include target of the node
+INCF:	.WORD	0		; the node includes a file
+INCQ:	.WORD	0		; its first heading at the node's level + 1: end
+				; of the included file's text (index, -1 none)
+OWNS:	.WORD	0,0,0		; own text: start
+OWNE:	.WORD	0,0,0		; and end
+MODE:	.WORD	0
+TOKE:	.WORD	0
+MINL:	.WORD	0
+INCFID:	.WORD	0
+	.EVEN
+
+	.PSECT	XPCODE,I,RO
+
+; ---- small helpers --------------------------------------------------------
+; Z set if the 10 bytes at R0 and R1 are equal. Clobbers R0, R1.
+	.ENABL	LSB
+CMP10:
+	CMP	(R0)+,(R1)+
+	BNE	90$
+	CMP	(R0)+,(R1)+
+	BNE	90$
+	CMP	(R0)+,(R1)+
+	BNE	90$
+	CMP	(R0)+,(R1)+
+	BNE	90$
+	CMP	(R0)+,(R1)+
+90$:
+	RTS	PC
+
+; R0 = a character -> upper case.
+	.ENABL	LSB
+UPC:
+	CMPB	R0,#'a
+	BLO	90$
+	CMPB	R0,#'z
+	BHI	90$
+	SUB	#40,R0
+90$:
+	RTS	PC
+
+; Blank the XFVTXT line buffer. Clobbers R0, R1.
+	.ENABL	LSB
+BLNK:
+	MOV	TXLBUF,R0
+	MOV	TXCOLS,R1
+10$:
+	MOVB	#40,(R0)+
+	SOB	R1,10$
+	RTS	PC
+
+; R0 = file id -> R0 = address of its name.
+	.ENABL	LSB
+FNAD::
+	MOV	R1,-(SP)
+	MOV	R0,R1
+	ASL	R0
+	ASL	R0
+	ADD	R1,R0
+	ASL	R0
+	ADD	#FNAMES,R0
+	MOV	(SP)+,R1
+	RTS	PC
+
+; R0 = heading index, R5 = slot -> R0 = the entry (index * 24 + table).
+	.ENABL	LSB
+ENTAD:
+	MOV	R1,-(SP)
+	MOV	R0,R1
+	ASL	R1
+	ASL	R1
+	ASL	R1			; * 8
+	ASL	R0
+	ASL	R0
+	ASL	R0
+	ASL	R0
+	ASL	R0			; * 32
+	SUB	R1,R0
+	ADD	R5,R0
+	ADD	#SL.TAB,R0
+	MOV	(SP)+,R1
+	RTS	PC
+
+; R0 = child number -> R0 = its address in KIDS (number * 6).
+	.ENABL	LSB
+KIDAD::
+	MOV	R1,-(SP)
+	MOV	R0,R1
+	ASL	R0
+	ASL	R1
+	ASL	R1
+	ADD	R1,R0
+	ADD	#KIDS,R0
+	MOV	(SP)+,R1
+	RTS	PC
+
+; R0 = n -> R0 = n * 10.
+	.ENABL	LSB
+TIMES10:
+	MOV	R1,-(SP)
+	MOV	R0,R1
+	ASL	R0
+	ASL	R0
+	ADD	R1,R0
+	ASL	R0
+	MOV	(SP)+,R1
+	RTS	PC
+
+; Compare TXPOS with the position at R0 (block high, low, offset). C clear
+; and Z... : returns C set if TXPOS < that position. Clobbers R0.
+	.ENABL	LSB
+PCMP:
+	CMP	TXPOS,(R0)+
+	BLO	20$
+	BHI	10$
+	CMP	TXPOS+2,(R0)+
+	BLO	20$
+	BHI	10$
+	CMP	TXPOS+4,(R0)
+	BLO	20$
+10$:
+	CLC
+	RTS	PC
+20$:
+	SEC
+	RTS	PC
+
+; ---- file names -----------------------------------------------------------
+	.ENABL	LSB
+HPFID::
+	MOV	R1,-(SP)
+	MOV	R2,-(SP)
+	MOV	R3,-(SP)
+	MOV	R4,-(SP)
+	MOV	R0,R4			; the name
+	CLR	R3			; id
+	MOV	#FNAMES,R2
+10$:
+	CMP	R3,NFID
+	BHIS	30$
+	MOV	R4,R0
+	MOV	R2,R1
+	JSR	PC,CMP10
+	BEQ	40$
+	ADD	#10.,R2
+	INC	R3
+	BR	10$
+30$:
+	CMP	R3,#MAXF
+	BHIS	80$
+	MOV	R4,R0
+	MOV	#5,R1
+35$:
+	MOV	(R0)+,(R2)+
+	SOB	R1,35$
+	INC	NFID
+40$:
+	MOV	R3,R0
+	CLC
+	BR	90$
+80$:
+	SEC
+90$:
+	MOV	(SP)+,R4
+	MOV	(SP)+,R3
+	MOV	(SP)+,R2
+	MOV	(SP)+,R1
+	RTS	PC
+
+; STALEC: R5 = the slot just scanned. If HELP.IDX counted topics for this
+; file (a root) and the file now has a different number of headings at its first
+; level, the index is out of date: STALEF = 1 and STALNM = the file's name. Not
+; checked for a file with more headings than a slot holds, or once flagged.
+; Registers kept.
+	.ENABL	LSB
+STALEC::
+	TST	NOIDX
+	BEQ	95$
+	TST	STALEF
+	BNE	95$
+	CMP	SL.CNT(R5),#MAXE
+	BHIS	95$
+	MOV	R0,-(SP)
+	MOV	R1,-(SP)
+	MOV	R2,-(SP)
+	MOV	R3,-(SP)
+	MOV	R4,-(SP)
+	MOV	SLFID,R0
+	JSR	PC,FNAD
+	MOV	R0,R3			; the file's name
+	MOV	#CTAB,R4
+	MOV	CTN,R2
+	BEQ	90$
+10$:
+	MOV	R3,R0
+	MOV	R4,R1
+	ADD	#CT.NM,R1
+	MOV	#10.,-(SP)
+12$:
+	CMPB	(R0)+,(R1)+
+	BNE	14$
+	DEC	(SP)
+	BNE	12$
+14$:
+	TST	(SP)+			; the count left: 0 = the names matched
+	BEQ	20$
+	ADD	#CTSIZ,R4
+	DEC	R2
+	BNE	10$
+	BR	90$
+20$:
+	TST	CT.TP(R4)		; the index did not say: nothing to compare
+	BEQ	90$
+	CLR	R0			; headings at the first heading's level
+	MOV	SL.CNT(R5),R2
+	BEQ	30$
+	MOV	R5,R1
+	ADD	#SL.TAB,R1
+22$:
+	MOVB	(R1),R3
+	BIC	#^C377,R3
+	CMP	R3,SL.BAS(R5)
+	BNE	24$
+	INC	R0
+24$:
+	ADD	#HE.SZ,R1
+	DEC	R2
+	BNE	22$
+30$:
+	CMP	R0,CT.TP(R4)
+	BEQ	90$
+	INC	STALEF
+	MOV	SLFID,R0
+	JSR	PC,FNAD
+	MOV	#STALNM,R1
+	MOV	#10.,R2
+32$:
+	MOVB	(R0)+,(R1)+
+	SOB	R2,32$
+90$:
+	MOV	(SP)+,R4
+	MOV	(SP)+,R3
+	MOV	(SP)+,R2
+	MOV	(SP)+,R1
+	MOV	(SP)+,R0
+95$:
+	RTS	PC
+
+; ---- scanning a file into a slot -------------------------------------------
+; R5 = the slot, the file open at its start. Clobbers R0-R4.
+	.ENABL	LSB
+SCANF:
+	MOV	R5,SLP
+	CLR	SL.CNT(R5)
+	CLR	SL.NPL(R5)
+	CLR	SL.BAS(R5)
+	MOV	R5,SL.END(R5)
+	ADD	#SL.TAB,SL.END(R5)
+	CLR	AFTER
+10$:
+	MOV	TXPOS,SPOS
+	MOV	TXPOS+2,SPOS+2
+	MOV	TXPOS+4,SPOS+4
+	JSR	PC,BLNK
+	CALL	TXREC
+	BCC	12$
+	RTS	PC
+12$:
+	MOV	SLP,R5
+	MOV	TXLBUF,R1
+	MOVB	(R1),R0
+	CMPB	R0,#'1
+	BLO	40$
+	CMPB	R0,#'9
+	BHI	40$
+	JSR	PC,HEAD
+	BR	10$
+40$:
+	TST	AFTER
+	BEQ	10$
+	JSR	PC,DIRECT
+	BR	10$
+
+; The usable width of the record in TXLBUF -> R2.
+	.ENABL	LSB
+LIMIT:
+	MOV	TXWID,R2
+	CMP	R2,TXCOLS
+	BLOS	90$
+	MOV	TXCOLS,R2
+90$:
+	RTS	PC
+
+; A heading record, level digit in R0. Adds an entry. Clobbers R0-R4.
+	.ENABL	LSB
+HEAD:
+	SUB	#'0,R0
+	MOV	R0,R4			; level
+	TST	SL.CNT(R5)
+	BNE	5$
+	MOV	R4,SL.BAS(R5)
+5$:
+	CMP	SL.CNT(R5),#MAXE
+	BLO	6$
+	CLR	AFTER
+	RTS	PC
+6$:
+	MOV	SL.END(R5),R3		; the entry
+	MOVB	R4,HE.LV(R3)
+	CLRB	HE.FL(R3)
+	MOV	#-1,HE.IX(R3)
+	MOV	SPOS,HE.PH(R3)
+	MOV	SPOS+2,HE.PL(R3)
+	MOV	SPOS+4,HE.PO(R3)
+	MOV	R3,R0			; blank the name
+	ADD	#HE.NM,R0
+	MOV	#NAMEL,R1
+10$:
+	MOVB	#40,(R0)+
+	SOB	R1,10$
+	JSR	PC,LIMIT		; the name: after the digit and blanks,
+	MOV	TXLBUF,R1		; without trailing blanks
+	ADD	R2,R1			; R1 = the end of the text
+	MOV	TXLBUF,R2
+	INC	R2			; R2 = after the digit
+20$:
+	CMP	R2,R1
+	BHIS	40$
+	CMPB	(R2),#40
+	BNE	30$
+	INC	R2
+	BR	20$
+30$:
+	CMPB	-1(R1),#40		; trailing blanks
+	BNE	40$
+	DEC	R1
+	CMP	R1,R2
+	BHI	30$
+40$:
+	MOV	R3,R0
+	ADD	#HE.NM,R0
+50$:
+	CMP	R2,R1
+	BHIS	60$
+	MOV	R0,R4
+	SUB	R3,R4
+	CMP	R4,#HE.NM+NAMEL
+	BHIS	60$
+	MOVB	(R2)+,R4
+	CMPB	R4,#'a
+	BLO	55$
+	CMPB	R4,#'z
+	BHI	55$
+	SUB	#40,R4
+55$:
+	MOVB	R4,(R0)+
+	BR	50$
+60$:
+	MOV	#1,AFTER
+	INC	SL.CNT(R5)
+	ADD	#HE.SZ,SL.END(R5)
+	RTS	PC
+
+; The first text line after a heading (blank lines do not count): an "@",
+; "#" or "=" as its first character is a directive of the last entry.
+; Clobbers R0-R4.
+	.ENABL	LSB
+DIRECT:
+	JSR	PC,LIMIT
+	MOV	TXLBUF,R1
+	ADD	R1,R2			; R2 = the end of the text
+10$:
+	CMP	R1,R2
+	BHIS	90$			; a blank line: still after the heading
+	CMPB	(R1),#40
+	BNE	20$
+	INC	R1
+	BR	10$
+20$:
+	CLR	AFTER
+	MOV	SL.END(R5),R3
+	SUB	#HE.SZ,R3		; the heading's entry
+	MOVB	(R1)+,R0
+	CMPB	R0,#'@
+	BEQ	30$
+	CMPB	R0,#'#
+	BEQ	40$
+	CMPB	R0,#'=
+	BEQ	50$
+	RTS	PC
+30$:
+	BISB	#HF.INC,HE.FL(R3)
+	MOV	#1,MODE
+	BR	60$
+40$:
+	BISB	#HF.SYN,HE.FL(R3)
+	CLR	MODE
+	BR	60$
+50$:
+	BISB	#HF.STR,HE.FL(R3)
+	RTS	PC
+60$:
+	MOV	R1,TOKE			; the token ends at a blank
+62$:
+	CMP	TOKE,R2
+	BHIS	64$
+	MOV	TOKE,R4
+	CMPB	(R4),#40
+	BEQ	64$
+	INC	TOKE
+	BR	62$
+64$:
+	TST	MODE			; an include: drop device and directory
+	BEQ	70$
+	MOV	TOKE,R4
+66$:
+	CMP	R4,R1
+	BLOS	70$
+	DEC	R4
+	CMPB	(R4),#']
+	BEQ	68$
+	CMPB	(R4),#':
+	BNE	66$
+68$:
+	INC	R4
+	MOV	R4,R1
+70$:
+	CMP	SL.NPL(R5),#MAXP
+	BHIS	90$
+	MOV	SL.NPL(R5),R0
+	JSR	PC,TIMES10
+	ADD	R5,R0
+	ADD	#SL.POL,R0
+	MOV	SL.NPL(R5),HE.IX(R3)
+	INC	SL.NPL(R5)
+	MOV	R0,R4
+	MOV	#10.,R2
+72$:
+	MOVB	#40,(R4)+
+	SOB	R2,72$
+	MOV	#9.,R2
+74$:
+	CMP	R1,TOKE
+	BHIS	90$
+	MOVB	(R1)+,R4
+	CMPB	R4,#'.
+	BEQ	90$
+	CMPB	R4,#';
+	BEQ	90$
+	CMPB	R4,#'/
+	BEQ	90$
+	CMPB	R4,#'a
+	BLO	76$
+	CMPB	R4,#'z
+	BHI	76$
+	SUB	#40,R4
+76$:
+	MOVB	R4,(R0)+
+	SOB	R2,74$
+90$:
+	RTS	PC
+
+; ---- slots ------------------------------------------------------------------
+; R0 = file id -> R0 = the slot holding its headings (scanned if needed).
+; C set if the file cannot be read.
+	.ENABL	LSB
+HPSLOT::
+	MOV	R1,-(SP)
+	MOV	R2,-(SP)
+	MOV	R3,-(SP)
+	MOV	R4,-(SP)
+	MOV	R5,-(SP)
+	MOV	R0,SLFID
+	CMP	SLOT0+SL.FID,R0
+	BNE	5$
+	MOV	#SLOT0,R5
+	BR	50$
+5$:
+	CMP	SLOT1+SL.FID,R0
+	BNE	8$
+	MOV	#SLOT1,R5
+	BR	50$
+8$:
+	MOV	#SLOT0,R5		; replace the less recently used
+	CMP	SLOT0+SL.USE,SLOT1+SL.USE
+	BLOS	10$
+	MOV	#SLOT1,R5
+10$:
+	MOV	#-1,SL.FID(R5)
+	MOV	R5,SLP
+	MOV	SLFID,R0		; scanned before: copy it back from the VM
+	JSR	PC,XVLOAD		; store instead of reading the file again
+	BCC	20$
+19$:
+	MOV	SLFID,R0		; XVLOAD clobbered it
+	MOV	SLP,R5
+	JSR	PC,FNAD
+	JSR	PC,HOPEN
+	BCS	80$
+	MOV	SLP,R5
+	JSR	PC,SCANF
+	MOV	SLP,R5
+	JSR	PC,STALEC
+	MOV	SLFID,R0
+	MOV	SLP,R5
+	JSR	PC,XVSAVE
+20$:
+	MOV	SLP,R5
+	MOV	SLFID,SL.FID(R5)
+50$:
+	INC	CLOCK
+	MOV	CLOCK,SL.USE(R5)
+	MOV	R5,R0
+	CLC
+	BR	90$
+80$:
+	SEC
+90$:
+	MOV	(SP)+,R5
+	MOV	(SP)+,R4
+	MOV	(SP)+,R3
+	MOV	(SP)+,R2
+	MOV	(SP)+,R1
+	RTS	PC
+
+; ---- children -------------------------------------------------------------
+; R0 = fid, R1 = index, R2 = delta: add a child. Clobbers nothing.
+	.ENABL	LSB
+ADDKID:
+	MOV	R3,-(SP)
+	CMP	KCNT,#KMAX
+	BHIS	90$
+	MOV	R0,-(SP)
+	MOV	KCNT,R0
+	JSR	PC,KIDAD
+	MOV	R0,R3
+	MOV	(SP)+,R0
+	MOV	R0,(R3)+
+	MOV	R1,(R3)+
+	MOV	R2,(R3)+
+	INC	KCNT
+90$:
+	MOV	(SP)+,R3
+	RTS	PC
+
+; R3 = an entry (of slot R5) with an include flag: copy its target name to
+; INCN. C set if it has none. Clobbers R0-R2.
+	.ENABL	LSB
+INCOPY:
+	BITB	#HF.INC,HE.FL(R3)
+	BEQ	80$
+	MOV	HE.IX(R3),R0
+	BMI	80$
+	JSR	PC,TIMES10
+	ADD	R5,R0
+	ADD	#SL.POL,R0
+	MOV	#INCN,R1
+	MOV	#5,R2
+10$:
+	MOV	(R0)+,(R1)+
+	SOB	R2,10$
+	CLC
+	RTS	PC
+80$:
+	SEC
+	RTS	PC
+
+	.ENABL	LSB
+HPKIDS::
+	MOV	R1,-(SP)
+	MOV	R2,-(SP)
+	MOV	R3,-(SP)
+	MOV	R4,-(SP)
+	MOV	R5,-(SP)
+	MOV	R0,R4
+	MOV	ND.FID(R4),NFIDV
+	MOV	ND.IDX(R4),NIDX
+	MOV	ND.DEL(R4),DELTA
+	MOV	ND.LEV(R4),NLEV
+	CLR	KCNT
+	MOV	NFIDV,R0
+	JSR	PC,HPSLOT
+	BCC	5$
+	JMP	80$
+5$:
+	MOV	R0,R5
+	TST	NIDX
+	BMI	30$			; the file itself: no include
+	MOV	NIDX,R0
+	JSR	PC,ENTAD
+	MOV	R0,R3
+	JSR	PC,INCOPY
+	BCS	30$
+	MOV	#INCN,R0
+	JSR	PC,HPFID
+	BCS	30$
+	MOV	R0,INCFID
+	JSR	PC,HPSLOT
+	BCS	30$
+	MOV	R0,R5			; the included file's headings
+	CLR	LOW
+	MOV	NLEV,MINL
+	INC	MINL
+	CLR	R3
+20$:
+	CMP	R3,SL.CNT(R5)
+	BHIS	30$
+	MOV	R3,R0
+	JSR	PC,ENTAD
+	MOVB	HE.LV(R0),R0
+	CMP	R0,MINL
+	BLT	26$
+	TST	LOW
+	BEQ	22$
+	CMP	R0,LOW
+	BGT	26$
+22$:
+	MOV	R0,LOW
+	MOV	INCFID,R0
+	MOV	R3,R1
+	CLR	R2
+	JSR	PC,ADDKID
+26$:
+	INC	R3
+	BR	20$
+30$:
+	MOV	NFIDV,R0		; its own headings
+	JSR	PC,HPSLOT
+	BCS	80$
+	MOV	R0,R5
+	CLR	LOW
+	MOV	NIDX,R3
+	INC	R3
+32$:
+	CMP	R3,SL.CNT(R5)
+	BHIS	70$
+	MOV	R3,R0
+	JSR	PC,ENTAD
+	MOVB	HE.LV(R0),R0
+	SUB	DELTA,R0
+	TST	NIDX
+	BMI	34$
+	CMP	R0,NLEV			; not below the topic: its text ends
+	BLE	70$
+34$:
+	TST	R0
+	BLE	38$
+	TST	LOW
+	BEQ	36$
+	CMP	R0,LOW
+	BGT	38$
+36$:
+	MOV	R0,LOW
+	MOV	NFIDV,R0
+	MOV	R3,R1
+	MOV	DELTA,R2
+	JSR	PC,ADDKID
+38$:
+	INC	R3
+	BR	32$
+70$:
+	CLC
+	BR	90$
+80$:
+	SEC
+90$:
+	MOV	(SP)+,R5
+	MOV	(SP)+,R4
+	MOV	(SP)+,R3
+	MOV	(SP)+,R2
+	MOV	(SP)+,R1
+	RTS	PC
+
+; R0 = child number -> R4 = its KIDS record, R5 = its slot, R0 = its entry.
+; C set on error. R4 and R5 are not saved.
+	.ENABL	LSB
+KENT:
+	JSR	PC,KIDAD
+	MOV	R0,R4
+	MOV	(R4),R0
+	JSR	PC,HPSLOT
+	BCS	90$
+	MOV	R0,R5
+	MOV	2(R4),R0
+	JSR	PC,ENTAD
+	CLC
+90$:
+	RTS	PC
+
+	.ENABL	LSB
+HPHAS::
+	MOV	R1,-(SP)
+	MOV	R2,-(SP)
+	MOV	R3,-(SP)
+	MOV	R4,-(SP)
+	MOV	R5,-(SP)
+	JSR	PC,KENT
+	BCS	80$
+	MOV	R0,R3			; its entry
+	BITB	#HF.SYN,HE.FL(R3)
+	BNE	80$
+	BITB	#HF.INC,HE.FL(R3)
+	BNE	70$
+	MOV	2(R4),R0		; the next heading of the file
+	INC	R0
+	CMP	R0,SL.CNT(R5)
+	BHIS	80$
+	JSR	PC,ENTAD
+	CMPB	HE.LV(R0),HE.LV(R3)
+	BLE	80$
+70$:
+	MOV	#1,R0
+	BR	90$
+80$:
+	CLR	R0
+90$:
+	MOV	(SP)+,R5
+	MOV	(SP)+,R4
+	MOV	(SP)+,R3
+	MOV	(SP)+,R2
+	MOV	(SP)+,R1
+	RTS	PC
+
+	.ENABL	LSB
+HPNAME::
+	MOV	R1,-(SP)
+	MOV	R4,-(SP)
+	MOV	R5,-(SP)
+	JSR	PC,KENT
+	BCS	90$
+	ADD	#HE.NM,R0
+	MOV	#NAMBUF,R1
+	MOV	#NAMEL/2,R4
+10$:
+	MOV	(R0)+,(R1)+
+	SOB	R4,10$
+	MOV	#NAMBUF,R0
+	CLC
+90$:
+	MOV	(SP)+,R5
+	MOV	(SP)+,R4
+	MOV	(SP)+,R1
+	RTS	PC
+
+	.ENABL	LSB
+HPROOT::
+	MOV	R2,-(SP)
+	MOV	R5,-(SP)
+	MOV	R1,R2
+	MOV	R0,ND.FID(R2)
+	JSR	PC,HPSLOT
+	BCS	90$
+	MOV	R0,R5
+	MOV	#-1,ND.IDX(R2)
+	MOV	SL.BAS(R5),R0
+	BNE	10$
+	INC	R0
+10$:
+	DEC	R0
+	MOV	R0,ND.DEL(R2)
+	CLR	ND.LEV(R2)
+	CLC
+90$:
+	MOV	(SP)+,R5
+	MOV	(SP)+,R2
+	RTS	PC
+
+	.ENABL	LSB
+HPNODE::
+	MOV	R2,-(SP)
+	MOV	R3,-(SP)
+	MOV	R4,-(SP)
+	MOV	R5,-(SP)
+	MOV	R1,R3
+	JSR	PC,KENT
+	BCS	90$
+	MOV	(R4),ND.FID(R3)
+	MOV	2(R4),ND.IDX(R3)
+	MOV	4(R4),ND.DEL(R3)
+	MOVB	HE.LV(R0),R0
+	SUB	4(R4),R0
+	MOV	R0,ND.LEV(R3)
+	CLC
+90$:
+	MOV	(SP)+,R5
+	MOV	(SP)+,R4
+	MOV	(SP)+,R3
+	MOV	(SP)+,R2
+	RTS	PC
+
+; ---- matching -------------------------------------------------------------
+; Child R0 against WORDB, WLEN: C set if the word is not a prefix of its name
+; (a leading "/" or "$" ignored); else C clear, and Z set if it is the whole
+; name. Clobbers R0-R3.
+	.ENABL	LSB
+KMATCH:
+	MOV	R3,KMR3			; the callers keep R3: restored at each exit
+	JSR	PC,HPNAME
+	BCS	90$
+	MOV	#NAMBUF,R1
+	CMPB	(R1),#'/
+	BEQ	5$
+	CMPB	(R1),#'$
+	BNE	6$
+5$:
+	INC	R1
+6$:
+	MOV	#WORDB,R2
+	MOV	WLEN,R3
+	BEQ	20$
+10$:
+	CMPB	(R1)+,(R2)+
+	BNE	80$
+	SOB	R3,10$
+20$:
+	MOV	KMR3,R3
+	CMP	R1,#NAMBUF+NAMEL	; the whole name?
+	BHIS	30$
+	CMPB	(R1),#40
+	BEQ	30$
+	MOV	#1,R0			; a prefix only: Z clear, C clear
+	TST	R0
+	RTS	PC
+30$:
+	CMP	R0,R0			; Z set, C clear
+	RTS	PC
+80$:
+	MOV	KMR3,R3
+	SEC
+	RTS	PC
+90$:
+	MOV	KMR3,R3			; (MOV leaves C set)
+	RTS	PC
+
+; The synonym of child CURK: if its heading has "#key", find the key among
+; the later siblings (exact, else prefix), else an earlier exact one, and make
+; that CURK. Repeats up to 10 times. Clobbers R0-R5.
+	.ENABL	LSB
+ALIAS:
+	MOV	#10.,HOPS
+10$:
+	MOV	CURK,R0
+	JSR	PC,KENT
+	BCS	90$
+	MOV	R0,R3
+	BITB	#HF.SYN,HE.FL(R3)
+	BEQ	90$
+	MOV	HE.IX(R3),R0
+	BMI	90$
+	JSR	PC,TIMES10
+	ADD	R5,R0
+	ADD	#SL.POL,R0
+	MOV	R0,R1
+	MOV	#WORDB,R2		; the key becomes the word
+	MOV	#NAMEL,R3
+12$:
+	MOVB	#40,(R2)+
+	SOB	R3,12$
+	MOV	#WORDB,R2
+	CLR	WLEN
+	MOV	#10.,R3
+14$:
+	CMPB	(R1),#40
+	BEQ	16$
+	MOVB	(R1)+,(R2)+
+	INC	WLEN
+	SOB	R3,14$
+16$:
+	MOV	CURK,R3			; later siblings, exact
+	INC	R3
+20$:
+	CMP	R3,KCNT
+	BHIS	30$
+	MOV	R3,R0
+	JSR	PC,KMATCH
+	BCS	24$
+	BEQ	60$
+24$:
+	INC	R3
+	BR	20$
+30$:
+	MOV	CURK,R3			; later siblings, prefix
+	INC	R3
+32$:
+	CMP	R3,KCNT
+	BHIS	40$
+	MOV	R3,R0
+	JSR	PC,KMATCH
+	BCC	60$
+	INC	R3
+	BR	32$
+40$:
+	CLR	R3			; earlier siblings, exact
+42$:
+	CMP	R3,CURK
+	BHIS	90$
+	MOV	R3,R0
+	JSR	PC,KMATCH
+	BCS	44$
+	BEQ	60$
+44$:
+	INC	R3
+	BR	42$
+60$:
+	CMP	R3,CURK
+	BEQ	90$
+	MOV	R3,CURK
+	DEC	HOPS
+	BNE	10$
+90$:
+	RTS	PC
+
+	.ENABL	LSB
+HPFIND::
+	MOV	R1,-(SP)
+	MOV	R2,-(SP)
+	MOV	R3,-(SP)
+	MOV	R4,-(SP)
+	MOV	R5,-(SP)
+	MOV	R0,R2
+	MOV	R1,R3
+	CMP	R3,#NAMEL
+	BLOS	1$
+	MOV	#NAMEL,R3
+1$:
+	MOV	R3,WLEN
+	MOV	#WORDB,R0
+	MOV	#NAMEL,R1
+2$:
+	MOVB	#40,(R0)+
+	SOB	R1,2$
+	MOV	#WORDB,R4
+	TST	R3
+	BEQ	10$
+3$:
+	MOVB	(R2)+,R0
+	JSR	PC,UPC
+	MOVB	R0,(R4)+
+	SOB	R3,3$
+10$:
+	CLR	CURK
+12$:
+	CMP	CURK,KCNT
+	BHIS	70$
+	MOV	CURK,R0
+	JSR	PC,KMATCH
+	BCC	20$
+	INC	CURK
+	BR	12$
+20$:
+	BEQ	60$			; the whole name: final
+	MOV	CURK,-(SP)
+	INC	CURK
+	CMP	CURK,KCNT
+	BHIS	30$
+	MOV	CURK,R0
+	JSR	PC,KMATCH
+	BCS	30$
+	MOV	(SP)+,CURK		; the next one matches too: ambiguous
+	MOV	#-2,R0
+	CLC
+	BR	90$
+30$:
+	MOV	(SP)+,CURK
+60$:
+	JSR	PC,ALIAS
+	MOV	CURK,R0
+	CLC
+	BR	90$
+70$:
+	MOV	#-1,R0
+	CLC
+90$:
+	MOV	(SP)+,R5
+	MOV	(SP)+,R4
+	MOV	(SP)+,R3
+	MOV	(SP)+,R2
+	MOV	(SP)+,R1
+	RTS	PC
+
+; ---- a topic's text ---------------------------------------------------------
+; Copy the position of entry R0 to the 3 words at R1. Clobbers R0.
+	.ENABL	LSB
+ENTPOS:
+	MOV	HE.PH(R0),(R1)+
+	MOV	HE.PL(R0),(R1)+
+	MOV	HE.PO(R0),(R1)+
+	RTS	PC
+
+; Append TXLBUF's first R2 characters as a record of RBUF. Sets FULLF if it
+; does not fit. Keeps R2.
+	.ENABL	LSB
+APPEND::
+	MOV	RBSZ,R0
+	ADD	R2,R0
+	ADD	#4,R0
+	CMP	R0,#RBUFL
+	BLOS	5$
+	INC	FULLF
+	RTS	PC
+5$:
+	MOV	RBSZ,R0
+	ADD	#RBUF,R0
+	MOV	R2,(R0)+
+	MOV	TXLBUF,R1
+	TST	R2
+	BEQ	8$
+	MOV	R2,-(SP)
+6$:
+	MOVB	(R1)+,(R0)+
+	SOB	R2,6$
+	MOV	(SP)+,R2
+8$:
+	MOV	R2,R0
+	ADD	#2,R0
+	BIT	#1,R0
+	BEQ	9$
+	INC	R0
+9$:
+	ADD	R0,RBSZ
+	RTS	PC
+
+; A "#key" heading has no text of its own.  HPFIND follows it for a typed path;
+; this does the same for a topic picked by position (the tree, Next, history).
+; If heading NIDX of the slot at R5 is one, make NIDX the heading it names: a
+; later one at the same level before any heading above it, the whole name in
+; preference to a prefix.  Up to 10 hops.  Clobbers R0-R3.
+	.ENABL	LSB
+SYNHOP:
+	MOV	#10.,HOPS
+10$:
+	MOV	NIDX,R0
+	JSR	PC,ENTAD
+	BITB	#HF.SYN,HE.FL(R0)
+	BEQ	90$
+	MOVB	HE.LV(R0),R1
+	MOV	R1,SYNLV
+	MOV	HE.IX(R0),R0		; the key, in the string pool
+	BMI	90$
+	JSR	PC,TIMES10
+	ADD	R5,R0
+	ADD	#SL.POL,R0
+	MOV	R0,SYNKY
+	MOV	NIDX,R3
+	CLR	SYNPF			; the first prefix match (0: none)
+20$:
+	INC	R3
+	CMP	R3,SL.CNT(R5)
+	BHIS	60$
+	MOV	R3,R0
+	JSR	PC,ENTAD
+	MOVB	HE.LV(R0),R1
+	CMP	R1,SYNLV
+	BLT	60$			; a heading above: no more siblings
+	BGT	20$
+	ADD	#HE.NM,R0
+	CMPB	(R0),#'/		; a leading "/" or "$" is ignored
+	BEQ	25$
+	CMPB	(R0),#'$
+	BNE	27$
+25$:
+	INC	R0
+27$:
+	MOV	SYNKY,R1
+	MOV	#10.,R2
+30$:
+	CMPB	(R1),#40		; the end of the key
+	BEQ	40$
+	CMPB	(R1)+,(R0)+
+	BNE	20$
+	SOB	R2,30$
+40$:
+	CMPB	(R0),#40		; and of the name?
+	BEQ	50$
+	TST	SYNPF
+	BNE	20$
+	MOV	R3,SYNPF
+	BR	20$
+50$:
+	MOV	R3,NIDX
+	BR	70$
+60$:
+	MOV	SYNPF,R3
+	BEQ	90$
+	MOV	R3,NIDX
+70$:
+	DEC	HOPS
+	BNE	10$
+90$:
+	RTS	PC
+
+; After SYNHOP moved NIDX from SYNID, say whose text follows: a line and a
+; blank one in RBUF, added to the document ahead of the file.  SYNKY is the
+; key of the last hop, ended by a blank or 10 characters.  Clobbers R0-R3.
+	.ENABL	LSB
+SYNNOT:
+	CMP	NIDX,SYNID
+	BEQ	90$
+	MOV	#SYNT1,R0
+	MOV	#SYNLN,R1
+	MOV	#SYNT1L,R2
+10$:
+	MOVB	(R0)+,(R1)+
+	SOB	R2,10$
+	MOV	SYNKY,R0
+	MOV	#10.,R2
+20$:
+	CMPB	(R0),#40
+	BLOS	30$
+	MOVB	(R0)+,(R1)+
+	SOB	R2,20$
+30$:
+	MOVB	#'.,(R1)+
+	MOVB	#'),(R1)+
+	SUB	#SYNLN,R1
+	MOV	R5,-(SP)		; the slot (DADDS uses R5)
+	MOV	TXLBUF,SYNTX
+	MOV	#SYNLN,TXLBUF
+	CLR	RBSZ
+	MOV	R1,R2
+	JSR	PC,APPEND
+	CLR	R2
+	JSR	PC,APPEND
+	MOV	SYNTX,TXLBUF
+	CLR	R1
+	MOV	RBSZ,R2
+	JSR	PC,DADDS
+	MOV	(SP)+,R5
+90$:
+	RTS	PC
+
+; The text of the topic in R0 as a document (XHDOC): its own text, from its
+; heading to the next heading, then, if it includes a file, that file's text
+; before its first heading below the topic. Nothing is read here but the
+; headings of the slots; DPREP reads the text once for its size.
+	.ENABL	LSB
+HPBODY::
+	MOV	R1,-(SP)
+	MOV	R2,-(SP)
+	MOV	R3,-(SP)
+	MOV	R4,-(SP)
+	MOV	R5,-(SP)
+	MOV	R0,R4
+	MOV	ND.FID(R4),NFIDV
+	MOV	ND.IDX(R4),NIDX
+	MOV	ND.LEV(R4),NLEV
+	CLR	FULLF
+	CLR	INCF
+	JSR	PC,DCLR
+	MOV	NFIDV,R0
+	JSR	PC,HPSLOT
+	BCC	3$
+	JMP	80$
+3$:
+	MOV	R0,R5
+	TST	NIDX
+	BMI	20$
+	MOV	NIDX,SYNID
+	JSR	PC,SYNHOP		; "#key": the text is another heading's,
+	MOV	NIDX,ND.IDX(R4)		; and so are its subtopics (the links)
+	JSR	PC,SYNNOT
+	MOV	NIDX,R0			; a heading: from it to the next heading
+	JSR	PC,ENTAD
+	MOV	R0,R3
+	MOV	#OWNS,R1
+	JSR	PC,ENTPOS
+	MOV	#3,FLGS			; the heading is skipped, a directive dropped
+	JSR	PC,INCOPY
+	BCS	12$
+	MOV	#1,INCF
+12$:
+	MOV	NIDX,R0
+	INC	R0
+	CMP	R0,SL.CNT(R5)
+	BHIS	14$
+	JSR	PC,ENTAD
+	MOV	#OWNE,R1
+	JSR	PC,ENTPOS
+	BR	30$
+14$:
+	MOV	#-1,OWNE
+	BR	30$
+20$:
+	CLR	OWNS			; the file: its text before the first heading
+	MOV	#1,OWNS+2
+	CLR	OWNS+4
+	CLR	FLGS
+	TST	SL.CNT(R5)
+	BEQ	24$
+	CLR	R0
+	JSR	PC,ENTAD
+	MOV	#OWNE,R1
+	JSR	PC,ENTPOS
+	BR	30$
+24$:
+	MOV	#-1,OWNE
+30$:
+	MOV	NFIDV,R0
+	MOV	#OWNS,R1
+	MOV	#OWNE,R2
+	MOV	FLGS,R3
+	JSR	PC,DADDF
+	TST	INCF			; then the included file's text before its
+	BEQ	70$			; first heading below this topic
+	MOV	#INCN,R0
+	JSR	PC,HPFID
+	BCS	70$
+	MOV	R0,INCFID
+	JSR	PC,HPSLOT
+	BCS	70$
+	MOV	R0,R5
+	MOV	#-1,OWNE
+	MOV	NLEV,MINL
+	INC	MINL
+	CLR	R3
+32$:
+	CMP	R3,SL.CNT(R5)
+	BHIS	36$
+	MOV	R3,R0
+	JSR	PC,ENTAD
+	MOVB	HE.LV(R0),R1
+	CMP	R1,MINL
+	BLT	34$
+	MOV	#OWNE,R1
+	JSR	PC,ENTPOS
+	BR	36$
+34$:
+	INC	R3
+	BR	32$
+36$:
+	CLR	OWNS
+	MOV	#1,OWNS+2
+	CLR	OWNS+4
+	MOV	INCFID,R0
+	MOV	#OWNS,R1
+	MOV	#OWNE,R2
+	CLR	R3
+	JSR	PC,DADDF
+70$:
+	JSR	PC,DPREP
+	BCS	80$
+	CLC
+	BR	90$
+80$:
+	SEC
+90$:
+	MOV	(SP)+,R5
+	MOV	(SP)+,R4
+	MOV	(SP)+,R3
+	MOV	(SP)+,R2
+	MOV	(SP)+,R1
+	RTS	PC
+
+; The contents page as the document: the records built in RBUF.
+	.ENABL	LSB
+HPRAM::
+	JSR	PC,DCLR
+	JSR	PC,DADDR
+	JMP	DPREP
+
+; Make the document the file XFVTXT reads: TXGET = DGET, variable length
+; records, the document's size as the end of the file, from its start.
+	.ENABL	LSB
+HPDOC::
+	MOV	#DGET,TXGET
+	MOV	#2,TXRTYP
+	CLR	TXRATT
+	MOV	DMAXL,TXRSIZ
+	MOV	DSZH,R0
+	MOV	DSZL,R1
+	MOV	R1,R2
+	BIC	#^C777,R2
+	MOV	R2,TXFFBY
+	ASHC	#-9.,R0			; the blocks with data
+	ADD	#1,R1			; the end of file is the block after them
+	ADC	R0
+	MOV	R0,TXEOFH
+	MOV	R1,TXEOFL
+	MOV	R1,BODYBL
+	CLR	DOCDIRTY
+	CALL	TXRSET
+	RTS	PC
+
+	.END

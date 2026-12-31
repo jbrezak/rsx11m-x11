@@ -1,0 +1,164 @@
+; rtinit.mac -- start-up geometry: the whole-cell limits and the window's place.
+;
+; Called once by the root before the window is made. It sits in ENDSEG, to keep
+; it out of the root, and calls nothing outside this module.
+
+	.TITLE	RTINIT start-up geometry
+	.IDENT	/V0.01/
+	.LIBRARY	/SY:[X11]X11.MLB/
+
+XHPALL	= 368.
+XGRNW	= 1.
+XGRNE	= 3.
+XGRSW	= 7.
+XGXNEG	= 1
+XGYNEG	= 2
+XSBLFT	= 1
+WINBDR	= 2.			; as in rsxterm.mac
+SCRSTR	= 80.
+SCRMAX	= SCRSTR*45.
+
+	.PSECT	XCODE,I,RO
+
+; Clamp the requested geometry to the root window and buffer capacity.
+; Publish whole-cell ICCCM limits with padding, scrollbar and X border
+; accounted for. One font cell is the resize increment.
+	.ENABL	LSB
+SIZEUP::
+	CLR	SBW
+	TST	SBMODE
+	BEQ	10$
+	MOV	#16.,SBW
+10$:
+	MOV	SBW,R0
+	ADD	#8.,R0
+	MOV	R0,BASEW
+	MOV	BARH,BASEH		; the menu bar above the text
+	ADD	#8.,BASEH
+	MOV	SCRW,R0
+	MOV	BASEW,R1
+	ADD	#2*WINBDR,R1
+	SUB	R1,R0
+	BHI	15$
+	JMP	260$
+15$:
+	CLR	R1
+20$:
+	CMP	R0,CELLW
+	BLO	30$
+	SUB	CELLW,R0
+	INC	R1
+	BR	20$
+30$:
+	MOV	R1,MAXCOL
+	MOV	SCRH,R0
+	MOV	BASEH,R1
+	ADD	#2*WINBDR,R1
+	SUB	R1,R0
+	BLOS	260$
+35$:
+	CLR	R1
+40$:
+	CMP	R0,CELLH
+	BLO	50$
+	SUB	CELLH,R0
+	INC	R1
+	BR	40$
+50$:
+	CMP	MAXCOL,#SCRSTR
+	BLOS	55$
+	MOV	#SCRSTR,MAXCOL
+55$:	CMP	R1,#SCRMAX/SCRSTR
+	BLOS	57$
+	MOV	#SCRMAX/SCRSTR,R1
+57$:
+	MOV	R1,MAXROW
+	CMP	MAXCOL,#10.
+	BLO	260$
+60$:
+	TST	MAXROW
+	BEQ	260$
+130$:
+	CMP	COLS,MAXCOL
+	BLOS	140$
+	MOV	MAXCOL,COLS
+140$:
+	CMP	ROWS,MAXROW
+	BLOS	150$
+	MOV	MAXROW,ROWS
+150$:
+	MOV	#XHPALL,HPRM
+	MOV	CELLW,R0
+	MUL	#10.,R0
+	ADD	BASEW,R1
+	MOV	R1,HPRM+2.
+	MOV	BASEH,R0
+	ADD	CELLH,R0
+	MOV	R0,HPRM+4.
+	MOV	MAXCOL,R0
+	MUL	CELLW,R0
+	ADD	BASEW,R1
+	MOV	R1,HPRM+6.
+	MOV	MAXROW,R0
+	MUL	CELLH,R0
+	ADD	BASEH,R1
+	MOV	R1,HPRM+8.
+	MOV	CELLW,HPRM+10.
+	MOV	CELLH,HPRM+12.
+	MOV	BASEW,HPRM+14.
+	MOV	BASEH,HPRM+16.
+	MOV	COLS,R0
+	MUL	CELLW,R0
+	ADD	BASEW,R1
+	MOV	R1,WINW
+	MOV	ROWS,R0
+	MUL	CELLH,R0
+	ADD	BASEH,R1
+	MOV	R1,WINHGT
+	MOV	#4.,TEXTX
+	CMP	SBMODE,#XSBLFT
+	BNE	250$
+	ADD	SBW,TEXTX
+	BR	250$
+250$:
+	CALL	GEOHNT
+	CLC
+	BR	90$
+260$:
+	SEC
+	BR	90$
+90$:
+	RTS	PC
+
+; Resolve negative offsets from the far screen edges, including the border.
+; Fill HPRM with the requested size and position in ICCCM pixel units; the
+; frame encodes it (XWDHBP points at HPRM).
+	.ENABL	LSB
+GEOHNT:
+	BIS	GEHINT,HPRM
+	MOV	WINW,HPRM+22.
+	MOV	WINHGT,HPRM+24.
+	MOV	#XGRNW,HPRM+26.
+	BIT	#XGXNEG,GESIGN
+	BEQ	10$
+	MOV	SCRW,R0
+	SUB	WINW,R0
+	SUB	#2*WINBDR,R0
+	SUB	XOFF,R0
+	MOV	R0,XOFF
+	ADD	#XGRNE-XGRNW,HPRM+26.
+10$:
+	BIT	#XGYNEG,GESIGN
+	BEQ	20$
+	MOV	SCRH,R0
+	SUB	WINHGT,R0
+	SUB	#2*WINBDR,R0
+	SUB	YOFF,R0
+	MOV	R0,YOFF
+	ADD	#XGRSW-XGRNW,HPRM+26.
+20$:
+	MOV	XOFF,HPRM+18.
+	MOV	YOFF,HPRM+20.
+	RTS	PC
+
+	.END

@@ -1,0 +1,790 @@
+; X11CBTST.MAC -- Exercise the X11LIB routines that were split into a pure
+; half (X11RES) and a callback half (linked into the task): X11SB, X11CMD
+; (XCMSKP, XCMNXT) and X11KMP (X11KMI), and the display name parser X11DSP
+; with its driver X11END. Fixed inputs; each stage sets STAGE, and a failure
+; prints it.
+;
+; Built twice: X11CBTST.TKB links all of X11LIB.OLB into the task; X11CBSUP.TKB
+; links the callback modules only and takes the rest from the supervisor
+; library (RESSUP=X11RES).
+
+	.TITLE	X11LIB callback split test
+	.IDENT	/V0.01/
+	.LIBRARY	/LB:[1,1]BQTMAC/
+	.LIBRARY	/SY:[X11]X11.MLB/
+	.MCALL	.MSG, EXIT$S, X11KY$
+	X11KY$
+
+	.PSECT	TSTDAT,D,RW
+STAGE:	.WORD	0
+DBG1:	.WORD	0
+DBG2:	.WORD	0
+H1PTR:	.WORD	0
+H1CNT:	.WORD	0
+H2PTR:	.WORD	0
+H2CNT:	.WORD	0
+H1RET:	.WORD	0			; nonzero: handler 1 reports an error
+KMLOG:	.BLKW	8.			; keycode index and first keysym per call
+KMN:	.WORD	0
+KM2LOG:	.BLKW	8.			; keycode index, keysyms per keycode and second keysym (low) per call, from R2, R5 and 4(R4)
+KM2N:	.WORD	0
+WFAIL:	.WORD	0			; nonzero: the fake write fails
+RFAIL:	.WORD	0			; nonzero: the fake read fails
+
+; the option table: key, mask bit, handler
+OPTTAB:	.WORD	^X4141,1,H1		; /AA=
+	.WORD	^X4242,2,H2		; /BB=
+	.WORD	0
+
+CMD1:	.ASCIZ	|TASK /AA=1 /bb=22|
+CMD2:	.ASCIZ	| /AA=1 /AA=2|
+CMD3:	.ASCIZ	|TASK /ZZ=1|
+CMD4:	.ASCIZ	|TASK /AA=|
+CMD5:	.ASCIZ	|TASK /AA=7|
+CMD6:	.ASCIZ	|TASK|
+	.EVEN
+CMDBUF:	.BLKB	32.
+
+SBN:	.ASCII	/NONE/
+SBL:	.ASCII	/left/
+SBR:	.ASCII	/Right/
+SBX:	.ASCII	/rigth/
+SBS:	.ASCII	/lef/
+	.EVEN
+
+; a GetKeyboardMapping reply: 2 keysyms per keycode, 2 keycodes
+KMREP:	.BYTE	1,2
+	.WORD	0
+	.WORD	4,0			; reply length in 4-byte units
+	.BLKB	24.
+	.WORD	^X41,0,^X61,0		; keycode 0
+	.WORD	^X42,0,^X62,0		; keycode 1
+KMBAD:	.BYTE	0,2
+	.BLKB	46.
+
+; X11KGT: the reads come from a script (an event, then the reply with 2 keycodes), the writes are logged
+RPTR:	.WORD	0
+WRN:	.WORD	0
+WRLENS:	.BLKW	4
+WROPS:	.BLKW	4
+WRBUF:	.BLKB	32.
+IOP:	.WORD	WCB,RCB
+KGB:	.BYTE	8.,2
+	.WORD	0
+	.WORD	KGBUF,128.
+KGBUF:	.BLKB	128.
+KGSCR:	.BYTE	2			; an event the caller must skip
+	.BLKB	31.
+	.BYTE	1,2			; the reply
+	.WORD	0
+	.WORD	4,0
+	.BLKB	24.
+	.WORD	^X41,0,^X61,0
+	.WORD	^X42,0,^X62,0
+KGERR:	.BYTE	0			; an X error
+	.BLKB	31.
+
+; X11KSY and X11KEV
+EVPK:	.BYTE	2,8.			; KeyPress, keycode 8
+	.BLKB	26.
+	.WORD	0			; the state at 28
+	.WORD	0
+KTAB:	.BYTE	^X61,^X0FF,^X62,^X63	; keycodes 8 to 11: a, unknown, b, c
+
+; X11GCC: the reply to AllocNamedColor, an ID block, the parameter block
+GCSCR:	.BYTE	1
+	.BLKB	7.
+	.WORD	^X1234,^X56		; the pixel
+	.BLKB	20.
+GCERR:	.BYTE	0
+	.BLKB	31.
+IDB:	.WORD	0,^X200			; base 02000000
+	.WORD	^X0FFFF,^X1F		; mask
+	.WORD	1			; next
+GCB:	.WORD	^X21,0			; colormap
+	.WORD	^X1,^X40		; window
+	.WORD	^X2,^X40		; font
+	.WORD	^X0BEEF,0		; background
+	.WORD	GCNAME,3.
+	.WORD	IDB
+	.WORD	0,0			; pixel
+	.WORD	0,0			; GC id
+GCNAME:	.ASCII	/red/
+	.EVEN
+
+; X11DSP: the good names with their results, then the names it refuses
+DPGOOD:
+	.WORD	DG0,14.,0.,12.,0.,0.
+	.WORD	DG1,14.,0.,9.,10.,0.
+	.WORD	DG2,11.,0.,1.,59535.,255.
+	.WORD	DG3,7.,4.,1.,1.,0.
+	.WORD	DG4,15.,5.,4.,7.,0.
+	.WORD	0
+DPBAD:
+	.WORD	DB0,0.
+	.WORD	DB1,2.
+	.WORD	DB2,1.
+	.WORD	DB3,2.
+	.WORD	DB4,3.
+	.WORD	DB5,7.
+	.WORD	DB6,7.
+	.WORD	DB7,4.
+	.WORD	DB8,7.
+	.WORD	DB9,7.
+	.WORD	DB10,4.
+	.WORD	DB11,5.
+	.WORD	DB12,8.
+	.WORD	DB13,6.
+	.WORD	DB14,4.
+	.WORD	0
+DG0:	.ASCII	|HOST.EXAMPLE:0|
+DG1:	.ASCII	|localhost:10.0|
+DG2:	.ASCII	|h:59535.255|
+DG3:	.ASCII	|tcp/h:1|
+DG4:	.ASCII	|INET/host:00007|
+DB0:
+DB1:	.ASCII	|:0|
+DB2:	.ASCII	|h|
+DB3:	.ASCII	|h:|
+DB4:	.ASCII	|h:x|
+DB5:	.ASCII	|h:59536|
+DB6:	.ASCII	|h:65536|
+DB7:	.ASCII	|h:0.|
+DB8:	.ASCII	|h:0.256|
+DB9:	.ASCII	|h:0.1.2|
+DB10:	.ASCII	|h::0|
+DB11:	.ASCII	|a:b:0|
+DB12:	.ASCII	|unix/h:0|
+DB13:	.ASCII	|tcp/:0|
+DB14:	.ASCII	|h:0 |
+DPEND:	.ASCII	|127.0.0.1:90.1|
+DPENDL	= .-DPEND
+	.EVEN
+ENDPT:	.BLKB	6
+
+	.PSECT	TSTCOD,I,RO
+	.ENABL	LSB
+START:
+	JSR	PC,TSB
+	BCS	80$
+	JSR	PC,TCMD
+	BCS	80$
+	JSR	PC,TKM
+	BCS	80$
+	JSR	PC,TKY
+	BCS	80$
+	JSR	PC,TKE
+	BCS	80$
+	JSR	PC,TKG
+	BCS	80$
+	JSR	PC,TKF
+	BCS	80$
+	JSR	PC,TGC
+	BCS	80$
+	JSR	PC,TDP
+	BCS	80$
+	.MSG	<"X11CBTST: split routines passed">
+	BR	90$
+80$:
+	.MSG	<"X11CBTST: stage %D failed R1=%O R2=%O">,<STAGE,DBG1,DBG2>
+90$:
+	EXIT$S
+
+	.ENABL	LSB
+TSB:
+; X11SB
+	MOV	#1.,STAGE
+	MOV	#SBN,R0
+	MOV	#4,R3
+	CALL	X11SB
+	BCS	80$
+	TST	R1
+	BNE	80$
+	INC	STAGE
+	MOV	#SBL,R0
+	MOV	#4,R3
+	CALL	X11SB
+	BCS	80$
+	CMP	R1,#1
+	BNE	80$
+	INC	STAGE
+	MOV	#SBR,R0
+	MOV	#5,R3
+	CALL	X11SB
+	BCS	80$
+	CMP	R1,#2
+	BNE	80$
+	INC	STAGE
+	MOV	#SBX,R0
+	MOV	#5,R3
+	CALL	X11SB
+	BCC	80$
+	INC	STAGE
+	MOV	#SBS,R0
+	MOV	#3,R3
+	CALL	X11SB
+	BCC	80$
+	CLC
+	RTS	PC
+80$:
+	SEC
+	RTS	PC
+
+	.ENABL	LSB
+TCMD:
+; X11CMD
+	MOV	#10.,STAGE
+	MOV	#CMD1,R0
+	JSR	PC,COPY
+	MOV	#CMDBUF,R0
+	MOV	#OPTTAB,R1
+	CALL	X11CMD
+	BCS	80$
+	CMP	R2,#3
+	BNE	80$
+	INC	STAGE
+	CMP	H1CNT,#1
+	BNE	80$
+	CMP	H2CNT,#2
+	BNE	80$
+	INC	STAGE
+	CMPB	@H1PTR,#'1
+	BNE	80$
+	CMPB	@H2PTR,#'2
+	BNE	80$
+	MOV	#14.,STAGE
+	MOV	#CMD2,R0			; a repeated option: error at the second
+	JSR	PC,COPY
+	MOV	#CMDBUF,R0
+	MOV	#OPTTAB,R1
+	CALL	X11CMD
+	MOV	R1,DBG1
+	MOV	R2,DBG2
+	BCC	80$
+	CMP	R1,#2
+	BNE	80$
+	INC	STAGE
+	MOV	#CMD3,R0			; an unknown option
+	JSR	PC,COPY
+	MOV	#CMDBUF,R0
+	MOV	#OPTTAB,R1
+	CALL	X11CMD
+	BCC	80$
+	CMP	R1,#1
+	BNE	80$
+	INC	STAGE
+	MOV	#CMD4,R0			; an empty value
+	JSR	PC,COPY
+	MOV	#CMDBUF,R0
+	MOV	#OPTTAB,R1
+	CALL	X11CMD
+	BCC	80$
+	INC	STAGE
+	MOV	#1,H1RET			; the handler fails
+	MOV	#CMD5,R0
+	JSR	PC,COPY
+	MOV	#CMDBUF,R0
+	MOV	#OPTTAB,R1
+	CALL	X11CMD
+	BCC	80$
+	CMP	R1,#1
+	BNE	80$
+	CLR	H1RET
+	INC	STAGE
+	MOV	#CMD6,R0			; no options at all
+	JSR	PC,COPY
+	MOV	#CMDBUF,R0
+	MOV	#OPTTAB,R1
+	CALL	X11CMD
+	BCS	80$
+	TST	R2
+	BNE	80$
+	CLC
+	RTS	PC
+80$:
+	SEC
+	RTS	PC
+
+	.ENABL	LSB
+TKM:
+; X11KMP
+	MOV	#30.,STAGE
+	MOV	#KMREP,R0
+	MOV	#64.,R1
+	CLR	R2
+	MOV	#KMCB,R3
+	CALL	X11KMP
+	BCS	80$
+	CMP	R0,#2
+	BNE	80$
+	INC	STAGE
+	CMP	KMN,#2
+	BNE	80$
+	INC	STAGE
+	CMP	KMLOG,#0			; index 0
+	BNE	80$
+	CMP	KMLOG+2,#^X41
+	BNE	80$
+	INC	STAGE
+	CMP	KMLOG+4,#1			; index 1
+	BNE	80$
+	CMP	KMLOG+6,#^X42
+	BNE	80$
+	INC	STAGE
+	CLR	KM2N				; the callback also gets R4 = the keysyms and R5 = how many per keycode
+	MOV	#KMREP,R0
+	MOV	#64.,R1
+	CLR	R2
+	MOV	#KMCB2,R3
+	CALL	X11KMP
+	BCS	80$
+	INC	STAGE
+	CMP	KM2LOG,#0			; keycode 0: two keysyms, the second is ^X61
+	BNE	80$
+	CMP	KM2LOG+2,#2
+	BNE	80$
+	CMP	KM2LOG+4,#^X61
+	BNE	80$
+	INC	STAGE
+	CMP	KM2LOG+6,#1			; keycode 1
+	BNE	80$
+	CMP	KM2LOG+10,#2
+	BNE	80$
+	CMP	KM2LOG+12,#^X62
+	BNE	80$
+	INC	STAGE
+	MOV	#KMBAD,R0			; not a reply
+	MOV	#64.,R1
+	CLR	R2
+	MOV	#KMCB,R3
+	CALL	X11KMP
+	BCC	80$
+	INC	STAGE
+	MOV	#KMREP,R0			; the buffer is too short for the data
+	MOV	#40.,R1
+	CLR	R2
+	MOV	#KMCB,R3
+	CALL	X11KMP
+	BCC	80$
+	CLC
+	RTS	PC
+80$:
+	SEC
+	RTS	PC
+
+	.ENABL	LSB
+TKY:
+; X11KSY
+	MOV	#50.,STAGE
+	MOV	#^X41,R0
+	CLR	R1
+	CALL	X11KSY
+	CMP	R0,#^X41
+	BNE	80$
+	INC	STAGE
+	MOV	#XKUP,R0
+	CLR	R1
+	CALL	X11KSY
+	CMP	R0,#1
+	BNE	80$
+	INC	STAGE
+	MOV	#XKDN,R0
+	CLR	R1
+	CALL	X11KSY
+	CMP	R0,#2
+	BNE	80$
+	INC	STAGE
+	MOV	#XKRT,R0
+	CLR	R1
+	CALL	X11KSY
+	CMP	R0,#3
+	BNE	80$
+	INC	STAGE
+	MOV	#XKLF,R0
+	CLR	R1
+	CALL	X11KSY
+	CMP	R0,#4
+	BNE	80$
+	INC	STAGE
+	MOV	#^X0FF00,R0
+	CLR	R1
+	CALL	X11KSY
+	CMP	R0,#XKUNK
+	BNE	80$
+	INC	STAGE
+	MOV	#^X41,R0			; a keysym with a high word is not ASCII
+	MOV	#1,R1
+	CALL	X11KSY
+	CMP	R0,#XKUNK
+	BNE	80$
+	CLC
+	RTS	PC
+80$:
+	SEC
+	RTS	PC
+
+	.ENABL	LSB
+TKE:
+; X11KEV
+	MOV	#60.,STAGE
+	MOVB	#8.,EVPK+1
+	CLR	EVPK+28.
+	JSR	PC,KEV
+	BCS	80$
+	CMP	R0,#'a
+	BNE	80$
+	INC	STAGE
+	MOV	#XKCTRL,EVPK+28.		; Control with a letter
+	JSR	PC,KEV
+	BCS	80$
+	CMP	R0,#1
+	BNE	80$
+	INC	STAGE
+	MOVB	#9.,EVPK+1			; an unknown entry
+	JSR	PC,KEV
+	BCC	80$
+	INC	STAGE
+	MOVB	#12.,EVPK+1			; above the table
+	JSR	PC,KEV
+	BCC	80$
+	INC	STAGE
+	MOVB	#7.,EVPK+1			; below the table
+	JSR	PC,KEV
+	BCC	80$
+	CLC
+	RTS	PC
+80$:
+	SEC
+	RTS	PC
+KEV:
+	MOV	#EVPK,R0
+	MOV	#KTAB,R1
+	MOV	#8.,R2
+	MOV	#11.,R3
+	CALL	X11KEV
+	RTS	PC
+
+	.ENABL	LSB
+TKG:
+; X11KGT
+	MOV	#70.,STAGE
+	CLR	WRN
+	CLR	KMN
+	MOV	#KGSCR,RPTR
+	MOV	#128.,KGB+6
+	MOV	#KGB,R0
+	MOV	#IOP,R1
+	MOV	#KMCB,R3
+	CALL	X11KGT
+	BCS	80$
+	CMP	R0,#2
+	BNE	80$
+	INC	STAGE
+	CMP	WRN,#1				; one request
+	BNE	80$
+	INC	STAGE
+	CMP	WRLENS,#8.
+	BNE	80$
+	INC	STAGE
+	CMP	WROPS,#101.			; GetKeyboardMapping
+	BNE	80$
+	INC	STAGE
+	CMPB	WRBUF+4,#8.			; the first keycode
+	BNE	80$
+	INC	STAGE
+	CMPB	WRBUF+5,#2			; the count
+	BNE	80$
+	INC	STAGE
+	CMP	KMN,#2
+	BNE	80$
+	INC	STAGE
+	CMP	KMLOG+2,#^X41
+	BNE	80$
+	INC	STAGE
+	MOV	#KGSCR,RPTR			; the keysyms do not fit in the buffer
+	MOV	#40.,KGB+6
+	MOV	#KGB,R0
+	MOV	#IOP,R1
+	MOV	#KMCB,R3
+	CALL	X11KGT
+	BCC	80$
+	CMP	R0,#2				; the reply is not usable: R0 = 2
+	BNE	80$
+	INC	STAGE
+	MOV	#KGERR,RPTR			; an X error instead of the reply
+	MOV	#128.,KGB+6
+	MOV	#KGB,R0
+	MOV	#IOP,R1
+	MOV	#KMCB,R3
+	CALL	X11KGT
+	BCC	80$
+	CMP	R0,#2
+	BNE	80$
+	CLC
+	RTS	PC
+80$:
+	SEC
+	RTS	PC
+
+; X11KGT when a transfer fails: R0 = 1 (the reply that cannot be used is R0 = 2, checked in TKG)
+	.ENABL	LSB
+TKF:
+	MOV	#90.,STAGE
+	MOV	#KGSCR,RPTR			; the write fails
+	MOV	#1,WFAIL
+	MOV	#128.,KGB+6
+	MOV	#KGB,R0
+	MOV	#IOP,R1
+	MOV	#KMCB,R3
+	CALL	X11KGT
+	BCC	70$
+	CMP	R0,#1
+	BNE	70$
+	CLR	WFAIL
+	INC	STAGE
+	MOV	#KGSCR,RPTR			; the read fails
+	MOV	#1,RFAIL
+	MOV	#KGB,R0
+	MOV	#IOP,R1
+	MOV	#KMCB,R3
+	CALL	X11KGT
+	BCC	70$
+	CMP	R0,#1
+	BNE	70$
+	CLR	RFAIL
+	CLC
+	RTS	PC
+70$:
+	CLR	WFAIL
+	CLR	RFAIL
+	SEC
+	RTS	PC
+
+	.ENABL	LSB
+TGC:
+; X11GCC
+	MOV	#90.,STAGE
+	CLR	WRN
+	MOV	#GCSCR,RPTR
+	MOV	#1,IDB+8.
+	MOV	#GCB,R0
+	MOV	#IOP,R1
+	CALL	X11GCC
+	BCS	80$
+	CMP	R0,#1				; the GC id: base 02000000 + next 1
+	BNE	80$
+	INC	STAGE
+	CMP	R1,#^X200
+	BNE	80$
+	INC	STAGE
+	CMP	WRN,#2				; AllocNamedColor, CreateGC
+	BNE	80$
+	INC	STAGE
+	CMP	WROPS,#85.
+	BNE	80$
+	INC	STAGE
+	CMP	WROPS+2,#55.
+	BNE	80$
+	INC	STAGE
+	CMP	WRLENS+2,#28.
+	BNE	80$
+	INC	STAGE
+	CMP	GCB+24.,#^X1234			; the pixel
+	BNE	80$
+	INC	STAGE
+	CMP	WRBUF+4.,#1			; the new GC id
+	BNE	80$
+	INC	STAGE
+	CMP	WRBUF+8.,#^X1			; the drawable
+	BNE	80$
+	INC	STAGE
+	CMP	WRBUF+12.,#^X400C		; foreground, background, font
+	BNE	80$
+	INC	STAGE
+	CMP	WRBUF+16.,#^X1234		; foreground = the pixel
+	BNE	80$
+	INC	STAGE
+	CMP	WRBUF+18.,#^X56
+	BNE	80$
+	INC	STAGE
+	CMP	WRBUF+20.,#^X0BEEF		; background
+	BNE	80$
+	INC	STAGE
+	CMP	WRBUF+24.,#^X2			; font
+	BNE	80$
+	INC	STAGE
+	MOV	#GCERR,RPTR			; the server refuses the color
+	MOV	#GCB,R0
+	MOV	#IOP,R1
+	CALL	X11GCC
+	BCC	80$
+	CLC
+	RTS	PC
+80$:
+	SEC
+	RTS	PC
+
+; X11DSP and X11END
+	.ENABL	LSB
+TDP:
+	MOV	#110.,STAGE
+	MOV	#DPGOOD,R5
+10$:
+	MOV	(R5)+,R0
+	BEQ	20$
+	MOV	(R5)+,R1
+	MOV	R0,DBG1			; the name that fails
+	MOV	R5,-(SP)		; X11DSP clobbers R4 and R5
+	CALL	X11DSP
+	MOV	(SP)+,R5		; MOV keeps C
+	BCS	80$
+	SUB	DBG1,R0
+	CMP	R0,(R5)+		; host offset
+	BNE	80$
+	CMP	R1,(R5)+		; host length
+	BNE	80$
+	CMP	R2,(R5)+		; display
+	BNE	80$
+	CMP	R3,(R5)+		; screen
+	BNE	80$
+	BR	10$
+20$:
+	INC	STAGE
+	MOV	#DPBAD,R5
+30$:
+	MOV	(R5)+,R0
+	BEQ	40$
+	MOV	(R5)+,R1
+	MOV	R0,DBG1
+	MOV	R5,-(SP)
+	CALL	X11DSP
+	MOV	(SP)+,R5
+	BCC	80$
+	BR	30$
+40$:
+	INC	STAGE
+	MOV	#DPEND,R0
+	MOV	#DPENDL,R1
+	MOV	#ENDPT,R2
+	CALL	X11END
+	BCS	80$
+	CMP	R0,#90.			; display and screen
+	BNE	80$
+	CMP	R1,#1
+	BNE	80$
+	INC	STAGE
+	MOV	ENDPT+4,DBG2
+	CMP	ENDPT+4,#6090.		; the port
+	BNE	80$
+	INC	STAGE
+	CMPB	ENDPT,#127.		; the address
+	BNE	80$
+	CMPB	ENDPT+3,#1
+	BNE	80$
+	CLC
+	RTS	PC
+80$:
+	SEC
+	RTS	PC
+
+; The fake transport: WCB logs a request, RCB hands out the next bytes of the script.
+	.ENABL	LSB
+WCB:
+	TST	WFAIL
+	BEQ	5$
+	SEC
+	RTS	PC
+5$:
+	MOV	WRN,R2
+	ASL	R2
+	MOV	R1,WRLENS(R2)
+	MOVB	(R0),R3
+	BIC	#^C377,R3
+	MOV	R3,WROPS(R2)
+	INC	WRN
+	MOV	R1,R2
+	CMP	R2,#32.
+	BLOS	10$
+	MOV	#32.,R2
+10$:
+	MOV	#WRBUF,R3
+20$:
+	MOVB	(R0)+,(R3)+
+	DEC	R2
+	BNE	20$
+	CLC
+	RTS	PC
+	.ENABL	LSB
+RCB:
+	TST	RFAIL
+	BEQ	5$
+	SEC
+	RTS	PC
+5$:
+	MOV	RPTR,R2
+10$:
+	TST	R1
+	BEQ	20$
+	MOVB	(R2)+,(R0)+
+	DEC	R1
+	BR	10$
+20$:
+	MOV	R2,RPTR
+	CLC
+	RTS	PC
+
+; The callbacks.
+	.ENABL	LSB
+H1:
+	MOV	R0,H1PTR
+	MOV	R3,H1CNT
+	TST	H1RET
+	BEQ	10$
+	SEC
+	RTS	PC
+10$:
+	CLC
+	RTS	PC
+	.ENABL	LSB
+H2:
+	MOV	R0,H2PTR
+	MOV	R3,H2CNT
+	CLC
+	RTS	PC
+	.ENABL	LSB
+KMCB2:					; X11KMP gives R4 = the keycode's keysyms (wire bytes) and R5 = keysyms per keycode
+	MOV	KM2N,R3
+	MOV	R3,-(SP)
+	ASL	R3
+	ADD	(SP)+,R3			; times 3 words
+	ASL	R3
+	ADD	#KM2LOG,R3
+	MOV	R2,(R3)+
+	MOV	R5,(R3)+
+	MOV	4(R4),(R3)
+	INC	KM2N
+	CLC
+	RTS	PC
+
+	.ENABL	LSB
+KMCB:
+	MOV	KMN,R3
+	ASL	R3
+	ASL	R3
+	ADD	#KMLOG,R3
+	MOV	R2,(R3)+
+	MOV	R0,(R3)
+	INC	KMN
+	CLC
+	RTS	PC
+
+; Copy the ASCIZ string at R0 to CMDBUF.
+	.ENABL	LSB
+COPY:
+	MOV	#CMDBUF,R1
+10$:
+	MOVB	(R0)+,(R1)+
+	BNE	10$
+	RTS	PC
+
+	.END	START

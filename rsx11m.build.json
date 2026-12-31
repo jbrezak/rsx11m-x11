@@ -1,0 +1,1750 @@
+{
+  "targets": [
+    {
+      "name": "xwlib",
+      "type": "olb",
+      "output": "xwlib.olb",
+      "remoteRoot": "SY:[X11]",
+      "sources": [
+        "src/xwlib/xwscroll.mac",
+        "src/xwlib/xwmain.mac",
+        "src/xwlib/xwnev.mac",
+        "src/xwlib/xwfrm.mac",
+        "src/xwlib/xwmenu.mac",
+        "src/xwlib/xwmot.mac",
+        "src/xwlib/xwbtn.mac",
+        "src/xwlib/xwlabl.mac",
+        "src/xwlib/xwbar.mac",
+        "src/xwlib/xwfont.mac",
+        "src/xwlib/xwmsg.mac",
+        "src/xwlib/xwitm.mac",
+        "src/xwlib/xwtab.mac",
+        "src/xwlib/xwdlg.mac",
+        "src/xwlib/xwttip.mac",
+        "src/xwlib/xwpop.mac",
+        "src/xwlib/xwhint.mac",
+        "src/xwlib/xwsym.mac",
+        "src/xwlib/symcode/xsybld.mac"
+      ],
+      "includeFiles": [
+        "X11.MLB"
+      ],
+      "dependsOn": [
+        "x11mac"
+      ]
+    },
+    {
+      "name": "x11mac",
+      "type": "mlb",
+      "output": "X11.MLB",
+      "remoteRoot": "SY:[X11]",
+      "sources": [
+        "src/x11lib/x11mac.mac"
+      ]
+    },
+    {
+      "name": "x11lib",
+      "type": "olb",
+      "output": "x11lib.olb",
+      "remoteRoot": "SY:[X11]",
+      "sources": [
+        "src/x11lib/xwire.mac",
+        "src/x11lib/xevent.mac",
+        "src/x11lib/xprim.mac",
+        "src/x11lib/xsel.mac",
+        "src/x11lib/xdraw.mac",
+        "src/x11lib/xfont.mac",
+        "src/x11lib/xicccm.mac",
+        "src/x11lib/xcolor.mac",
+        "src/x11lib/xcmd.mac",
+        "src/x11lib/xrdb.mac",
+        "src/x11lib/xsrv.mac",
+        "src/x11lib/xwmp.mac",
+        "src/x11lib/xkmap.mac",
+        "src/x11lib/xatom.mac",
+        "src/x11lib/xicon.mac",
+        "src/x11lib/xrecv.mac",
+        "src/x11lib/xcolcb.mac",
+        "src/x11lib/xkmpcb.mac",
+        "src/x11lib/xkeycb.mac",
+        "src/x11lib/xgccb.mac",
+        "src/x11lib/xcmdcb.mac",
+        "src/x11lib/xicncb.mac",
+        "src/x11lib/xrdbcb.mac",
+        "src/x11lib/xdpy.mac",
+        "src/x11lib/xdpycb.mac"
+      ],
+      "includeFiles": [
+        "X11.MLB"
+      ],
+      "dependsOn": [
+        "x11mac"
+      ]
+    },
+    {
+      "name": "x11resv",
+      "remoteRoot": "SY:[X11]",
+      "sources": [
+        "src/x11lib/x11resv.mac"
+      ],
+      "includeFiles": [
+        "src/x11lib/x11vec.mac"
+      ],
+      "dependsOn": [],
+      "tkb": {
+        "taskSwitches": [
+          "-HD",
+          "LI",
+          "PI",
+          "-CP"
+        ],
+        "mapSwitches": [
+          "MA",
+          "CR",
+          "-SP"
+        ],
+        "stbName": "X11RES",
+        "stbSwitches": [],
+        "preLibs": [
+          "LB:[1,1]SYSLIB/LB"
+        ],
+        "options": [
+          "STACK=0",
+          "PAR=GEN:0:0",
+          "CMPRT=$CMPCS",
+          "GBLXCL=$SAVAL,$CMPCS,$CMPAL,$SRTI"
+        ]
+      }
+    },
+    {
+      "name": "x11res",
+      "remoteRoot": "SY:[X11]",
+      "sources": [
+        "src/x11lib/x11vec.mac",
+        "src/x11lib/xwire.mac",
+        "src/x11lib/xevent.mac",
+        "src/x11lib/xprim.mac",
+        "src/x11lib/xsel.mac",
+        "src/x11lib/xdraw.mac",
+        "src/x11lib/xfont.mac",
+        "src/x11lib/xicccm.mac",
+        "src/x11lib/xcolor.mac",
+        "src/x11lib/xcmd.mac",
+        "src/x11lib/xrdb.mac",
+        "src/x11lib/xsrv.mac",
+        "src/x11lib/xwmp.mac",
+        "src/x11lib/xkmap.mac",
+        "src/x11lib/xatom.mac",
+        "src/x11lib/xicon.mac",
+        "src/xwlib/xwcanv.mac",
+        "src/xwlib/xwtree.mac",
+        "src/xwlib/xwbevt.mac",
+        "src/xwlib/symcode/ic32err.mac",
+        "src/xwlib/symcode/ic32wrn.mac",
+        "src/xwlib/symcode/ic32inf.mac",
+        "src/x11lib/xdpy.mac",
+        "src/x11lib/xdata.mac"
+      ],
+      "includeFiles": [
+        "X11.MLB"
+      ],
+      "dependsOn": [
+        "x11mac",
+        "x11resv"
+      ],
+      "tkb": {
+        "taskSwitches": [
+          "-HD",
+          "LI",
+          "PI",
+          "-CP"
+        ],
+        "mapSwitches": [
+          "MA",
+          "CR",
+          "-SP"
+        ],
+        "stbName": "X11RESL",
+        "stbSwitches": [],
+        "preLibs": [
+          "LB:[1,1]SYSLIB/LB"
+        ],
+        "options": [
+          "STACK=0",
+          "PAR=GEN:0:0",
+          "CMPRT=$CMPCS",
+          "GBLXCL=$SAVAL,$CMPCS,$CMPAL,$SRTI"
+        ]
+      }
+    },
+    {
+      "name": "xfbicn",
+      "type": "olb",
+      "output": "xfbicn.olb",
+      "remoteRoot": "SY:[X11]",
+      "sources": [
+        "src/xfb/iconcode/icnbld.mac",
+        "src/xfb/iconcode/ic16dir.mac",
+        "src/xfb/iconcode/ic16dsk.mac",
+        "src/xfb/iconcode/ic16shr.mac",
+        "src/xfb/iconcode/ic32bin.mac",
+        "src/xfb/iconcode/ic32blk.mac",
+        "src/xfb/iconcode/ic32dir.mac",
+        "src/xfb/iconcode/ic32dsk.mac",
+        "src/xfb/iconcode/ic32idx.mac",
+        "src/xfb/iconcode/ic32shr.mac",
+        "src/xfb/iconcode/ic32sys.mac",
+        "src/xfb/iconcode/ic32txt.mac",
+        "src/xfb/iconcode/ic64bin.mac",
+        "src/xfb/iconcode/ic64blk.mac",
+        "src/xfb/iconcode/ic64dir.mac",
+        "src/xfb/iconcode/ic64dsk.mac",
+        "src/xfb/iconcode/ic64idx.mac",
+        "src/xfb/iconcode/ic64shr.mac",
+        "src/xfb/iconcode/ic64sys.mac",
+        "src/xfb/iconcode/ic64txt.mac"
+      ]
+    },
+    {
+      "name": "x11tst",
+      "makefile": "tests",
+      "remoteRoot": "SY:[X11]",
+      "sources": [
+        "test/x11lib/x11tst.mac"
+      ],
+      "dependsOn": [
+        "x11lib"
+      ],
+      "tkb": {
+        "taskSwitches": [
+          "ID"
+        ],
+        "libs": [
+          "X11LIB.OLB/LB",
+          "LB:[1,1]IPLIB/LB",
+          "LB:[1,1]SYSLIB.OLB/LB",
+          "LB:[1,1]BQTLIB.OLB/LB"
+        ],
+        "task": "X11TST"
+      }
+    },
+    {
+      "name": "x11cbtst",
+      "makefile": "tests",
+      "remoteRoot": "SY:[X11]",
+      "sources": [
+        "test/x11lib/x11cbtst.mac"
+      ],
+      "includeFiles": [
+        "test/x11lib/x11cbsup.tkb"
+      ],
+      "dependsOn": [
+        "x11lib"
+      ],
+      "tkb": {
+        "taskSwitches": [
+          "ID"
+        ],
+        "libs": [
+          "X11LIB.OLB/LB",
+          "LB:[1,1]IPLIB/LB",
+          "LB:[1,1]SYSLIB.OLB/LB",
+          "LB:[1,1]BQTLIB.OLB/LB"
+        ],
+        "task": "X11CBT"
+      },
+      "tests": [
+        {
+          "name": "x11cbtst_split",
+          "command": "RUN X11CBTST",
+          "expect": "X11CBTST: split routines passed",
+          "failIf": "X11CBTST: stage",
+          "timeoutMs": 120000
+        }
+      ]
+    },
+    {
+      "name": "xdtst",
+      "makefile": "tests",
+      "remoteRoot": "SY:[X11]",
+      "sources": [
+        "test/x11lib/xdtst.mac"
+      ],
+      "dependsOn": [
+        "x11res"
+      ],
+      "tkb": {
+        "taskSwitches": [
+          "ID"
+        ],
+        "libs": [
+          "LB:[1,1]IPLIB/LB",
+          "LB:[1,1]SYSLIB.OLB/LB",
+          "LB:[1,1]BQTLIB.OLB/LB"
+        ],
+        "task": "XDTST",
+        "options": [
+          "RESSUP=LB:[X11]X11RES/SV"
+        ]
+      }
+    },
+    {
+      "name": "keyprb",
+      "makefile": "tests",
+      "remoteRoot": "SY:[X11]",
+      "sources": [
+        "test/rsxterm/keyprb.mac"
+      ],
+      "tkb": {
+        "taskSwitches": [
+          "ID"
+        ],
+        "libs": [
+          "LB:[1,1]IPLIB/LB",
+          "LB:[1,1]SYSLIB.OLB/LB",
+          "LB:[1,1]BQTLIB.OLB/LB"
+        ],
+        "task": "KEYPRB"
+      }
+    },
+    {
+      "name": "ginprb",
+      "makefile": "tests",
+      "remoteRoot": "SY:[X11]",
+      "sources": [
+        "test/rsxterm/ginprb.mac"
+      ],
+      "tkb": {
+        "taskSwitches": [
+          "ID"
+        ],
+        "libs": [
+          "LB:[1,1]IPLIB/LB",
+          "LB:[1,1]SYSLIB.OLB/LB",
+          "LB:[1,1]BQTLIB.OLB/LB"
+        ],
+        "task": "GINPRB"
+      }
+    },
+    {
+      "name": "vtprobe",
+      "makefile": "tests",
+      "remoteRoot": "SY:[X11]",
+      "sources": [
+        "test/rsxterm/vtprobe.mac"
+      ],
+      "tkb": {
+        "taskSwitches": [
+          "ID"
+        ],
+        "libs": [
+          "LB:[1,1]IPLIB/LB",
+          "LB:[1,1]SYSLIB.OLB/LB",
+          "LB:[1,1]BQTLIB.OLB/LB"
+        ],
+        "task": "VTPROBE"
+      }
+    },
+    {
+      "name": "x11poc",
+      "makefile": "tests",
+      "remoteRoot": "SY:[X11]",
+      "sources": [
+        "test/x11lib/poc/x11poc.mac"
+      ],
+      "includeFiles": [
+        "test/x11lib/poc/pocdef.mac"
+      ],
+      "tkb": {
+        "taskSwitches": [
+          "-HD",
+          "LI",
+          "PI",
+          "-CP"
+        ],
+        "mapSwitches": [
+          "MA",
+          "CR",
+          "-SP"
+        ],
+        "stbName": "X11POC",
+        "stbSwitches": [],
+        "preLibs": [
+          "LB:[1,1]SYSLIB/LB"
+        ],
+        "options": [
+          "STACK=0",
+          "PAR=GEN:0:0",
+          "CMPRT=$CMPCS",
+          "GBLXCL=$SAVAL,$CMPCS,$CMPAL,$SRTI"
+        ]
+      }
+    },
+    {
+      "name": "x11pocp",
+      "makefile": "tests",
+      "remoteRoot": "SY:[X11]",
+      "sources": [
+        "test/x11lib/poc/x11pocp.mac"
+      ],
+      "includeFiles": [
+        "test/x11lib/poc/pocdef.mac"
+      ],
+      "dependsOn": [
+        "x11poc"
+      ],
+      "tkb": {
+        "taskSwitches": [
+          "ID"
+        ],
+        "libs": [
+          "LB:[1,1]SYSLIB.OLB/LB",
+          "LB:[1,1]BQTLIB.OLB/LB"
+        ],
+        "task": "POCTST",
+        "options": [
+          "RESSUP=LB:[X11]X11POC/SV"
+        ]
+      }
+    },
+    {
+      "name": "x11poc0",
+      "makefile": "tests",
+      "remoteRoot": "SY:[X11]",
+      "sources": [
+        "test/x11lib/poc/x11poc0.mac"
+      ],
+      "includeFiles": [
+        "test/x11lib/poc/pocdef.mac"
+      ],
+      "dependsOn": [
+        "x11poc"
+      ],
+      "tkb": {
+        "taskSwitches": [
+          "ID"
+        ],
+        "libs": [
+          "LB:[1,1]SYSLIB.OLB/LB",
+          "LB:[1,1]BQTLIB.OLB/LB"
+        ],
+        "task": "POCTS0",
+        "options": [
+          "RESSUP=LB:[X11]X11POC/SV:0"
+        ]
+      }
+    },
+    {
+      "name": "x11pocs",
+      "makefile": "tests",
+      "remoteRoot": "SY:[X11]",
+      "sources": [
+        "test/x11lib/poc/x11pocs.mac"
+      ],
+      "includeFiles": [
+        "test/x11lib/poc/pocdef.mac"
+      ],
+      "dependsOn": [
+        "x11poc"
+      ],
+      "tkb": {
+        "taskSwitches": [
+          "ID"
+        ],
+        "libs": [
+          "LB:[1,1]SYSLIB.OLB/LB",
+          "LB:[1,1]BQTLIB.OLB/LB"
+        ],
+        "task": "POCSST",
+        "options": [
+          "RESSUP=LB:[X11]X11POC/SV"
+        ]
+      }
+    },
+    {
+      "name": "x11pocr",
+      "makefile": "tests",
+      "remoteRoot": "SY:[X11]",
+      "sources": [
+        "test/x11lib/poc/x11pocr.mac"
+      ],
+      "includeFiles": [
+        "test/x11lib/poc/pocdef.mac",
+        "test/x11lib/poc/x11pocp.mac"
+      ],
+      "dependsOn": [
+        "x11poc"
+      ],
+      "tkb": {
+        "taskSwitches": [
+          "PR:5",
+          "ID"
+        ],
+        "libs": [
+          "LB:[1,1]SYSLIB.OLB/LB",
+          "LB:[1,1]BQTLIB.OLB/LB"
+        ],
+        "task": "POCPRV",
+        "options": [
+          "RESSUP=LB:[X11]X11POC/SV"
+        ]
+      }
+    },
+    {
+      "name": "x11pocq",
+      "makefile": "tests",
+      "remoteRoot": "SY:[X11]",
+      "sources": [
+        "test/x11lib/poc/x11pocq.mac"
+      ],
+      "includeFiles": [
+        "test/x11lib/poc/pocdef.mac",
+        "test/x11lib/poc/x11pocs.mac"
+      ],
+      "dependsOn": [
+        "x11poc"
+      ],
+      "tkb": {
+        "taskSwitches": [
+          "PR:5",
+          "ID"
+        ],
+        "libs": [
+          "LB:[1,1]SYSLIB.OLB/LB",
+          "LB:[1,1]BQTLIB.OLB/LB"
+        ],
+        "task": "POCPRS",
+        "options": [
+          "RESSUP=LB:[X11]X11POC/SV"
+        ]
+      }
+    },
+    {
+      "name": "x11pocv",
+      "makefile": "tests",
+      "remoteRoot": "SY:[X11]",
+      "sources": [
+        "test/x11lib/poc/x11pocv.mac",
+        "test/x11lib/poc/x11pova.mac",
+        "test/x11lib/poc/x11povb.mac"
+      ],
+      "includeFiles": [
+        "test/x11lib/poc/pocdef.mac",
+        "test/x11lib/poc/x11povr.tkb",
+        "test/x11lib/poc/x11pocv.odl"
+      ],
+      "dependsOn": [
+        "x11poc"
+      ],
+      "tkb": {
+        "taskSwitches": [
+          "ID"
+        ],
+        "mapSwitches": [
+          "MA",
+          "-SP"
+        ],
+        "overlay": "X11POCV",
+        "task": "POCOVL",
+        "options": [
+          "RESSUP=LB:[X11]X11POC/SV"
+        ]
+      }
+    },
+    {
+      "name": "cfgtest",
+      "makefile": "tests",
+      "remoteRoot": "SY:[X11]",
+      "sources": [
+        "test/xwlib/cfgtest.mac"
+      ],
+      "includeFiles": [
+        "X11.MLB"
+      ],
+      "dependsOn": [
+        "x11lib",
+        "xwlib"
+      ],
+      "tkb": {
+        "taskSwitches": [
+          "ID"
+        ],
+        "libs": [
+          "XWLIB.OLB/LB",
+          "X11LIB.OLB/LB",
+          "LB:[1,1]IPLIB/LB",
+          "LB:[1,1]SYSLIB.OLB/LB",
+          "LB:[1,1]BQTLIB/LB"
+        ],
+        "task": "CFGTES"
+      }
+    },
+    {
+      "name": "xrmtest",
+      "makefile": "tests",
+      "remoteRoot": "SY:[X11]",
+      "sources": [
+        "test/x11lib/xrmtest.mac"
+      ],
+      "dependsOn": [
+        "x11lib"
+      ],
+      "tkb": {
+        "taskSwitches": [
+          "ID"
+        ],
+        "libs": [
+          "X11LIB.OLB/LB",
+          "LB:[1,1]IPLIB/LB",
+          "LB:[1,1]SYSLIB.OLB/LB",
+          "LB:[1,1]BQTLIB.OLB/LB"
+        ],
+        "task": "XRMTES",
+        "options": [
+          "RESSUP=LB:[X11]X11RES/SV"
+        ]
+      }
+    },
+    {
+      "name": "xicntst",
+      "makefile": "tests",
+      "remoteRoot": "SY:[X11]",
+      "sources": [
+        "test/x11lib/xicntst.mac"
+      ],
+      "includeFiles": [
+        "X11.MLB"
+      ],
+      "dependsOn": [
+        "x11lib",
+        "xfbicn"
+      ],
+      "tkb": {
+        "taskSwitches": [
+          "ID"
+        ],
+        "libs": [
+          "X11LIB.OLB/LB",
+          "XFBICN.OLB/LB",
+          "LB:[1,1]IPLIB/LB",
+          "LB:[1,1]SYSLIB.OLB/LB",
+          "LB:[1,1]BQTLIB.OLB/LB"
+        ],
+        "task": "XICNTS"
+      }
+    },
+    {
+      "name": "xwcvtst",
+      "makefile": "tests",
+      "remoteRoot": "SY:[X11]",
+      "sources": [
+        "test/xwlib/xwcvtst.mac"
+      ],
+      "includeFiles": [
+        "X11.MLB"
+      ],
+      "dependsOn": [
+        "xwlib"
+      ],
+      "tkb": {
+        "taskSwitches": [
+          "ID"
+        ],
+        "libs": [
+          "XWLIB.OLB/LB",
+          "LB:[1,1]SYSLIB.OLB/LB",
+          "LB:[1,1]BQTLIB.OLB/LB"
+        ],
+        "task": "XWCVTS",
+        "options": [
+          "RESSUP=LB:[X11]X11RES/SV"
+        ]
+      }
+    },
+    {
+      "name": "xwsctst",
+      "makefile": "tests",
+      "remoteRoot": "SY:[X11]",
+      "sources": [
+        "test/xwlib/xwsctst.mac"
+      ],
+      "includeFiles": [
+        "X11.MLB"
+      ],
+      "dependsOn": [
+        "xwlib",
+        "x11lib"
+      ],
+      "tkb": {
+        "taskSwitches": [
+          "ID"
+        ],
+        "libs": [
+          "XWLIB.OLB/LB",
+          "X11LIB.OLB/LB",
+          "LB:[1,1]SYSLIB.OLB/LB",
+          "LB:[1,1]BQTLIB.OLB/LB"
+        ],
+        "task": "XWSCTS",
+        "options": [
+          "RESSUP=LB:[X11]X11RES/SV"
+        ]
+      }
+    },
+    {
+      "name": "xwbetst",
+      "makefile": "tests",
+      "remoteRoot": "SY:[X11]",
+      "sources": [
+        "test/xwlib/xwbetst.mac"
+      ],
+      "includeFiles": [
+        "X11.MLB"
+      ],
+      "dependsOn": [
+        "xwlib",
+        "x11lib"
+      ],
+      "tkb": {
+        "taskSwitches": [
+          "ID"
+        ],
+        "libs": [
+          "XWLIB.OLB/LB",
+          "X11LIB.OLB/LB",
+          "LB:[1,1]SYSLIB.OLB/LB",
+          "LB:[1,1]BQTLIB.OLB/LB"
+        ],
+        "task": "XWBETS",
+        "options": [
+          "RESSUP=LB:[X11]X11RES/SV"
+        ]
+      }
+    },
+    {
+      "name": "xwmetst",
+      "makefile": "tests",
+      "remoteRoot": "SY:[X11]",
+      "sources": [
+        "test/xwlib/xwmetst.mac"
+      ],
+      "includeFiles": [
+        "X11.MLB"
+      ],
+      "dependsOn": [
+        "xwlib",
+        "x11lib"
+      ],
+      "tkb": {
+        "taskSwitches": [
+          "ID"
+        ],
+        "libs": [
+          "XWLIB.OLB/LB",
+          "X11LIB.OLB/LB",
+          "LB:[1,1]SYSLIB.OLB/LB",
+          "LB:[1,1]BQTLIB.OLB/LB"
+        ],
+        "task": "XWMETS",
+        "options": [
+          "RESSUP=LB:[X11]X11RES/SV"
+        ]
+      }
+    },
+    {
+      "name": "xwitst",
+      "makefile": "tests",
+      "remoteRoot": "SY:[X11]",
+      "sources": [
+        "test/xwlib/xwitst.mac"
+      ],
+      "includeFiles": [
+        "X11.MLB"
+      ],
+      "dependsOn": [
+        "xwlib",
+        "x11lib"
+      ],
+      "tkb": {
+        "taskSwitches": [
+          "ID"
+        ],
+        "libs": [
+          "XWLIB.OLB/LB",
+          "X11LIB.OLB/LB",
+          "LB:[1,1]SYSLIB.OLB/LB",
+          "LB:[1,1]BQTLIB.OLB/LB"
+        ],
+        "task": "XWITST",
+        "options": [
+          "RESSUP=LB:[X11]X11RES/SV"
+        ]
+      }
+    },
+    {
+      "name": "xwfrtst",
+      "makefile": "tests",
+      "remoteRoot": "SY:[X11]",
+      "sources": [
+        "test/xwlib/xwfrtst.mac"
+      ],
+      "includeFiles": [
+        "X11.MLB"
+      ],
+      "dependsOn": [
+        "xwlib",
+        "x11lib"
+      ],
+      "tkb": {
+        "taskSwitches": [
+          "ID"
+        ],
+        "libs": [
+          "XWLIB.OLB/LB",
+          "X11LIB.OLB/LB",
+          "LB:[1,1]SYSLIB.OLB/LB",
+          "LB:[1,1]BQTLIB.OLB/LB"
+        ],
+        "task": "XWFRTS",
+        "options": [
+          "RESSUP=LB:[X11]X11RES/SV"
+        ]
+      }
+    },
+    {
+      "name": "xwgtst",
+      "makefile": "tests",
+      "remoteRoot": "SY:[X11]",
+      "sources": [
+        "test/xwlib/xwgtst.mac"
+      ],
+      "includeFiles": [
+        "X11.MLB"
+      ],
+      "dependsOn": [
+        "xwlib",
+        "x11lib"
+      ],
+      "tkb": {
+        "taskSwitches": [
+          "ID"
+        ],
+        "libs": [
+          "XWLIB.OLB/LB",
+          "X11LIB.OLB/LB",
+          "LB:[1,1]SYSLIB.OLB/LB",
+          "LB:[1,1]BQTLIB.OLB/LB"
+        ],
+        "task": "XWGTST",
+        "options": [
+          "RESSUP=LB:[X11]X11RES/SV"
+        ]
+      }
+    },
+    {
+      "name": "xwptst",
+      "makefile": "tests",
+      "remoteRoot": "SY:[X11]",
+      "sources": [
+        "test/xwlib/xwptst.mac"
+      ],
+      "includeFiles": [
+        "X11.MLB"
+      ],
+      "dependsOn": [
+        "xwlib",
+        "x11lib"
+      ],
+      "tkb": {
+        "taskSwitches": [
+          "ID"
+        ],
+        "libs": [
+          "XWLIB.OLB/LB",
+          "X11LIB.OLB/LB",
+          "LB:[1,1]SYSLIB.OLB/LB",
+          "LB:[1,1]BQTLIB.OLB/LB"
+        ],
+        "task": "XWPTST",
+        "options": [
+          "RESSUP=LB:[X11]X11RES/SV"
+        ]
+      }
+    },
+    {
+      "name": "xwmgtst",
+      "makefile": "tests",
+      "remoteRoot": "SY:[X11]",
+      "sources": [
+        "test/xwlib/xwmgtst.mac"
+      ],
+      "includeFiles": [
+        "X11.MLB"
+      ],
+      "dependsOn": [
+        "xwlib",
+        "x11lib"
+      ],
+      "tkb": {
+        "taskSwitches": [
+          "ID"
+        ],
+        "libs": [
+          "XWLIB.OLB/LB",
+          "X11LIB.OLB/LB",
+          "LB:[1,1]IPLIB/LB",
+          "LB:[1,1]SYSLIB.OLB/LB",
+          "LB:[1,1]BQTLIB.OLB/LB"
+        ],
+        "task": "XWMGTS",
+        "options": [
+          "RESSUP=LB:[X11]X11RES/SV"
+        ]
+      }
+    },
+    {
+      "name": "xwtbtst",
+      "makefile": "tests",
+      "remoteRoot": "SY:[X11]",
+      "sources": [
+        "test/xwlib/xwtbtst.mac"
+      ],
+      "includeFiles": [
+        "X11.MLB"
+      ],
+      "dependsOn": [
+        "xwlib",
+        "x11lib"
+      ],
+      "tkb": {
+        "taskSwitches": [
+          "ID"
+        ],
+        "libs": [
+          "XWLIB.OLB/LB",
+          "X11LIB.OLB/LB",
+          "LB:[1,1]IPLIB/LB",
+          "LB:[1,1]SYSLIB.OLB/LB",
+          "LB:[1,1]BQTLIB.OLB/LB"
+        ],
+        "task": "XWTBTS",
+        "options": [
+          "RESSUP=LB:[X11]X11RES/SV"
+        ]
+      }
+    },
+    {
+      "name": "xwtrtst",
+      "makefile": "tests",
+      "remoteRoot": "SY:[X11]",
+      "sources": [
+        "test/xwlib/xwtrtst.mac"
+      ],
+      "includeFiles": [
+        "X11.MLB"
+      ],
+      "dependsOn": [
+        "xwlib"
+      ],
+      "tkb": {
+        "taskSwitches": [
+          "ID"
+        ],
+        "libs": [
+          "XWLIB.OLB/LB",
+          "LB:[1,1]SYSLIB.OLB/LB",
+          "LB:[1,1]BQTLIB.OLB/LB"
+        ],
+        "task": "XWTRTS",
+        "options": [
+          "RESSUP=LB:[X11]X11RES/SV"
+        ]
+      }
+    },
+    {
+      "name": "x11ctl",
+      "remoteRoot": "SY:[X11]",
+      "sources": [
+        "src/x11ctl/x11ctl.mac"
+      ],
+      "includeFiles": [
+        "src/x11ctl/x11ctlgrm.mac",
+        "src/x11ctl/x11cload.mac"
+      ],
+      "dependsOn": [
+        "x11lib"
+      ],
+      "tkb": {
+        "taskSwitches": [
+          "ID"
+        ],
+        "libs": [
+          "X11LIB.OLB/LB:XDPYCB:XRECV:XRDBCB:XCOLCB",
+          "LB:[1,1]IPLIB/LB",
+          "LB:[1,1]SYSLIB.OLB/LB",
+          "LB:[1,1]BQTLIB/LB"
+        ],
+        "task": "X11CTL",
+        "options": [
+          "RESSUP=LB:[X11]X11RES/SV"
+        ]
+      }
+    },
+    {
+      "name": "xclock",
+      "remoteRoot": "SY:[X11]",
+      "sources": [
+        "src/xclock/xclock.mac",
+        "src/xclock/maynard.mac",
+        "src/xclock/ledface.mac"
+      ],
+      "includeFiles": [
+        "X11.MLB"
+      ],
+      "dependsOn": [
+        "x11lib",
+        "xwlib"
+      ],
+      "tkb": {
+        "taskSwitches": [
+          "ID"
+        ],
+        "libs": [
+          "XWLIB.OLB/LB",
+          "X11LIB.OLB/LB:XDPYCB:XRECV:XRDBCB:XCOLCB",
+          "LB:[1,1]IPLIB/LB",
+          "LB:[1,1]SYSLIB.OLB/LB",
+          "LB:[1,1]BQTLIB.OLB/LB"
+        ],
+        "task": "XCLOCK",
+        "options": [
+          "RESSUP=LB:[X11]X11RES/SV"
+        ]
+      }
+    },
+    {
+      "name": "xcalc",
+      "remoteRoot": "SY:[X11]",
+      "sources": [
+        "src/xcalc/xcalc.mac"
+      ],
+      "includeFiles": [
+        "X11.MLB"
+      ],
+      "dependsOn": [
+        "x11lib",
+        "xwlib"
+      ],
+      "tkb": {
+        "taskSwitches": [
+          "ID"
+        ],
+        "libs": [
+          "XWLIB.OLB/LB",
+          "X11LIB.OLB/LB:XDPYCB:XRECV:XRDBCB:XKMPCB:XKEYCB:XCOLCB",
+          "LB:[1,1]IPLIB/LB",
+          "LB:[1,1]SYSLIB.OLB/LB",
+          "LB:[1,1]BQTLIB.OLB/LB"
+        ],
+        "task": "XCALC",
+        "options": [
+          "RESSUP=LB:[X11]X11RES/SV"
+        ]
+      }
+    },
+    {
+      "name": "xfv",
+      "remoteRoot": "SY:[X11]",
+      "sources": [
+        "src/xfv/xfv.mac",
+        "src/xfv/xfvtxt.mac",
+        "src/xhelp/xhdlg.mac"
+      ],
+      "includeFiles": [
+        "X11.MLB"
+      ],
+      "dependsOn": [
+        "x11lib",
+        "xwlib"
+      ],
+      "tkb": {
+        "taskSwitches": [
+          "ID",
+          "PM"
+        ],
+        "libs": [
+          "XWLIB.OLB/LB",
+          "X11LIB.OLB/LB:XDPYCB:XRECV:XRDBCB:XKMPCB:XKEYCB:XCOLCB:XICNCB",
+          "LB:[1,1]IPLIB/LB",
+          "LB:[1,1]SYSLIB.OLB/LB",
+          "LB:[1,1]BQTLIB.OLB/LB"
+        ],
+        "units": 5,
+        "options": [
+          "TASK=XFV",
+          "STACK=512",
+          "SUPLIB=FCSFSL:SV",
+          "RESSUP=LB:[X11]X11RES/SV"
+        ]
+      }
+    },
+    {
+      "name": "xfvtst",
+      "makefile": "tests",
+      "remoteRoot": "SY:[X11]",
+      "sources": [
+        "test/xfv/xfvtst.mac",
+        "src/xfv/xfvtxt.mac"
+      ],
+      "tkb": {
+        "taskSwitches": [
+          "ID"
+        ],
+        "libs": [
+          "LB:[1,1]SYSLIB.OLB/LB",
+          "LB:[1,1]BQTLIB.OLB/LB"
+        ],
+        "task": "XFVTST"
+      }
+    },
+    {
+      "name": "hlpidx",
+      "remoteRoot": "SY:[X11]",
+      "sources": [
+        "src/hlpidx/hlpidx.mac"
+      ],
+      "tkb": {
+        "taskSwitches": [
+          "PM"
+        ],
+        "libs": [
+          "LB:[1,1]SYSLIB.OLB/LB",
+          "LB:[1,1]BQTLIB.OLB/LB"
+        ],
+        "task": "HLPIDX",
+        "units": 5,
+        "options": [
+          "STACK=256"
+        ]
+      }
+    },
+    {
+      "name": "xhelp",
+      "remoteRoot": "SY:[X11]",
+      "sources": [
+        "src/xhelp/xhelp.mac",
+        "src/xhelp/xhpars.mac",
+        "src/xhelp/xhvm.mac",
+        "src/xhelp/xhdoc.mac",
+        "src/xhelp/xhdlg.mac",
+        "src/xfv/xfvtxt.mac",
+        "src/xfb/vmem.mac"
+      ],
+      "macroLibraries": [
+        "[1,1]EXEMC"
+      ],
+      "additionalFiles": [
+        "[11,10]RSXMC/PA:1"
+      ],
+      "includeFiles": [
+        "X11.MLB",
+        "src/xhelp/xhelp.odl",
+        "src/xfb/vmemdef.mac"
+      ],
+      "dependsOn": [
+        "x11lib",
+        "xwlib"
+      ],
+      "tkb": {
+        "taskSwitches": [
+          "ID",
+          "PM"
+        ],
+        "mapSwitches": [
+          "MA",
+          "-SP"
+        ],
+        "overlay": "XHELP",
+        "task": "XHELP",
+        "units": 6,
+        "options": [
+          "STACK=512",
+          "EXTTSK=1408",
+          "SUPLIB=FCSFSL:SV",
+          "RESSUP=LB:[X11]X11RES/SV",
+          "GBLDEF=W$KLUN:6",
+          "GBLDEF=W$KEXT:177770",
+          "GBLDEF=N$MPAG:4",
+          "GBLDEF=N$DLGH:512"
+        ]
+      }
+    },
+    {
+      "name": "ptycom",
+      "type": "common",
+      "remoteRoot": "SY:[X11]",
+      "sources": [
+        "src/pty/ptycom.mac"
+      ],
+      "includeFiles": [
+        "src/pty/ptydef.mac"
+      ],
+      "tkb": {
+        "taskSwitches": [
+          "-HD",
+          "LI",
+          "-PI",
+          "-CP"
+        ],
+        "mapSwitches": [
+          "MA",
+          "-SP"
+        ],
+        "stbName": "PTYCOM",
+        "stbSwitches": [],
+        "libs": [
+          "LB:[3,54]RSXVEC.STB/SS"
+        ],
+        "options": [
+          "STACK=0",
+          "PAR=GEN:140000:4000"
+        ]
+      }
+    },
+    {
+      "name": "ptyini",
+      "remoteRoot": "SY:[X11]",
+      "sources": [
+        "src/pty/ptyini.mac"
+      ],
+      "includeFiles": [
+        "src/pty/ptydef.mac"
+      ],
+      "dependsOn": [
+        "ptycom"
+      ],
+      "tkb": {
+        "taskSwitches": [
+          "PR:5",
+          "ID",
+          "-IP"
+        ],
+        "mapSwitches": [
+          "MA",
+          "-SP"
+        ],
+        "libs": [
+          "LB:[3,54]RSXVEC.STB/SS",
+          "LB:[1,1]EXELIB/LB",
+          "LB:[1,1]BQTLIB/LB"
+        ],
+        "task": "PTYINI",
+        "units": 5,
+        "options": [
+          "RESCOM=PTYCOM/RW"
+        ]
+      }
+    },
+    {
+      "name": "ptyinp",
+      "remoteRoot": "SY:[X11]",
+      "sources": [
+        "src/pty/ptyinp.mac"
+      ],
+      "includeFiles": [
+        "src/pty/ptydef.mac"
+      ],
+      "dependsOn": [
+        "ptycom"
+      ],
+      "tkb": {
+        "taskSwitches": [
+          "PR:5",
+          "ID",
+          "-IP"
+        ],
+        "mapSwitches": [
+          "MA",
+          "-SP"
+        ],
+        "libs": [
+          "LB:[3,54]RSXVEC.STB/SS",
+          "LB:[1,1]EXELIB/LB",
+          "LB:[1,1]BQTLIB/LB"
+        ],
+        "task": "PTYINP",
+        "units": 5,
+        "options": [
+          "RESCOM=PTYCOM/RO"
+        ]
+      }
+    },
+    {
+      "name": "vtlib",
+      "type": "olb",
+      "output": "vtlib.olb",
+      "remoteRoot": "SY:[X11]",
+      "sources": [
+        "src/rsxterm/vtpars.mac",
+        "src/rsxterm/vtesc.mac",
+        "src/rsxterm/vtchar.mac",
+        "src/rsxterm/vtcsi.mac",
+        "src/rsxterm/vtmode.mac",
+        "src/rsxterm/vtsgr.mac",
+        "src/rsxterm/vtmove.mac",
+        "src/rsxterm/vtedit.mac",
+        "src/rsxterm/vtrep.mac",
+        "src/rsxterm/vtxseq.mac",
+        "src/rsxterm/vtkeys.mac"
+      ],
+      "includeFiles": [
+        "src/rsxterm/vtdef.mac"
+      ]
+    },
+    {
+      "name": "rgslib",
+      "type": "olb",
+      "output": "rgslib.olb",
+      "remoteRoot": "SY:[X11]",
+      "sources": [
+        "src/rsxterm/rgpars.mac",
+        "src/rsxterm/rgtab.mac",
+        "src/rsxterm/rgopt.mac",
+        "src/rsxterm/rgstr.mac",
+        "src/rsxterm/rgmac.mac",
+        "src/rsxterm/rgpos.mac",
+        "src/rsxterm/rgcurv.mac",
+        "src/rsxterm/rgfill.mac",
+        "src/rsxterm/rgdraw.mac",
+        "src/rsxterm/rgenc.mac",
+        "src/rsxterm/rgpix.mac",
+        "src/rsxterm/rgmath.mac",
+        "src/rsxterm/rgspl.mac",
+        "src/rsxterm/rgtemp.mac",
+        "src/rsxterm/rgtext.mac",
+        "src/rsxterm/rgera.mac",
+        "src/rsxterm/rgtfnt.mac",
+        "src/rsxterm/rgtopt.mac",
+        "src/rsxterm/rgscr.mac",
+        "src/rsxterm/rgcmap.mac",
+        "src/rsxterm/ginput.mac",
+        "src/rsxterm/rgload.mac",
+        "src/rsxterm/rggly.mac"
+      ],
+      "includeFiles": [
+        "src/rsxterm/rgdef.mac",
+        "src/rsxterm/rguvc.mac"
+      ]
+    },
+    {
+      "name": "rsxui",
+      "type": "olb",
+      "output": "rsxui.olb",
+      "remoteRoot": "SY:[X11]",
+      "sources": [
+        "src/rsxterm/rttop.mac",
+        "src/rsxterm/rtinit.mac",
+        "src/rsxterm/rtmenu.mac",
+        "src/rsxterm/rtsopn.mac"
+      ],
+      "dependsOn": [
+        "x11mac"
+      ]
+    },
+    {
+      "name": "rsxterm",
+      "remoteRoot": "SY:[X11]",
+      "sources": [
+        "src/rsxterm/rsxterm.mac",
+        "src/rsxterm/selovl.mac",
+        "src/rsxterm/dblini.mac",
+        "src/rsxterm/vtx.mac",
+        "src/rsxterm/vtstat.mac",
+        "src/rsxterm/vtcol.mac",
+        "src/rsxterm/palini.mac",
+        "src/rsxterm/vtclr.mac",
+        "src/rsxterm/vmovl.mac",
+        "src/rsxterm/vmemrt.mac",
+        "src/rsxterm/rtsast.mac",
+        "src/rsxterm/rtsetc.mac"
+      ],
+      "dependsOn": [
+        "x11lib",
+        "xwlib",
+        "ptycom",
+        "rsxui",
+        "rgslib",
+        "vtlib",
+        "rtsetw"
+      ],
+      "tkb": {
+        "taskSwitches": [
+          "PR:5",
+          "ID",
+          "-IP",
+          "PM"
+        ],
+        "mapSwitches": [
+          "MA",
+          "-SP"
+        ],
+        "overlay": "RSXTERM",
+        "task": "RSXTERM",
+        "units": 5,
+        "options": [
+          "RESSUP=LB:[X11]X11RES/SV",
+          "EXTTSK=800",
+          "RESCOM=PTYCOM/RW",
+          "WNDWS=2",
+          "VSECT=SCRMEM:160000:17777",
+          "VSECT=XBUF:100000:17777",
+          "SUPLIB=FCSFSL:SV",
+          "GBLDEF=W$KLUN:4",
+          "GBLDEF=W$KEXT:177770",
+          "GBLDEF=N$MPAG:4",
+          "GBLDEF=N$DLGH:512"
+        ]
+      },
+      "includeFiles": [
+        "src/rsxterm/rtdata.mac",
+        "src/rsxterm/rtmain.mac",
+        "src/rsxterm/rtx11.mac",
+        "src/rsxterm/rtsize.mac",
+        "src/rsxterm/rtmcr.mac",
+        "src/rsxterm/rtcol.mac",
+        "src/rsxterm/rtclr.mac",
+        "src/rsxterm/rtvt.mac",
+        "src/rsxterm/rtwin.mac",
+        "src/rsxterm/rtscrl.mac",
+        "src/rsxterm/rtsel.mac",
+        "src/rsxterm/rtcmd.mac",
+        "src/rsxterm/rtvmm.mac",
+        "src/rsxterm/vmemrt.mac",
+        "src/xfb/vmem.mac",
+        "src/xfb/vmemdef.mac",
+        "src/pty/ptydef.mac",
+        "src/rsxterm/rtpty.mac",
+        "src/rsxterm/rtdbl.mac",
+        "src/rsxterm/rtstat.mac",
+        "src/rsxterm/rtkey.mac",
+        "src/rsxterm/rsxterm.odl"
+      ]
+    },
+    {
+      "name": "rsxvt",
+      "remoteRoot": "SY:[X11]",
+      "sources": [
+        "src/rsxterm/rsxvt.mac"
+      ],
+      "dependsOn": [
+        "x11lib",
+        "xwlib",
+        "ptycom",
+        "rsxui",
+        "rgslib",
+        "vtlib",
+        "rtsetw",
+        "rsxterm"
+      ],
+      "tkb": {
+        "taskSwitches": [
+          "PR:5",
+          "ID",
+          "-IP"
+        ],
+        "mapSwitches": [
+          "MA",
+          "-SP"
+        ],
+        "overlay": "RSXVT",
+        "task": "RSXVT",
+        "units": 5,
+        "options": [
+          "RESSUP=LB:[X11]X11RES/SV",
+          "EXTTSK=800",
+          "RESCOM=PTYCOM/RW",
+          "WNDWS=2",
+          "VSECT=SCRMEM:160000:17777",
+          "VSECT=XBUF:100000:17777",
+          "SUPLIB=FCSFSL:SV",
+          "GBLDEF=W$KLUN:4",
+          "GBLDEF=W$KEXT:177770",
+          "GBLDEF=N$MPAG:4",
+          "GBLDEF=N$DLGH:512"
+        ]
+      },
+      "includeFiles": [
+        "src/pty/ptydef.mac",
+        "src/rsxterm/rsxterm.mac",
+        "src/rsxterm/rsxvt.odl",
+        "src/rsxterm/rtclr.mac",
+        "src/rsxterm/rtcmd.mac",
+        "src/rsxterm/rtcol.mac",
+        "src/rsxterm/rtdata.mac",
+        "src/rsxterm/rtdbl.mac",
+        "src/rsxterm/rtkey.mac",
+        "src/rsxterm/rtmain.mac",
+        "src/rsxterm/rtmcr.mac",
+        "src/rsxterm/rtpty.mac",
+        "src/rsxterm/rtscrl.mac",
+        "src/rsxterm/rtsel.mac",
+        "src/rsxterm/rtsize.mac",
+        "src/rsxterm/rtstat.mac",
+        "src/rsxterm/rtvmm.mac",
+        "src/rsxterm/rtvt.mac",
+        "src/rsxterm/rtvtb.mac",
+        "src/rsxterm/rtwin.mac",
+        "src/rsxterm/rtx11.mac",
+        "src/rsxterm/vmemrt.mac",
+        "src/xfb/vmem.mac",
+        "src/xfb/vmemdef.mac"
+      ]
+    },
+    {
+      "name": "rtsetw",
+      "remoteRoot": "SY:[X11]",
+      "sources": [
+        "src/rsxterm/rtsetw.mac"
+      ],
+      "dependsOn": [
+        "x11mac",
+        "x11lib",
+        "xwlib",
+        "rsxui"
+      ],
+      "tkb": {
+        "taskSwitches": [
+          "ID",
+          "MU"
+        ],
+        "mapSwitches": [
+          "MA",
+          "-SP"
+        ],
+        "libs": [
+          "RSXUI.OLB/LB:RTSOPN",
+          "XWLIB.OLB/LB",
+          "X11LIB.OLB/LB:XRECV:XRDBCB:XKMPCB:XCOLCB",
+          "LB:[1,1]IPLIB/LB",
+          "LB:[1,1]SYSLIB.OLB/LB",
+          "LB:[1,1]BQTLIB.OLB/LB"
+        ],
+        "task": "...RTT",
+        "options": [
+          "STACK=512",
+          "RESSUP=LB:[X11]X11RES/SV"
+        ]
+      }
+    },
+    {
+      "name": "xrmd",
+      "remoteRoot": "SY:[X11]",
+      "sources": [
+        "src/xrmd/xrmd.mac",
+        "src/xrmd/xrmdseg.mac",
+        "src/xrmd/xrmdtip.mac",
+        "src/xrmd/xrmdset.mac",
+        "src/xrmd/wrmdcore.mac"
+      ],
+      "macroLibraries": [
+        "[1,1]EXEMC"
+      ],
+      "additionalFiles": [
+        "[11,10]RSXMC/PA:1"
+      ],
+      "dependsOn": [
+        "x11lib",
+        "xwlib"
+      ],
+      "tkb": {
+        "taskSwitches": [
+          "PR:5",
+          "ID",
+          "-IP"
+        ],
+        "mapSwitches": [
+          "MA",
+          "-SP"
+        ],
+        "overlay": "XRMD",
+        "task": "XRMD",
+        "options": [
+          "RESSUP=LB:[X11]X11RES/SV"
+        ]
+      },
+      "includeFiles": [
+        "X11.MLB",
+        "src/xrmd/xrmd.odl"
+      ]
+    },
+    {
+      "name": "xfbvm",
+      "makefile": "tests",
+      "remoteRoot": "SY:[X11]",
+      "sources": [
+        "src/xfb/xfbvm.mac",
+        "src/xfb/vmem.mac"
+      ],
+      "macroLibraries": [
+        "[1,1]EXEMC"
+      ],
+      "additionalFiles": [
+        "[11,10]RSXMC/PA:1"
+      ],
+      "includeFiles": [
+        "src/xfb/vmemdef.mac",
+        "src/xfb/xfbvm.odl"
+      ],
+      "tkb": {
+        "taskSwitches": [
+          "ID",
+          "PM"
+        ],
+        "overlay": "XFBVM",
+        "task": "XFBVM",
+        "units": 5,
+        "options": [
+          "STACK=512",
+          "EXTTSK=3840",
+          "GBLDEF=W$KLUN:4",
+          "GBLDEF=W$KEXT:177770",
+          "GBLDEF=N$MPAG:4",
+          "GBLDEF=N$DLGH:512"
+        ]
+      },
+      "tests": [
+        {
+          "name": "xfbvm_allocator",
+          "command": "RUN XFBVM",
+          "expect": "XFBVM: PASS",
+          "failIf": "XFBVM: FAIL|XFBVM: VMLIB fatal",
+          "timeoutMs": 120000
+        }
+      ]
+    },
+    {
+      "name": "xfb",
+      "remoteRoot": "SY:[X11]",
+      "sources": [
+        "src/xfb/xfb.mac",
+        "src/xfb/xfbfcs.mac",
+        "src/xfb/xfbmdl.mac",
+        "src/xfb/vmem.mac"
+      ],
+      "macroLibraries": [
+        "[1,1]EXEMC"
+      ],
+      "additionalFiles": [
+        "[11,10]RSXMC/PA:1"
+      ],
+      "dependsOn": [
+        "x11lib",
+        "xwlib",
+        "xfbicn"
+      ],
+      "includeFiles": [
+        "X11.MLB",
+        "src/xfb/xfb.odl",
+        "src/xfb/vmemdef.mac"
+      ],
+      "tkb": {
+        "taskSwitches": [
+          "ID",
+          "PM"
+        ],
+        "mapSwitches": [
+          "MA",
+          "-SP"
+        ],
+        "overlay": "XFB",
+        "units": 5,
+        "options": [
+          "TASK=XFB",
+          "STACK=1024",
+          "EXTTSK=20000",
+          "SUPLIB=FCSFSL:SV",
+          "RESSUP=LB:[X11]X11RES/SV",
+          "GBLDEF=W$KLUN:4",
+          "GBLDEF=W$KEXT:177770",
+          "GBLDEF=N$MPAG:4",
+          "GBLDEF=N$DLGH:512"
+        ]
+      }
+    },
+    {
+      "name": "fndf11",
+      "remoteRoot": "SY:[X11]",
+      "sources": [
+        "src/xfb/fndf11.mac"
+      ],
+      "macroLibraries": [
+        "[1,1]EXEMC"
+      ],
+      "additionalFiles": [
+        "[11,10]RSXMC/PA:1"
+      ],
+      "tkb": {
+        "mapSwitches": [
+          "MA",
+          "-SP"
+        ],
+        "libs": [
+          "LB:[1,1]SYSLIB.OLB/LB",
+          "LB:[1,1]BQTLIB.OLB/LB"
+        ],
+        "task": "FNDF11"
+      }
+    },
+    {
+      "name": "pty-compat-files",
+      "type": "bundle",
+      "remoteRoot": "SY:[X11]",
+      "sources": [
+        "makefile.pty",
+        "src/rsxterm/rsxpty.mac",
+        "src/rsxterm/rsxpty.tkb"
+      ]
+    },
+    {
+      "name": "startup-files",
+      "type": "bundle",
+      "remoteRoot": "SY:[X11]",
+      "sources": [
+        "src/startup/preappl.cmd",
+        "src/startup/postappl.cmd"
+      ],
+      "additionalFiles": []
+    },
+    {
+      "name": "help-files",
+      "type": "bundle",
+      "remoteRoot": "LB:[1,2]",
+      "sources": [
+        "src/rsxterm/rsxterm.hlp",
+        "src/x11ctl/x11.hlp",
+        "src/xcalc/xcalc.hlp",
+        "src/xclock/xclock.hlp",
+        "src/xfb/xfb.hlp",
+        "src/xfv/xfv.hlp",
+        "src/xhelp/xhelp.hlp",
+        "src/xrmd/xrmd.hlp"
+      ],
+      "additionalFiles": []
+    },
+    {
+      "name": "package-scripts",
+      "type": "bundle",
+      "remoteRoot": "SY:[X11]",
+      "sources": [
+        "tools/x11.rpm",
+        "tools/xterm.rpm",
+        "tools/xclock.rpm",
+        "tools/xcalc.rpm",
+        "tools/xhelp.rpm",
+        "tools/xfile.rpm",
+        "tools/xrmd.rpm"
+      ],
+      "additionalFiles": []
+    }
+  ]
+}

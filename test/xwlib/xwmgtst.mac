@@ -1,0 +1,556 @@
+; XWMGTST.MAC -- Test client for the XWMSG message dialogs. Opens a small main
+; window and three dialogs over it in turn: Warning (OK, Cancel, Help), Error
+; (OK, Help) and Information (OK). A click or key (Return, Escape, F1) that
+; activates a button prints "XWMGTST: dialog K result N" (K = 1 to 3; N = 1 OK,
+; 2 Cancel, 4 Help), closes that dialog and opens the next; closing a dialog
+; counts as Cancel (OK when it has none). The task exits after the third.
+; Needs an X server (test/xwlib/xwmgtst.py). The font is the 6 x 13 "fixed".
+
+	.TITLE	XWMGTST message dialog test
+	.IDENT	/V0.01/
+	.LIBRARY	/LB:[1,1]BQTMAC/
+	.MCALL	.MSG, QIOW$S, ALUN$S, EXIT$S, WTSE$S, CLEF$S
+	.MCALL	TLON$S
+	.MCALL	DIR$
+
+	.LIBRARY	/SY:[X11]X11.MLB/
+	.MCALL	X11EV$, X11KY$, X11WM$, XWN$, XWB$, XWQ$, XWG$, XWY$
+	.MCALL	X11OPN$, X11SND$, X11SYA$, X11POL$
+	X11EV$
+	X11KY$
+	X11WM$
+	XWN$
+	XWB$
+	XWQ$
+	XWG$
+	XWY$
+
+TCPLUN	= 1
+TCPEFN	= 1
+TILUN	== 3
+TIEFN	== 5.
+REPLYL	= 4096.
+OUTLEN	= 512.
+
+	.PSECT	XDATA,D,RW
+IOSB:	.BLKW	2
+SENDLEN:
+	.WORD	0
+ENDPT:	.BLKB	6
+DPYLEN:	.WORD	0
+DPYBUF:	.BLKB	64.
+REPLY:	.BLKB	REPLYL
+OUTBUF:	.BLKB	OUTLEN
+STAGE:	.WORD	0
+XFAIL:	.WORD	0
+CLOSEF:	.WORD	0
+RESULT:	.WORD	0
+XERR:	.WORD	0
+XOP:	.WORD	0
+XPOS:	.WORD	0
+YPOS:	.WORD	0
+KINDNO:	.WORD	0
+KPRM:	.BLKB	2
+KEYCODE:
+	.BLKB	248.
+
+; The main window descriptor.
+XWD:	.WORD	0,0			; root window (out)
+	.WORD	SENDREQ,READX		; write and read entries
+	.WORD	REPLY,REPLYL		; reply buffer and capacity
+	.WORD	0,0			; property atom
+	.WORD	0,0			; colormap (out)
+	.WORD	0,0			; black pixel (out)
+	.WORD	0,0			; white pixel (out)
+	.WORD	0,0			; window ID (out)
+	.WORD	0,0			; GC ID (out)
+	.WORD	0,0,0,0,0		; ID base, ID mask, next index
+	.WORD	OUTBUF,OUTLEN		; request buffer and size
+	.WORD	XWNDEL			; flags: WM_DELETE_WINDOW
+	.WORD	RESNAM,RESCLS		; instance and class names
+	.WORD	TITLE,TITLEL		; WM_NAME
+	.WORD	COMMAND,8.		; WM_COMMAND
+	.WORD	0,0			; WM_CLIENT_MACHINE (none)
+	.WORD	40.,40.,240.,100.,0	; x, y, width, height, border
+	.WORD	XHPMIN!XHPMAX!XHPBAS	; size-hint flags
+	.WORD	240.,100.,240.,100.	; minimum and maximum size
+	.WORD	0,0,240.,100.		; resize increments and base size
+	.WORD	XMSCAL,0		; event mask
+	.WORD	REPLY,0			; setup reply (length out)
+	.BLKW	<XWDFNM-XWDQRY>/2	; frame internals, keycode range
+	.WORD	FONTNM,FONTNL		; font name
+	.BLKW	<XWDSIZ-XWDFNM-4>/2	; font ID (out)
+	.IF	NE,<.-XWD-XWDSIZ>
+	.ERROR	; XWD size does not match XWDSIZ
+	.ENDC
+KEYMIN	= XWD+XWDKMN
+KEYMAX	= XWD+XWDKMX
+; The dialog shell's descriptor: XWPOPN copies the connection from XWD.
+POPD:	.BLKB	XWDSIZ
+XWBLK:	.BLKW	XB.SIZ/2
+DLG:	.BLKB	XG.SIZ
+SYC:	.BLKB	XY.SIZ
+	.EVEN
+
+	.PSECT	XTEXT,D,RO
+RESNAM:	.ASCIZ	/xwmgtst/
+RESCLS:	.ASCIZ	/XWmgtst/
+	.EVEN
+DPYNAM:	.ASCII	/DECW$DISPLAY/
+DPNML	=.-DPYNAM
+	.EVEN
+SETUP:	.BYTE	'l,0,11.,0,0,0,0,0,0,0,0,0
+TITLE:	.ASCII	/XWMGTST/
+TITLEL	=.-TITLE
+COMMAND:
+	.ASCII	/XWMGTST/
+	.BYTE	0
+FONTNM:	.ASCII	/fixed/
+FONTNL	=.-FONTNM
+MSG1:	.ASCII	/Delete the selected file?/<12>/This cannot be undone./
+MSG1L	=.-MSG1
+MSG2:	.ASCII	/Cannot open the file./<12>/The device is not ready./
+MSG2L	=.-MSG2
+MSG3:	.ASCII	/The operation is complete./
+MSG3L	=.-MSG3
+TTL1:	.ASCII	/Warning/
+TTL1L	=.-TTL1
+TTL2:	.ASCII	/Error/
+TTL2L	=.-TTL2
+TTL3:	.ASCII	/Information/
+TTL3L	=.-TTL3
+	.EVEN
+; Per dialog: kind, buttons, message, length, title, length.
+KTAB:	.WORD	XGWRN,XGBOK!XGBCAN!XGBHLP,MSG1,MSG1L,TTL1,TTL1L
+	.WORD	XGERR,XGBOK!XGBHLP,MSG2,MSG2L,TTL2,TTL2L
+	.WORD	XGINF,XGBOK,MSG3,MSG3L,TTL3,TTL3L
+LOK:	.ASCII	/OK/
+LCAN:	.ASCII	/Cancel/
+LHLP:	.ASCII	/Help/
+	.EVEN
+
+	.PSECT	XCODE,I,RO
+	.ENABL	LSB
+START::
+	ALUN$S	#TILUN,#"TI
+	ALUN$S	#TCPLUN,#"TC
+	JSR	PC,OPENX
+	BCC	10$
+	JMP	90$
+10$:
+	MOV	#70.,STAGE
+	MOV	#XWD,R0
+	CALL	XWNSET
+	BCC	15$
+	MOV	R0,STAGE
+	JMP	90$
+15$:
+	MOV	#75.,STAGE
+	MOV	#XWD,R0
+	MOV	#XWBLK,R1
+	CALL	XWMPIX
+	BCC	17$
+	JMP	90$
+17$:
+	MOV	#77.,STAGE
+	MOV	#XWD,R0
+	MOV	#SYC,R1
+	CALL	XWGSPX			; the symbol colors, before any window
+	BCC	19$
+	JMP	90$
+19$:
+	MOV	#80.,STAGE
+	MOV	#XWD,R0
+	CALL	XWNWIN
+	BCC	18$
+	MOV	R0,STAGE
+	JMP	90$
+18$:
+	MOV	#XWD,R0
+	MOV	#XWBLK,R1
+	CALL	XWMGC
+	BCC	20$
+	JMP	90$
+20$:
+	MOV	#45.,STAGE
+	JSR	PC,GETKEYS
+	BCC	22$
+	JMP	90$
+22$:
+	MOV	#85.,STAGE
+	JSR	PC,SETDLG
+	BCC	25$
+	JMP	90$
+25$:
+	MOV	#100.,STAGE
+	JSR	PC,SYNCX
+	BCS	90$
+	MOV	#110.,STAGE
+	CALL	XRSTRT
+	BCS	90$
+60$:
+	JSR	PC,POLLX
+	BCS	90$
+	TST	XFAIL
+	BNE	90$
+	TST	CLOSEF
+	BNE	80$
+	WTSE$S	#XREFN
+	BR	60$
+80$:
+	MOV	#POPD,R0
+	CALL	XWNEND
+	MOV	KINDNO,R0
+	INC	R0
+	MOV	R0,R1
+	.MSG	<"XWMGTST: dialog %D result %D">,<R1,RESULT>
+	MOV	KINDNO,R0
+	INC	R0
+	CMP	R0,#3
+	BHIS	85$
+	MOV	R0,KINDNO
+	CLR	CLOSEF
+	MOV	#85.,STAGE
+	JSR	PC,SETDLG
+	BCS	90$
+	JSR	PC,SYNCX
+	BCS	90$
+	JMP	60$
+85$:
+	MOV	#XWD,R0
+	CALL	XWNEND
+	BR	95$
+90$:
+	.MSG	<"XWMGTST: failed stage %D IOSB %D count %D">,<STAGE,IOSB,IOSB+2.>
+95$:
+	QIOW$S	#IO.CLN,#TCPLUN,#TCPEFN,,#IOSB
+	EXIT$S
+
+; The width routine: R2 = 6 * R1 (the fixed font).
+	.ENABL	LSB
+TWID:
+	MOV	R1,R2
+	ASL	R2
+	ADD	R1,R2
+	ASL	R2
+	RTS	PC
+
+; Lay out dialog KINDNO, create its window over the main window and draw it.
+	.ENABL	LSB
+SETDLG:
+	MOV	#DLG,R0
+	MOV	#XG.SIZ/2,R1
+5$:
+	CLR	(R0)+
+	SOB	R1,5$
+	MOV	KINDNO,R1
+	ASL	R1
+	MOV	R1,R0
+	ASL	R1
+	ADD	R0,R1
+	ASL	R1			; 12 bytes an entry
+	ADD	#KTAB,R1			; R1 = the table entry
+	MOV	(R1)+,DLG+XG.KND
+	MOV	(R1)+,DLG+XG.FLG
+	MOV	(R1)+,DLG+XG.MSG
+	MOV	(R1)+,DLG+XG.MLN
+	MOV	(R1)+,POPD+XWDTTL
+	MOV	(R1)+,POPD+XWDTLN
+	MOV	#TWID,DLG+XG.WFN
+	MOV	#14.,DLG+XG.LH
+	MOV	#11.,DLG+XG.ASC
+	MOV	#36.,DLG+XG.BTW
+	MOV	#6.,DLG+XG.CHW
+	MOV	#LOK,DLG+XG.TXO
+	MOV	#2,DLG+XG.LNO
+	MOV	#LCAN,DLG+XG.TXC
+	MOV	#6.,DLG+XG.LNC
+	MOV	#LHLP,DLG+XG.TXH
+	MOV	#4,DLG+XG.LNH
+	MOV	#DLG,R0
+	JSR	PC,XWGLAY
+	BCC	8$
+	RTS	PC
+8$:
+	MOV	#XWD,R0
+	MOV	#DLG,R1
+	MOV	#SYC,R2
+	CALL	XWGSYM			; the symbol pixmaps, before the popup
+	BCC	10$
+	MOV	#86.,STAGE
+	RTS	PC
+10$:
+	MOV	#POPD,R5
+	MOV	#60.,XWDX(R5)
+	MOV	#60.,XWDY(R5)
+	MOV	DLG+XG.W,XWDW(R5)
+	MOV	DLG+XG.H,XWDH(R5)
+	CLR	XWDBRD(R5)
+	MOV	#RESNAM,XWDINS(R5)
+	MOV	#RESCLS,XWDCLS(R5)
+	MOV	#COMMAND,XWDCMD(R5)
+	MOV	#8.,XWDCLN(R5)
+	MOV	#XHPPOS!XHPMIN!XHPMAX!XHPBAS,XWDHFL(R5)
+	MOV	DLG+XG.W,XWDMNW(R5)
+	MOV	DLG+XG.H,XWDMNH(R5)
+	MOV	DLG+XG.W,XWDMXW(R5)
+	MOV	DLG+XG.H,XWDMXH(R5)
+	MOV	DLG+XG.W,XWDBW(R5)
+	MOV	DLG+XG.H,XWDBH(R5)
+	MOV	#XMSCAL,XWDEMK(R5)
+	MOV	#XWD,R0			; centred over the main window
+	MOV	#DLG,R1
+	MOV	#POPD,R2
+	CLR	R3
+	CALL	XWGPOS
+	MOV	#XWD,R0
+	MOV	#POPD,R1
+	CALL	XWPOPN
+	BCC	20$
+	MOV	R0,STAGE
+	RTS	PC
+20$:
+	BR	DRAWDL
+
+; Draw the dialog.
+	.ENABL	LSB
+DRAWDL:
+	MOV	#POPD,R0
+	MOV	#XWBLK,R1
+	MOV	#DLG,R2
+	CALL	XWGDRW
+	RTS	PC
+
+; Transport routines from the X11.MLB macros.
+	X11OPN$	OPENX,12.,XWD+XWDSLN
+	X11SYA$	SYNCX,<"XWMGTST: X connection read failed">
+	X11POL$	POLLX,<"XWMGTST: X connection read failed">
+READX:
+	CALLR	XRREAD
+	X11SND$	SENDREQ,SENDLEN,<"XWMGTST: write IOSB %O got %D want %D">
+
+; Event hook. R0 = the 32-byte packet in REPLY. The dialog window takes the
+; Expose, the close request and button 1; an X error is reported.
+	.ENABL	LSB
+EVHOOK:
+	MOV	R0,R1
+	TSTB	(R1)
+	BEQ	30$
+	MOV	#POPD,R0
+	CALL	XWNEVT
+	CMP	R0,#XWAEXP
+	BEQ	40$
+	CMP	R0,#XWACLS
+	BEQ	50$
+	MOVB	REPLY,R0
+	BIC	#^C177,R0
+	CMP	R0,#XEVBPR
+	BEQ	60$
+	CMP	R0,#XEVBRL
+	BEQ	61$
+	CMP	R0,#XEVPMO
+	BEQ	62$
+	CMP	R0,#XEVKPR
+	BEQ	63$
+	RTS	PC
+30$:
+	MOVB	REPLY+1.,XERR
+	BIC	#^C377,XERR
+	MOVB	REPLY+10.,XOP
+	BIC	#^C377,XOP
+	.MSG	<"XWMGTST: X error %D opcode %D">,<XERR,XOP>
+	RTS	PC
+40$:
+	JSR	PC,DRAWDL
+	BCC	90$
+	INC	XFAIL
+	RTS	PC
+50$:
+	MOV	#DLG,R0			; the window manager's close is Escape
+	MOV	#XGKESC,R1
+	CALL	XWGKEY
+	MOV	R0,RESULT
+	INC	CLOSEF
+	RTS	PC
+60$:
+	CMPB	REPLY+1.,#1
+	BNE	90$
+	MOV	#XQEDN,R3
+	BR	70$
+61$:
+	CMPB	REPLY+1.,#1
+	BNE	90$
+	MOV	#XQEUP,R3
+	BR	70$
+62$:
+	MOV	#XQEMV,R3
+	BR	70$
+63$:
+	CMP	REPLY+12.,POPD+XWDWIN		; the dialog's window only
+	BNE	90$
+	JSR	PC,KEYEV
+	BR	80$
+70$:
+	CMP	REPLY+12.,POPD+XWDWIN		; the dialog's window only
+	BNE	90$
+	MOV	R3,-(SP)
+	MOV	#REPLY+24.,R0
+	CLR	R1
+	CALL	X11G16
+	MOV	R0,XPOS
+	MOV	#REPLY+26.,R0
+	CLR	R1
+	CALL	X11G16
+	MOV	R0,YPOS
+	MOV	(SP)+,R3
+	MOV	#DLG,R0
+	MOV	XPOS,R1
+	MOV	YPOS,R2
+	CALL	XWGEVT
+	TST	R1
+	BEQ	80$
+	MOV	R0,-(SP)
+	JSR	PC,DRAWDL
+	BCC	75$
+	INC	XFAIL
+75$:
+	MOV	(SP)+,R0
+80$:
+	TST	R0
+	BEQ	90$
+	MOV	R0,RESULT
+	INC	CLOSEF
+90$:
+	RTS	PC
+
+; A key press for the dialog: R0 = the button it activates, or 0.
+	.ENABL	LSB
+KEYEV:
+	MOVB	REPLY+1.,R0
+	BIC	#^C377,R0
+	CMP	R0,XWD+XWDKMN
+	BLO	80$
+	CMP	R0,XWD+XWDKMX
+	BHI	80$
+	SUB	XWD+XWDKMN,R0
+	ADD	#KEYCODE,R0
+	MOVB	(R0),R1
+	BIC	#^C377,R1
+	BEQ	80$
+	CMP	R1,#3
+	BHI	80$
+	DEC	R1			; 1 Return, 2 Escape, 3 F1 -> XGKRET..XGKHLP
+	MOV	#DLG,R0
+	CALL	XWGKEY
+	RTS	PC
+80$:
+	CLR	R0
+	RTS	PC
+
+; Query the server key map and cache the keysyms used by the calculator.
+; Events that arrive before the reply are skipped; the caller redraws.
+	.ENABL	LSB
+GETKEYS:
+	MOV	KEYMIN,R0
+	MOVB	R0,KPRM
+	MOV	KEYMAX,R0
+	SUB	KEYMIN,R0
+	INC	R0
+	MOVB	R0,KPRM+1
+	MOV	#OUTBUF,R0
+	MOV	#KPRM,R1
+	CLR	R2
+	CALL	XGKMAP
+	JSR	PC,SENDREQ
+	BCS	80$
+10$:
+	MOV	#REPLY,R0
+	MOV	#32.,R1
+	JSR	PC,READX
+	BCS	80$
+	MOVB	REPLY,R0
+	BIC	#^C177,R0
+	CMP	R0,#1
+	BEQ	20$
+	TST	R0
+	BEQ	80$
+	BR	10$
+20$:
+	MOV	#REPLY+4.,R0
+	CLR	R1
+	CALL	X11G32
+	TST	R1
+	BNE	80$
+	ASL	R0
+	ASL	R0
+	CMP	R0,#4064.
+	BHI	80$
+	MOV	R0,R1
+	MOV	#REPLY+32.,R0
+	JSR	PC,READX
+	BCS	80$
+	MOV	#KEYCODE,R0
+	MOV	KEYMAX,R1
+	SUB	KEYMIN,R1
+	INC	R1
+30$:
+	TST	R1
+	BEQ	40$
+	MOVB	#^X0FF,(R0)+
+	DEC	R1
+	BR	30$
+40$:
+	MOV	#REPLY,R0
+	MOV	#REPLYL,R1
+	CLR	R2
+	MOV	#KEYCB,R3
+	CALL	X11KMP
+	BCS	80$
+	CLC
+	BR	90$
+80$:
+	SEC
+90$:
+	RTS	PC
+
+; X11KMP callback. R0:R1=first keysym, R2=keycode index. Store the key ID.
+	.ENABL	LSB
+KEYCB:
+	CMP	R2,#248.
+	BHIS	90$
+	MOV	R2,-(SP)
+	JSR	PC,KEYSYM
+	MOV	(SP)+,R1
+	ADD	#KEYCODE,R1
+	MOVB	R0,(R1)
+90$:
+	RTS	PC
+
+; Map the keysym in R0:R1 to a key class in R0 (1 Return, 2 Escape, 3 F1,
+; 0 for any other key).
+	.ENABL	LSB
+KEYSYM:
+	TST	R1
+	BNE	80$
+	CMP	R0,#XKRET
+	BEQ	10$
+	CMP	R0,#XKKPE
+	BEQ	10$
+	CMP	R0,#XKESC
+	BEQ	20$
+	CMP	R0,#XKF1
+	BEQ	30$
+80$:
+	CLR	R0
+	RTS	PC
+10$:
+	MOV	#1,R0
+	RTS	PC
+20$:
+	MOV	#2,R0
+	RTS	PC
+30$:
+	MOV	#3,R0
+	RTS	PC
+
+	.END	START

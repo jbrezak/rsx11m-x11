@@ -1,0 +1,8 @@
+; vtstat.mac -- VT overlay: the status line. A child of the VT parser overlay (VTSEG: the VT*.MAC modules), loaded on demand.
+
+	.TITLE	RSXTERM VT status line
+	.IDENT	/V0.01/
+	.LIBRARY	/LB:[1,1]BQTMAC/
+	.INCLUDE	/vtdef.mac/
+	.INCLUDE	/rtstat.mac/
+	.END

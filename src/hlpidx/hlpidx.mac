@@ -1,0 +1,898 @@
+; HLPIDX.MAC -- builds HELP.IDX, the index of the help files (doc/xhelp.md
+; section 5). It reads every *.HLP in a directory, finds which files name
+; which with an "@" include, and writes one text record per file.
+;
+; Command:  HLPIDX [outfile=indir]   e.g.  HLPIDX SY:[X11]HELP.IDX=SY:[X11]
+;           (no command line: LB:[1,2]HELP.IDX=LB:[1,2]*.HLP)
+; Only the device and directory of the input are used; the files are *.HLP.
+;
+; HELP.IDX records (variable length ASCII, fields separated by "|"):
+;   HLPIDX 1 yyyymmdd hhmmss files roots       header
+;   R|NAME|NAME.HLP|topics|subset|label        a root: no file names it
+;   F|NAME|PARENT.HLP                          a fragment: named by PARENT
+;   B|NAME|binary                              not a help text file
+; topics is the count of top level headings (those at the first heading's level), subset the name of a larger root
+; whose "@" includes contain all of this root's (3 or more), label the first
+; text line before the first heading, cut at 60 characters.
+;
+; A text line is a heading when its first character is a digit 1-9; an "@"
+; is an include when it is the first non-blank text after a heading (blank
+; lines allowed). A file is not text when more than 1/32 of its bytes are NUL
+; or it cannot be read.
+;
+; The new HELP.IDX is a higher version; PIP /PU removes the old ones.
+
+	.TITLE	HLPIDX Help index builder
+	.IDENT	/V0.01/
+	.LIBRARY	/LB:[1,1]BQTMAC/
+	.MCALL	.MSG, ALUN$S, EXIT$S, DIR$, GMCR$, GTIM$S
+	.MCALL	FSRSZ$, FINIT$, FDBDF$, FDOP$A, FDAT$A, OPEN$R, OPEN$W
+	.MCALL	GET$, PUT$, CLOSE$, FDOF$L, CSI$, CSI$1, CSI$2
+	FDOF$L
+	CSI$
+	FSRSZ$	2
+
+FILLUN	= 4
+OUTLUN	= 5
+IEEOF	= -10.		; FCS end of file
+MAXF	= 256.		; files
+MAXT	= 1200.		; include targets in all
+RBUFL	= 512.		; record buffer
+OBUFL	= 300.		; output line
+LBLL	= 62.		; label slot: length byte and text
+LBLMAX	= 60.		; longest label shown
+
+; file table record
+FR.NM	= 0		; name, 10 bytes, upper case, blank padded
+FR.FL	= 10.		; flags
+FR.TP	= 12.		; level 1 topics
+FR.TS	= 14.		; address of its first target
+FR.TC	= 16.		; its target count
+FR.PR	= 18.		; record of the file that names it, 0 if none
+FR.SB	= 20.		; record of the root it is a subset of, 0 if none
+FR.LB	= 22.		; its label slot
+FR.SZ	= 24.
+FF.BIN	= 1		; not a text file
+FF.REF	= 2		; some file names it
+FF.ROT	= 4		; a root
+
+SG.HDG	= 1		; a heading was seen
+SG.AFT	= 2		; the last non-blank line was a heading
+SG.LBL	= 4		; label taken
+
+	.PSECT	HDATA,D,RW
+FILFDB:	FDBDF$
+	FDOP$A	FILLUN,FDSD
+OUTFDB:	FDBDF$
+	FDAT$A	R.VAR,FD.CR
+	FDOP$A	OUTLUN,ODSD
+	.EVEN
+CSIBLK:	.BLKB	C.SIZE
+MCL:	GMCR$
+CMDPTR:	.WORD	0
+CMDLEN:	.WORD	0
+IDSD:	.WORD	0,0,0,0,7.,WILD	; device, directory, file "*.HLP;*"
+ODSD:	.WORD	0,0,0,0,0,0
+FDSD:	.WORD	0,0,0,0,0,FNAME
+DEVS:	.ASCII	/LB:/
+DIRS:	.ASCII	/[1,2]/
+SYDEV:	.ASCII	/SY:/
+OUTS:	.ASCII	/HELP.IDX/
+WILD:	.ASCII	/*.HLP;*/
+ZHDR:	.ASCIZ	/HLPIDX 1 /
+ZHLP:	.ASCIZ	/.HLP/
+ZBIN:	.ASCIZ	/|binary/
+	.EVEN
+FNAME:	.BLKB	16.		; NAME.HLP for opening
+TIMBUF:	.BLKW	8.
+NFILES:	.WORD	0
+NTGT:	.WORD	0
+NROOTS:	.WORD	0
+NBIN:	.WORD	0
+TGTP:	.WORD	TGT		; next free target
+LBLQ:	.WORD	LBLS		; next label slot
+FREC:	.WORD	FTAB		; next free file record
+ENDREC:	.WORD	0		; just past the last
+SIG:	.WORD	0
+FIRSTL:	.WORD	0
+NULS:	.WORD	0
+TOTC:	.WORD	0		; bytes read, low and high
+TOTH:	.WORD	0
+OPTR:	.WORD	0		; output position
+OLEN:	.WORD	0
+CNT1:	.WORD	0
+CNT2:	.WORD	0
+NMBUF:	.BLKB	12.
+RBUF:	.BLKB	RBUFL
+OBUF:	.BLKB	OBUFL
+FTAB:	.BLKB	MAXF*FR.SZ
+LBLS:	.BLKB	MAXF*LBLL
+TGT:	.BLKB	MAXT*10.
+	.EVEN
+
+	.PSECT	HCODE,I,RO
+
+	.ENABL	LSB
+START::
+	ALUN$S	#FILLUN,#"LB,#0
+	JSR	PC,GETCMD
+	BCC	10$
+	.MSG	<"HLPIDX: usage: HLPIDX outfile=indir">
+	EXIT$S
+10$:
+	FINIT$
+	JSR	PC,SCAN
+	BCC	20$
+	MOVB	FILFDB+F.ERR,R0
+	.MSG	<"HLPIDX: cannot list the help files, FCS error %D">,<R0>
+	EXIT$S
+20$:
+	MOV	FREC,ENDREC
+	MOV	#FTAB,R5
+30$:
+	CMP	R5,ENDREC
+	BHIS	40$
+	JSR	PC,FILEAD
+	ADD	#FR.SZ,R5
+	BR	30$
+40$:
+	JSR	PC,RESOLV
+	JSR	PC,WRITE
+	BCC	50$
+	MOVB	OUTFDB+F.ERR,R0
+	.MSG	<"HLPIDX: cannot write the index, FCS error %D">,<R0>
+	EXIT$S
+50$:
+	.MSG	<"HLPIDX: %D files, %D roots, %D not text">,<NFILES,NROOTS,NBIN>
+	EXIT$S
+
+; ---- command line -----------------------------------------------------
+; C set if the command is not outfile=indir. With none, or none with an "="
+; (what RUN HLPIDX and the clock queue leave), the defaults.
+; Clobbers R0-R3.
+	.ENABL	LSB
+GETCMD:
+	MOV	#3,IDSD
+	MOV	#DEVS,IDSD+2
+	MOV	#5,IDSD+4
+	MOV	#DIRS,IDSD+6
+	MOV	#3,ODSD
+	MOV	#DEVS,ODSD+2
+	MOV	#5,ODSD+4
+	MOV	#DIRS,ODSD+6
+	MOV	#8.,ODSD+8.
+	MOV	#OUTS,ODSD+10.
+	DIR$	#MCL
+	BCC	.+6
+	JMP	90$			; no command line (RUN): the defaults
+	MOV	$DSW,R1
+	MOV	#MCL+G.MCRB,R0
+10$:					; skip the task name
+	TST	R1
+	BEQ	90$			; nothing else: the defaults
+	DEC	R1
+	CMPB	(R0)+,#40
+	BNE	10$
+20$:
+	TST	R1
+	BEQ	90$
+	CMPB	(R0),#40
+	BNE	30$
+	INC	R0
+	DEC	R1
+	BR	20$
+30$:
+	MOV	R0,-(SP)		; no "=": not outfile=indir, but what RUN or
+	MOV	R1,-(SP)		; the clock queue leaves in the command
+32$:
+	TST	R1
+	BEQ	34$
+	CMPB	(R0)+,#'=
+	BEQ	36$
+	DEC	R1
+	BR	32$
+34$:
+	CMP	(SP)+,(SP)+		; no "=": the defaults
+	BR	90$
+36$:
+	MOV	(SP)+,R1
+	MOV	(SP)+,R0
+	MOV	R0,CMDPTR
+	MOV	R1,CMDLEN
+	CSI$1	#CSIBLK,CMDPTR,CMDLEN
+	BCS	80$
+	CSI$2	#CSIBLK,OUTPUT
+	BCS	80$
+	MOV	#CSIBLK+C.DSDS,R0
+	MOV	#ODSD,R1
+	MOV	#6,R2
+40$:
+	MOV	(R0)+,(R1)+
+	SOB	R2,40$
+	TST	ODSD+8.			; an output file name is needed
+	BEQ	80$
+	BITB	#CS.DVF,CSIBLK+C.STAT	; no device given: SY:, not TI:
+	BNE	42$
+	MOV	#3,ODSD
+	MOV	#SYDEV,ODSD+2
+42$:
+	BITB	#CS.DIF,CSIBLK+C.STAT	; no directory: the default
+	BNE	44$
+	CLR	ODSD+4			; the default directory
+44$:
+	CSI$2	#CSIBLK,INPUT
+	BCS	80$
+	MOV	CSIBLK+C.DSDS,IDSD	; only the device and the directory
+	MOV	CSIBLK+C.DSDS+2,IDSD+2
+	MOV	CSIBLK+C.DSDS+4,IDSD+4
+	MOV	CSIBLK+C.DSDS+6,IDSD+6
+	BITB	#CS.DVF,CSIBLK+C.STAT
+	BNE	46$
+	MOV	#3,IDSD
+	MOV	#SYDEV,IDSD+2
+46$:
+	BITB	#CS.DIF,CSIBLK+C.STAT
+	BNE	48$
+	CLR	IDSD+4
+48$:
+	BR	90$
+80$:
+	SEC
+	RTS	PC
+90$:
+	CLC
+	RTS	PC
+
+; ---- directory scan ---------------------------------------------------
+; List *.HLP in the input directory, newest version of each name, into
+; FTAB (FREC is the end). C set if the directory cannot be listed.
+; Clobbers R0-R5.
+	.ENABL	LSB
+SCAN:
+	MOV	#FILFDB,R0
+	MOV	#FILFDB+F.FNB,R1
+	MOV	#IDSD,R2
+	CLR	R3
+	CALL	.PARSE
+	BCS	90$
+	CLR	FILFDB+F.FNB+N.NEXT
+10$:
+	CMP	NFILES,#MAXF
+	BHIS	80$
+	MOV	#FILFDB,R0
+	MOV	#FILFDB+F.FNB,R1
+	CALL	.FIND
+	BCS	80$
+	MOV	#NMBUF,R0
+	MOV	FILFDB+F.FNB+N.FNAM,R1
+	CALL	$C5TA
+	MOV	FILFDB+F.FNB+N.FNAM+2,R1
+	CALL	$C5TA
+	MOV	FILFDB+F.FNB+N.FNAM+4,R1
+	CALL	$C5TA
+	MOVB	#40,NMBUF+9.		; 9 characters and a blank
+	MOV	#FTAB,R3		; the sorted place of the name
+20$:
+	CMP	R3,FREC
+	BHIS	30$
+	MOV	#NMBUF,R0
+	MOV	R3,R1
+	JSR	PC,CMPNM
+	BEQ	10$			; there already: an older version
+	BLO	30$
+	ADD	#FR.SZ,R3
+	BR	20$
+30$:
+	MOV	FREC,R2			; open a gap at R3: move up from the end
+	MOV	R2,R1
+	ADD	#FR.SZ,R1
+32$:
+	CMP	R2,R3
+	BLOS	36$
+	MOV	#12.,R0
+34$:
+	MOV	-(R2),-(R1)
+	SOB	R0,34$
+	BR	32$
+36$:
+	MOV	#NMBUF,R0
+	MOV	R3,R2
+	MOV	#5,R1
+38$:
+	MOV	(R0)+,(R2)+
+	SOB	R1,38$
+	CLR	(R2)+			; flags
+	CLR	(R2)+			; topics
+	CLR	(R2)+			; target start
+	CLR	(R2)+			; target count
+	CLR	(R2)+			; parent
+	CLR	(R2)+			; subset
+	MOV	LBLQ,(R2)+		; label slot
+	CLRB	@LBLQ
+	ADD	#LBLL,LBLQ
+	ADD	#FR.SZ,FREC
+	INC	NFILES
+	BR	10$
+80$:
+	CLC
+90$:
+	RTS	PC
+
+; ---- reading one file -------------------------------------------------
+; R5 = its record. Reads it once, setting the topic count, the targets of
+; its "@" includes, the label and the binary flag. R5 is kept.
+	.ENABL	LSB
+FILEAD:
+	MOV	TGTP,FR.TS(R5)		; its targets start here
+	CLR	SIG
+	CLR	FIRSTL
+	CLR	NULS
+	CLR	TOTC
+	CLR	TOTH
+	JSR	PC,SETSPC		; FNAME = NAME.HLP, descriptor FDSD
+	OPEN$R	#FILFDB
+	BCC	10$
+	BIS	#FF.BIN,FR.FL(R5)
+	BR	60$
+10$:
+	GET$	#FILFDB,#RBUF,#RBUFL
+	BCS	40$
+	MOV	FILFDB+F.NRBD,R2
+	JSR	PC,RECORD
+	BR	10$
+40$:
+	CMPB	FILFDB+F.ERR,#IEEOF	; anything but the end: not text
+	BEQ	50$
+	BIS	#FF.BIN,FR.FL(R5)
+50$:
+	CLOSE$	#FILFDB
+	MOV	TOTC,R0			; more than 1/64 NUL bytes: not text
+	MOV	TOTH,R1
+	MOV	#6,R2
+52$:
+	CLC
+	ROR	R1
+	ROR	R0
+	SOB	R2,52$
+	CMP	NULS,R0
+	BLOS	60$
+	BIS	#FF.BIN,FR.FL(R5)
+60$:
+	BIT	#FF.BIN,FR.FL(R5)
+	BEQ	90$
+	INC	NBIN
+	MOV	FR.TS(R5),TGTP		; its targets mean nothing: drop them
+	SUB	FR.TC(R5),NTGT
+	CLR	FR.TC(R5)
+90$:
+	RTS	PC
+
+; Set the descriptor FDSD to NAME.HLP of the file at R5, in the input
+; directory. Clobbers R0-R2.
+	.ENABL	LSB
+SETSPC:
+	MOV	IDSD,FDSD
+	MOV	IDSD+2,FDSD+2
+	MOV	IDSD+4,FDSD+4
+	MOV	IDSD+6,FDSD+6
+	MOV	R5,R0			; the name up to the first blank
+	MOV	#FNAME,R1
+	MOV	#9.,R2
+10$:
+	CMPB	(R0),#40
+	BEQ	20$
+	MOVB	(R0)+,(R1)+
+	SOB	R2,10$
+20$:
+	MOVB	#'.,(R1)+
+	MOVB	#'H,(R1)+
+	MOVB	#'L,(R1)+
+	MOVB	#'P,(R1)+
+	SUB	#FNAME,R1
+	MOV	R1,FDSD+8.
+	RTS	PC
+
+; One record: R2 = its length, text in RBUF. R5 = the file's record.
+; Clobbers R0-R4.
+	.ENABL	LSB
+RECORD:
+	ADD	R2,TOTC			; count the bytes and the NULs
+	ADC	TOTH
+	MOV	#RBUF,R1
+	MOV	R2,R3
+	BEQ	90$
+10$:
+	TSTB	(R1)+
+	BNE	12$
+	INC	NULS
+12$:
+	SOB	R3,10$
+	MOV	#RBUF,R1		; first non-blank character
+	MOV	R2,R3
+20$:
+	CMPB	(R1),#40
+	BEQ	22$
+	CMPB	(R1),#11
+	BNE	25$
+22$:
+	INC	R1
+	SOB	R3,20$
+	BR	90$			; a blank line
+25$:
+	MOVB	RBUF,R0			; a heading: a digit in column 1
+	CMPB	R0,#'1
+	BLO	40$
+	CMPB	R0,#'9
+	BHI	40$
+	SUB	#'0,R0
+	TST	FIRSTL
+	BNE	30$
+	MOV	R0,FIRSTL
+30$:
+	CMP	R0,FIRSTL		; the top level of the file
+	BNE	35$
+	INC	FR.TP(R5)
+35$:
+	BIS	#SG.HDG!SG.AFT,SIG
+	BR	90$
+40$:
+	BIT	#SG.AFT,SIG
+	BEQ	60$
+	BIC	#SG.AFT,SIG		; the first text after a heading
+	CMPB	(R1),#'@
+	BNE	90$
+	JSR	PC,TARGET
+	BR	90$
+60$:
+	BIT	#SG.HDG!SG.LBL,SIG	; before the first heading: the label
+	BNE	90$
+	CMPB	(R1),#'!		; a comment line is skipped
+	BEQ	90$
+	JSR	PC,LABEL
+90$:
+	RTS	PC
+
+; R1 = the "@", R3 = the characters left from it. Records the file name
+; after it as a target of the file at R5. Clobbers R0-R4.
+	.ENABL	LSB
+TARGET:
+	CMP	NTGT,#MAXT
+	BHIS	90$
+	INC	R1
+	DEC	R3
+	BLE	90$
+	MOV	TGTP,R2
+	CLR	R4			; characters kept
+10$:
+	MOVB	(R1)+,R0
+	CMPB	R0,#40			; the name ends at a blank, control
+	BLOS	20$			; character, ".", "/" or ";"
+	CMPB	R0,#'.
+	BEQ	20$
+	CMPB	R0,#'/
+	BEQ	20$
+	CMPB	R0,#';
+	BEQ	20$
+	CMPB	R0,#'a
+	BLO	15$
+	CMPB	R0,#'z
+	BHI	15$
+	SUB	#40,R0
+15$:
+	CMP	R4,#9.
+	BHIS	18$
+	MOVB	R0,(R2)+
+	INC	R4
+18$:
+	SOB	R3,10$
+20$:
+	TST	R4
+	BEQ	90$
+25$:
+	CMP	R4,#10.			; blank pad to 10
+	BHIS	30$
+	MOVB	#40,(R2)+
+	INC	R4
+	BR	25$
+30$:
+	MOV	R2,TGTP
+	INC	NTGT
+	INC	FR.TC(R5)
+90$:
+	RTS	PC
+
+; R1 = the first non-blank character of a line, R3 = characters from it.
+; Takes the line as the file's label: tabs and controls become blanks, "|"
+; becomes "/", trailing blanks go, and more than LBLMAX characters are cut
+; to LBLMAX-3 and "...". Clobbers R0-R4.
+	.ENABL	LSB
+LABEL:
+	BIS	#SG.LBL,SIG
+10$:					; drop trailing blanks
+	MOV	R1,R0
+	ADD	R3,R0
+	MOVB	-1(R0),R0
+	CMPB	R0,#40
+	BHI	20$
+	DEC	R3
+	BNE	10$
+	RTS	PC
+20$:
+	MOV	FR.LB(R5),R2
+	INC	R2			; text after the length byte
+	CLR	R4			; characters kept
+	CMP	R3,#LBLMAX
+	BLOS	25$
+	MOV	#LBLMAX-3,R3
+	MOV	#1,CNT1			; "..." follows
+	BR	26$
+25$:
+	CLR	CNT1
+26$:
+	MOVB	(R1)+,R0
+	CMPB	R0,#40
+	BHIS	27$
+	MOV	#40,R0
+27$:
+	CMPB	R0,#'|
+	BNE	28$
+	MOV	#'/,R0
+28$:
+	MOVB	R0,(R2)+
+	INC	R4
+	SOB	R3,26$
+	TST	CNT1
+	BEQ	30$
+	MOVB	#'.,(R2)+
+	MOVB	#'.,(R2)+
+	MOVB	#'.,(R2)+
+	ADD	#3,R4
+30$:
+	MOVB	R4,@FR.LB(R5)
+	RTS	PC
+
+; ---- links ------------------------------------------------------------
+; Mark the files that are named, find the roots and the subsets.
+; Clobbers R0-R4.
+	.ENABL	LSB
+RESOLV:
+	MOV	#FTAB,R5		; each text file's targets
+10$:
+	CMP	R5,ENDREC
+	BHIS	50$
+	BIT	#FF.BIN,FR.FL(R5)
+	BNE	45$
+	MOV	FR.TS(R5),R4
+	MOV	FR.TC(R5),CNT1
+	BEQ	45$
+20$:
+	MOV	#FTAB,R3		; the file this target names
+30$:
+	CMP	R3,ENDREC
+	BHIS	40$
+	MOV	R4,R0
+	MOV	R3,R1
+	JSR	PC,CMPN
+	BNE	35$
+	CMP	R3,R5
+	BEQ	40$
+	BIS	#FF.REF,FR.FL(R3)
+	TST	FR.PR(R3)
+	BNE	40$
+	MOV	R5,FR.PR(R3)
+	BR	40$
+35$:
+	ADD	#FR.SZ,R3
+	BR	30$
+40$:
+	ADD	#10.,R4
+	DEC	CNT1
+	BNE	20$
+45$:
+	ADD	#FR.SZ,R5
+	BR	10$
+50$:
+	CLR	NROOTS
+	MOV	#FTAB,R5		; roots: text files nothing names
+60$:
+	CMP	R5,ENDREC
+	BHIS	70$
+	BIT	#FF.BIN!FF.REF,FR.FL(R5)
+	BNE	65$
+	BIS	#FF.ROT,FR.FL(R5)
+	INC	NROOTS
+65$:
+	ADD	#FR.SZ,R5
+	BR	60$
+70$:
+	MOV	#FTAB,R5		; subsets
+80$:
+	CMP	R5,ENDREC
+	BHIS	90$
+	BIT	#FF.ROT,FR.FL(R5)
+	BEQ	88$
+	CMP	FR.TC(R5),#3
+	BLO	88$
+	MOV	#FTAB,R4
+82$:
+	CMP	R4,ENDREC
+	BHIS	88$
+	CMP	R4,R5
+	BEQ	86$
+	BIT	#FF.ROT,FR.FL(R4)
+	BEQ	86$
+	CMP	FR.TC(R4),FR.TC(R5)
+	BLOS	86$
+	JSR	PC,SUBCHK
+	BCS	86$
+	MOV	R4,FR.SB(R5)
+	BR	88$
+86$:
+	ADD	#FR.SZ,R4
+	BR	82$
+88$:
+	ADD	#FR.SZ,R5
+	BR	80$
+90$:
+	RTS	PC
+
+; C clear if every target of the file at R5 is a target of the file at R4.
+; Clobbers R0-R3.
+	.ENABL	LSB
+SUBCHK:
+	MOV	FR.TS(R5),R3
+	MOV	FR.TC(R5),CNT1
+10$:
+	MOV	FR.TS(R4),R2
+	MOV	FR.TC(R4),CNT2
+20$:
+	MOV	R3,R0
+	MOV	R2,R1
+	JSR	PC,CMPN
+	BEQ	30$
+	ADD	#10.,R2
+	DEC	CNT2
+	BNE	20$
+	SEC				; not in the other
+	RTS	PC
+30$:
+	ADD	#10.,R3
+	DEC	CNT1
+	BNE	10$
+	CLC
+	RTS	PC
+
+; Compare the 10 bytes at R0 and R1 as unsigned characters: Z set if equal,
+; C (BLO) if the first is less. Clobbers R0-R2.
+	.ENABL	LSB
+CMPNM:
+	MOV	#10.,R2
+10$:
+	CMPB	(R0)+,(R1)+
+	BNE	90$
+	SOB	R2,10$
+	CLC				; equal
+90$:
+	RTS	PC
+
+; Z set if the 10 bytes at R0 and R1 are the same. Clobbers R0, R1.
+	.ENABL	LSB
+CMPN:
+	CMP	(R0)+,(R1)+
+	BNE	90$
+	CMP	(R0)+,(R1)+
+	BNE	90$
+	CMP	(R0)+,(R1)+
+	BNE	90$
+	CMP	(R0)+,(R1)+
+	BNE	90$
+	CMP	(R0)+,(R1)+
+90$:
+	RTS	PC
+
+; ---- writing HELP.IDX -------------------------------------------------
+; C set if the file cannot be written. Clobbers R0-R5.
+	.ENABL	LSB
+WRITE:
+	OPEN$W	#OUTFDB
+	BCC	5$
+	RTS	PC
+5$:
+	GTIM$S	#TIMBUF
+	MOV	#OBUF,OPTR
+	MOV	#ZHDR,R1
+	JSR	PC,PUTZ
+	MOV	TIMBUF,R1
+	ADD	#1900.,R1
+	MOV	#4,R2
+	JSR	PC,PUTDN
+	MOV	TIMBUF+2,R1
+	MOV	#2,R2
+	JSR	PC,PUTDN
+	MOV	TIMBUF+4,R1
+	MOV	#2,R2
+	JSR	PC,PUTDN
+	MOV	#40,R0
+	JSR	PC,PUTC
+	MOV	TIMBUF+6,R1
+	MOV	#2,R2
+	JSR	PC,PUTDN
+	MOV	TIMBUF+10,R1
+	MOV	#2,R2
+	JSR	PC,PUTDN
+	MOV	TIMBUF+12,R1
+	MOV	#2,R2
+	JSR	PC,PUTDN
+	MOV	#40,R0
+	JSR	PC,PUTC
+	MOV	NFILES,R1
+	JSR	PC,PUTD
+	MOV	#40,R0
+	JSR	PC,PUTC
+	MOV	NROOTS,R1
+	JSR	PC,PUTD
+	JSR	PC,PUTLN
+	BCS	80$
+	MOV	#FTAB,R5
+10$:
+	CMP	R5,ENDREC
+	BHIS	70$
+	MOV	#OBUF,OPTR
+	BIT	#FF.BIN,FR.FL(R5)
+	BNE	40$
+	BIT	#FF.ROT,FR.FL(R5)
+	BNE	20$
+	MOV	#'F,R0			; F|NAME|PARENT.HLP
+	JSR	PC,PUTC
+	JSR	PC,PUTBAR
+	JSR	PC,PUTNM
+	JSR	PC,PUTBAR
+	MOV	R5,-(SP)
+	MOV	FR.PR(R5),R5
+	JSR	PC,PUTNM
+	MOV	(SP)+,R5
+	MOV	#ZHLP,R1
+	JSR	PC,PUTZ
+	BR	60$
+20$:
+	MOV	#'R,R0			; R|NAME|NAME.HLP|topics|subset|label
+	JSR	PC,PUTC
+	JSR	PC,PUTBAR
+	JSR	PC,PUTNM
+	JSR	PC,PUTBAR
+	JSR	PC,PUTNM
+	MOV	#ZHLP,R1
+	JSR	PC,PUTZ
+	JSR	PC,PUTBAR
+	MOV	FR.TP(R5),R1
+	JSR	PC,PUTD
+	JSR	PC,PUTBAR
+	MOV	FR.SB(R5),R0
+	BEQ	25$
+	MOV	R5,-(SP)
+	MOV	R0,R5
+	JSR	PC,PUTNM
+	MOV	(SP)+,R5
+25$:
+	JSR	PC,PUTBAR
+	MOV	FR.LB(R5),R1
+	MOVB	(R1)+,R2
+	BEQ	60$
+	JSR	PC,PUTS
+	BR	60$
+40$:
+	MOV	#'B,R0			; B|NAME|binary
+	JSR	PC,PUTC
+	JSR	PC,PUTBAR
+	JSR	PC,PUTNM
+	MOV	#ZBIN,R1
+	JSR	PC,PUTZ
+60$:
+	JSR	PC,PUTLN
+	BCS	80$
+	ADD	#FR.SZ,R5
+	BR	10$
+70$:
+	CLOSE$	#OUTFDB
+	CLC
+	RTS	PC
+80$:
+	CLOSE$	#OUTFDB
+	SEC
+	RTS	PC
+
+; Write the line in OBUF. C set on an error.
+	.ENABL	LSB
+PUTLN:
+	MOV	OPTR,R0
+	SUB	#OBUF,R0
+	MOV	R0,OLEN
+	PUT$	#OUTFDB,#OBUF,OLEN
+	RTS	PC
+
+; Append the character in R0.
+	.ENABL	LSB
+PUTC:
+	MOVB	R0,@OPTR
+	INC	OPTR
+	RTS	PC
+
+	.ENABL	LSB
+PUTBAR:
+	MOV	#'|,R0
+	BR	PUTC
+
+; Append the R2 characters at R1. Clobbers R0-R2.
+	.ENABL	LSB
+PUTS:
+	TST	R2
+	BEQ	90$
+10$:
+	MOVB	(R1)+,R0
+	JSR	PC,PUTC
+	SOB	R2,10$
+90$:
+	RTS	PC
+
+; Append the zero terminated string at R1. Clobbers R0, R1.
+	.ENABL	LSB
+PUTZ:
+10$:
+	MOVB	(R1)+,R0
+	BEQ	90$
+	JSR	PC,PUTC
+	BR	10$
+90$:
+	RTS	PC
+
+; Append the name of the file record at R5 (up to its first blank).
+; Clobbers R0-R2.
+	.ENABL	LSB
+PUTNM:
+	MOV	R5,R1
+	MOV	#9.,R2
+10$:
+	CMPB	(R1),#40
+	BEQ	90$
+	MOVB	(R1)+,R0
+	JSR	PC,PUTC
+	SOB	R2,10$
+90$:
+	RTS	PC
+
+; Append R1 in decimal (unsigned). Clobbers R0-R2.
+	.ENABL	LSB
+PUTD:
+	CLR	R2
+10$:
+	CLR	R0
+	DIV	#10.,R0
+	MOV	R1,-(SP)
+	INC	R2
+	MOV	R0,R1
+	BNE	10$
+20$:
+	MOV	(SP)+,R0
+	ADD	#'0,R0
+	JSR	PC,PUTC
+	SOB	R2,20$
+	RTS	PC
+
+; Append R1 as R2 decimal digits, zero filled. Clobbers R0-R3.
+	.ENABL	LSB
+PUTDN:
+	MOV	R2,R3
+10$:
+	CLR	R0
+	DIV	#10.,R0
+	MOV	R1,-(SP)
+	MOV	R0,R1
+	SOB	R3,10$
+20$:
+	MOV	(SP)+,R0
+	ADD	#'0,R0
+	JSR	PC,PUTC
+	SOB	R2,20$
+	RTS	PC
+
+	.END	START

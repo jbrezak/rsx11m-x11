@@ -1,0 +1,181 @@
+; rgenc.mac -- ReGIS X request encoders
+;
+; The requests X11LIB does not offer in a form that can live in an overlay:
+; PolyArc, PolyFillArc, FillPoly and PolyText8 (PolySegment is X11LIB's).
+; Each leaves a request in OUTBUF for SENDREQ.
+
+	.TITLE	RGENC
+	.SBTTL	RSXTERM ReGIS encoders
+	.IDENT	/V0.02/
+	.LIBRARY	/LB:[1,1]BQTMAC/
+	.INCLUDE	/rgdef.mac/
+
+	.PSECT	VTCOD,I,RO
+
+; Encode the request REGDRW needs, as chosen by RGARF.
+; In:  RGPRM,+2 = drawable, RGPRM+4,+6 = GC.
+; Out: R0 = buffer, R1 = length, for SENDREQ.
+	.ENABL	LSB
+REGENC::
+	TST	RGARF			; 0: a line segment
+	BNE	10$
+	CALL	XPSEGM			; X11LIB encodes that one
+	RTS	PC
+10$:	CMP	RGARF,#4		; 4: text
+	BNE	12$
+	JMP	REGENT
+12$:	CMP	RGARF,#3		; 3: filled polygon
+	BNE	15$
+	JMP	REGENP
+15$:	MOV	#XOPARC,R1		; 1: arc outline
+	CMP	RGARF,#2		; 2: filled arc
+	BNE	16$
+	MOV	#XOPFAR,R1
+16$:	MOV	#OUTBUF,R0		; header
+	MOV	R0,-(SP)
+	CLR	R2
+	MOV	#6,R3			; 3 + 3 words for one arc
+	CLR	R4
+	CALL	X11RQ
+	MOV	RGPRM,R1		; drawable
+	MOV	RGPRM+2.,R2
+	CLR	R3
+	CALL	X11P32
+	MOV	RGPRM+4.,R1		; GC
+	MOV	RGPRM+6.,R2
+	CLR	R3
+	CALL	X11P32
+	MOV	#RGARC,R5		; x, y, width, height, two angles
+	MOV	#6,-(SP)
+20$:	MOV	(R5)+,R1
+	CLR	R2
+	CALL	X11P16
+	DEC	(SP)
+	BNE	20$
+	TST	(SP)+
+	MOV	R0,R1
+	MOV	(SP)+,R0
+	SUB	R0,R1			; R1 = length of the request
+	RTS	PC
+
+; SetClipRectangles on the pen GC: the 800 by 480 ReGIS area, so positions
+; off the screen are cut off by the server. X11LIB has no encoder.
+	.ENABL	LSB
+REGCLI::
+	MOV	#REGGCI,R0
+	JSR	PC,GCRES
+	MOV	R1,-(SP)
+	MOV	R0,-(SP)
+	MOV	#OUTBUF,R0
+	MOV	R0,-(SP)
+	MOV	#XOPCLP,R1
+	CLR	R2			; unsorted
+	MOV	#5,R3
+	CLR	R4
+	CALL	X11RQ
+	MOV	2(SP),R1		; the GC
+	MOV	4(SP),R2
+	CLR	R3
+	CALL	X11P32
+	MOV	#RGCLR,R5		; origin, then the one rectangle
+	MOV	#6,-(SP)
+10$:	MOV	(R5)+,R1
+	CLR	R2
+	CALL	X11P16
+	DEC	(SP)
+	BNE	10$
+	TST	(SP)+
+	MOV	R0,R1
+	MOV	(SP)+,R0
+	SUB	R0,R1
+	CMP	(SP)+,(SP)+
+	JMP	SENDREQ
+
+; The clip rectangle: data, so in D space.
+	.PSECT	REGROD,RO,D
+RGCLR:	.WORD	REGOFS,REGOFS		; clip origin x, y
+	.WORD	0,0			; rectangle x, y
+	.WORD	RGMXX+1,RGMXY+1		; width, height
+	.PSECT	VTCOD
+
+; PolyText8 (foreground only) of the string in RGTXT, at the current point.
+	.ENABL	LSB
+REGENT:
+	MOV	#OUTBUF,R0
+	MOV	R0,-(SP)
+	MOV	#XOPPTX,R1
+	CLR	R2
+	MOV	RGTLEN,R3		; length in longs:
+	ADD	#5,R3	; the item's 2 bytes, rounded up to longs
+	ASR	R3
+	ASR	R3
+	ADD	#4,R3			; plus the 16-byte header
+	CLR	R4
+	CALL	X11RQ
+	MOV	RGPRM,R1
+	MOV	RGPRM+2.,R2
+	CLR	R3
+	CALL	X11P32
+	MOV	RGPRM+4.,R1
+	MOV	RGPRM+6.,R2
+	CLR	R3
+	CALL	X11P32
+	MOV	RGTOX,R1		; the baseline origin
+	CLR	R2
+	CALL	X11P16
+	MOV	RGTOY,R1
+	CLR	R2
+	CALL	X11P16
+	MOVB	RGTLEN,(R0)+		; one item: length, delta, the bytes
+	CLRB	(R0)+
+	MOV	#RGTXT,R5
+	MOV	RGTLEN,R1
+10$:	MOVB	(R5)+,(R0)+
+	SOB	R1,10$
+20$:	MOV	R0,R1			; pad to a multiple of 4
+	SUB	(SP),R1
+	BIT	#3,R1
+	BEQ	30$
+	CLRB	(R0)+
+	BR	20$
+30$:	MOV	(SP)+,R0		; R0 = buffer, R1 = length
+	RTS	PC
+
+; FillPoly of the RGNV corners in RGVTX.
+	.ENABL	LSB
+REGENP:
+	MOV	#OUTBUF,R0
+	MOV	R0,-(SP)
+	MOV	#XOPPLY,R1
+	CLR	R2
+	MOV	RGNV,R3
+	ADD	#4,R3			; 4 header words and one for each corner
+	CLR	R4
+	CALL	X11RQ
+	MOV	RGPRM,R1		; drawable
+	MOV	RGPRM+2.,R2
+	CLR	R3
+	CALL	X11P32
+	MOV	RGPRM+4.,R1		; GC
+	MOV	RGPRM+6.,R2
+	CLR	R3
+	CALL	X11P32
+	CLRB	(R0)+			; shape: complex
+	CLRB	(R0)+			; coordinates: from the origin
+	CLRB	(R0)+
+	CLRB	(R0)+
+	MOV	#RGVTX,R5
+	MOV	RGNV,-(SP)		; two words for each corner
+	ASL	(SP)
+20$:	MOV	(R5)+,R1
+	CLR	R2
+	CALL	X11P16
+	DEC	(SP)
+	BNE	20$
+	TST	(SP)+
+	MOV	R0,R1
+	MOV	(SP)+,R0
+	SUB	R0,R1
+	RTS	PC
+
+	.END

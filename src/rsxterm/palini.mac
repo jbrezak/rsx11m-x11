@@ -1,0 +1,318 @@
+; palini.mac -- allocate RSXTERM's 16 palette colors (SETSEG, with X11PIX).
+
+	.TITLE	RSXTERM palette setup
+	.IDENT	/V0.01/
+	.LIBRARY	/LB:[1,1]BQTMAC/
+
+XWDRDP	= 170.			; root depth in the XWD block (x11mac.mac)
+XWDIDB	= 36.			; resource ID base, as XIDALC takes it
+XWDRD	= 6.			; the descriptor's read entry and reply buffer
+XWDRBF	= 8.
+
+	.PSECT	VTCOD,I,RO
+
+; The regisDefaultFont resource: a face name, as xterm takes it ("VT330 80"
+; or "Courier:size=12"; the size is ignored). Called by XRMAPP, so it lives
+; here, in the resource reader's own segment.
+; In:  R0 = the value, R3 = its length. Out: C clear.
+	.ENABL	LSB
+RGFRES::
+	CMP	R3,#31.
+	BLOS	10$
+	MOV	#31.,R3
+10$:	MOV	#RGFNAM,R1
+	TST	R3
+	BEQ	30$
+20$:	CMPB	(R0),#':
+	BEQ	30$
+	MOVB	(R0)+,(R1)+
+	SOB	R3,20$
+30$:	CLRB	(R1)
+	CLR	RGFADV			; to be measured
+	CLC
+	RTS	PC
+
+; Open the face asked for and take its advance, or go back to Courier if it
+; does not open as a fixed-width font. Before the window exists.
+	.ENABL	LSB
+RGFCHK:
+	TST	RGFADV
+	BNE	90$
+	MOV	#VTBUF,R0		; -*-face-medium-r-*--20-...
+	MOV	#RGFQ1,R1
+	JSR	PC,60$
+	MOV	#RGFNAM,R1
+	JSR	PC,60$
+	MOV	#RGFQ2,R1
+	JSR	PC,60$
+	SUB	#VTBUF,R0
+	MOV	R0,FPRM+8.
+	MOV	#VTBUF,FPRM+4.
+	MOV	#XWD+XWDIDB,R0
+	CALL	XIDALC
+	BCS	50$
+	MOV	R0,FPRM
+	MOV	R1,FPRM+2.
+	CALL	LOADF			; R0 = width, 0 if unusable
+	BCS	50$
+	TST	R0
+	BEQ	50$
+	MOV	R0,RGFADV
+	MOV	#OUTBUF,R0		; CloseFont
+	MOV	#46.,R1
+	CLR	R2
+	MOV	#2,R3
+	CLR	R4
+	CALL	X11RQ
+	MOV	FPRM,R1
+	MOV	FPRM+2.,R2
+	CLR	R3
+	CALL	X11P32
+	MOV	R0,R1
+	SUB	#OUTBUF,R1
+	MOV	#OUTBUF,R0
+	JMP	SENDREQ
+50$:	MOV	#RGFDEF,R1		; Courier: 12 pixels at 20
+	MOV	#RGFNAM,R0
+	JSR	PC,60$
+	CLRB	(R0)
+	MOV	#12.,RGFADV
+90$:	RTS	PC
+60$:	MOVB	(R1)+,(R0)+		; append an .ASCIZ; R0 at its NUL
+	BNE	60$
+	DEC	R0
+	RTS	PC
+
+; Allocate the 16 palette colors (xterm's defaults) into PALPIX. A color
+; that cannot be allocated takes the default foreground.
+	.ENABL	LSB
+PALINI::
+	CLR	COLEN
+	CLR	RGMG1			; the ReGIS pen GC belongs to a connection
+	CLR	RGPW			; and so does the ReGIS pixmap
+	CLR	RGTOP			; no ReGIS text font yet
+	CLR	RGAON			; the default screen addressing
+	CLR	GINREQ			; no graphics input
+	CLR	GINON
+	CLR	GINHLD
+	CLR	RGTFW
+	CLR	RGMLEN			; no macrographs
+	JSR	PC,RGFCHK		; the ReGIS face
+	CMP	XWD+XWDRDP,#1		; xterm: color is off only on a 1-bit visual
+	BLOS	95$
+	MOV	#1,COLEN
+	MOVB	#1,PTSZCB+7		; and the TT's Color characteristic
+	MOV	#16.,-(SP)
+	MOV	#PALNAM,-(SP)
+	MOV	#PALPIX,-(SP)
+10$:
+	MOV	2(SP),R5
+	CLR	R3
+	BISB	(R5)+,R3
+	MOV	R5,R2
+	ADD	R3,R5
+	MOV	R5,2(SP)
+	MOV	(SP),R4
+	CALL	GETCOL
+	BCC	20$
+	MOV	(SP),R4
+	MOV	BLACKL,(R4)+
+	MOV	BLACKH,(R4)
+20$:
+	ADD	#4,(SP)
+	DEC	4(SP)
+	BNE	10$
+	ADD	#6,SP
+	MOV	#RGDMAP,R2		; the ReGIS output map: the VT340's
+	MOV	#RGOMP,R1		; default colors, as pixels
+96$:	CLR	R0
+	BISB	(R2)+,R0
+	ASL	R0
+	ASL	R0
+	MOV	PALPIX(R0),(R1)+
+	MOV	PALPIX+2.(R0),(R1)+
+	CMP	R2,#RGDMAP+16.
+	BLO	96$
+95$:	RTS	PC
+
+; The names are data: this task has separate I and D space.
+	.PSECT	VTDAT,D,RO
+; The palette entry nearest each VT340 default map color.
+RGDMAP:	.BYTE	0,4,1,2,5,6,3,8.,7,12.,9.,10.,13.,14.,11.,15.
+RGFQ1:	.ASCIZ	/-*-/
+RGFQ2:	.ASCIZ	/-medium-r-*--20-*-*-*-*-*-iso8859-1/
+RGFDEF:	.ASCIZ	/courier/
+PALNAM:
+	.BYTE	5
+	.ASCII	/black/
+	.BYTE	4
+	.ASCII	/red3/
+	.BYTE	6
+	.ASCII	/green3/
+	.BYTE	7
+	.ASCII	/yellow3/
+	.BYTE	5
+	.ASCII	/blue2/
+	.BYTE	8.
+	.ASCII	/magenta3/
+	.BYTE	5
+	.ASCII	/cyan3/
+	.BYTE	6
+	.ASCII	/gray90/
+	.BYTE	6
+	.ASCII	/gray50/
+	.BYTE	3
+	.ASCII	/red/
+	.BYTE	5
+	.ASCII	/green/
+	.BYTE	6
+	.ASCII	/yellow/
+	.BYTE	7
+	.ASCII	/#5c5cff/
+	.BYTE	7
+	.ASCII	/magenta/
+	.BYTE	4
+	.ASCII	/cyan/
+	.BYTE	5
+	.ASCII	/white/
+	.EVEN
+	.INCLUDE	/rtkey.mac/
+; The menu and dialog font is "variable".  UIFONT is one entry, to spare a load
+; vector: R0 = 0 measures (UIMEAS), else it opens the font (UIFUSE).
+; UIMEAS puts the widths into UIWTAB: it opens the font under an ID of its own, measures and closes it.  If the
+; server has not got it, the widths are 6, "fixed".  One QueryTextExtents a
+; character: QueryFont's reply would not fit REPLY.  It reads replies and drops
+; anything else, so it runs before the window exists, when nothing else can
+; arrive.  Clobbers R0-R5.
+	.ENABL	LSB
+UIFONT::
+	TST	R0
+	BEQ	UIMEAS
+	JMP	UIFUSE
+
+	.ENABL	LSB
+UIMEAS:
+	MOV	#XWD+XWDIDB,R0
+	CALL	XIDALC
+	BCS	90$
+	MOV	R1,-(SP)		; the ID: low at 0(SP), high at 2(SP)
+	MOV	R0,-(SP)
+	MOV	#UIFVAR,R4
+	MOV	#8.,R5
+	JSR	PC,UIFOPN
+	CLR	R3			; the character, less 32
+10$:
+	MOV	#OUTBUF,R2
+	MOV	#48.+400,(R2)+		; QueryTextExtents, an odd length
+	MOV	#3,(R2)+
+	MOV	(SP),(R2)+
+	MOV	2(SP),(R2)+
+	CLR	R0			; CHAR2B: 0, then the character
+	BISB	R3,R0
+	ADD	#32.,R0
+	SWAB	R0
+	MOV	R0,(R2)+
+	CLR	(R2)
+	MOV	#OUTBUF,R0
+	MOV	#12.,R1
+	CALL	SENDREQ
+	INC	R3
+	CMP	R3,#92.
+	BLO	10$
+	CLR	R3
+20$:
+	JSR	PC,UIFRD
+	BCS	80$
+	CMPB	(R0),#1			; a reply
+	BEQ	30$
+	TSTB	(R0)			; an error: no such font
+	BEQ	40$
+	BR	20$
+30$:
+	MOVB	16.(R0),UIWTAB(R3)	; the overall width
+	INC	R3
+	CMP	R3,#92.
+	BLO	20$
+	MOV	#OUTBUF,R2		; CloseFont
+	MOV	#46.,(R2)+
+	MOV	#2,(R2)+
+	MOV	(SP),(R2)+
+	MOV	2(SP),(R2)
+	MOV	#OUTBUF,R0
+	MOV	#8.,R1
+	CALL	SENDREQ
+	BR	80$
+40$:
+	MOV	#92.,R3			; OpenFont's error: one more a query
+50$:
+	JSR	PC,UIFRD
+	BCS	80$
+	DEC	R3
+	BNE	50$
+	MOV	#UIWTAB,R0
+	MOV	#92.,R1
+60$:
+	MOVB	#6,(R0)+
+	SOB	R1,60$
+80$:
+	CMP	(SP)+,(SP)+
+90$:
+	RTS	PC
+
+; Open the menu font under its own ID, GCRES 31: "fixed" if UIMEAS found no
+; "variable" (a space is then 6 wide).  No reply.  Clobbers R0-R5.
+	.ENABL	LSB
+UIFUSE:
+	MOV	#31.,R0
+	CALL	GCRES
+	MOV	R1,-(SP)
+	MOV	R0,-(SP)
+	MOV	#UIFVAR,R4
+	MOV	#8.,R5
+	CMPB	UIWTAB,#6
+	BNE	10$
+	MOV	#UIFFIX,R4
+	MOV	#5,R5
+10$:
+	JSR	PC,UIFOPN
+	CMP	(SP)+,(SP)+
+	RTS	PC
+
+; OpenFont: the ID at 2(SP) and 4(SP), the name at R4, R5 bytes (padded to 8).
+	.ENABL	LSB
+UIFOPN:
+	MOV	#OUTBUF,R2
+	MOV	#45.,(R2)+
+	MOV	#5,(R2)+		; five words
+	MOV	2(SP),(R2)+
+	MOV	4(SP),(R2)+
+	MOV	R5,(R2)+
+	CLR	(R2)+
+	MOV	#4,R0
+10$:
+	MOV	(R4)+,(R2)+
+	SOB	R0,10$
+	MOV	#OUTBUF,R0
+	MOV	#20.,R1
+	CALL	SENDREQ
+	RTS	PC
+
+; The next 32-byte packet from the server: R0 = its address.
+	.ENABL	LSB
+UIFRD:
+	MOV	XWD+XWDRBF,R0
+	MOV	#32.,R1
+	JSR	PC,@XWD+XWDRD
+	BCS	90$
+	MOV	XWD+XWDRBF,R0
+90$:
+	RTS	PC
+
+	.PSECT	VTCDAT,D,RO
+	.EVEN
+UIFVAR:	.ASCII	/variable/
+UIFFIX:	.ASCII	/fixed/
+	.BYTE	0,0,0
+	.PSECT	VTCOD
+
+	.END

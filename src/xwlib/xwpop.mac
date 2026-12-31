@@ -1,0 +1,336 @@
+; XWPOP.MAC -- A transient top-level window (a dialog shell) on the same
+; connection. Reentrant, code only.
+;
+; XWPOPN  R0 = the main window descriptor (XWN$, after XWNINI or XWMGC),
+;         R1 = the popup descriptor, a second XWN$ block that the caller owns
+;         and has filled with what is the popup's own: XWDX, XWDY, XWDW, XWDH,
+;         XWDBRD, XWDTTL and XWDTLN (the title), XWDINS and XWDCLS (the
+;         WM_CLASS names), XWDCMD and XWDCLN, XWDHST and XWDHLN, the size
+;         hints (XWDHFL..XWDBH; a dialog sets the minimum and maximum equal,
+;         so the window manager cannot resize it) and XWDEMK (the events).
+;         XWPOPN copies the connection from the main descriptor (write and
+;         read entries, buffers, root, colormap, pixels, GC and font), takes
+;         the next free resource IDs from the main descriptor's range and
+;         hands the counter back, creates the window through XWNWIN with
+;         WM_DELETE_WINDOW but no GC of its own, sets WM_TRANSIENT_FOR to the
+;         main window and _MOTIF_WM_HINTS (XWMWMH: move only) and maps it. The popup's background is the main
+;         window's white pixel (the Motif face color after XWMPIX).
+;         C clear on success; on failure C set and R0 = 80 (create) or 90
+;         (property or map). Clobbers R0-R5. 24 bytes of stack.
+;
+; The popup descriptor is a window for every XWLIB drawing routine: XWBTN,
+; XWLABL, XWMBEV and the others draw into XWDWIN(R0) with GCs made against
+; the main window, which serve any window of the same depth. XWNEVT classifies
+; the popup's events as XWAOTH (it is not the main window): the client passes
+; them on. XWNEND on the popup descriptor destroys the window.
+;
+; XWGROT R0 = frame descriptor, R1 = event routine or 0. Returns R0, R1 = the x
+;         and y of the descriptor's window origin on the root window
+;         (TranslateCoordinates through XWDWR and XWDRD). Packets that arrive
+;         before the reply go to the event routine (R0 = the packet, which is in
+;         the reply buffer; it may clobber R0-R5), or are dropped if it is 0.
+;         C set on failure (an X error or the connection). R2-R5 preserved.
+; XWGPOS R0 = main descriptor, R1 = dialog block (XG.W, XG.H), R2 = popup
+;         descriptor, R3 = event routine or 0. Sets XWDX and XWDY of the popup
+;         so the dialog is centred over the main window as it is on the screen
+;         (not below zero). C set on failure, nothing changed. R0-R5 preserved.
+;
+; Position: the window manager places it (core X11 cannot tell the absolute
+; position of the main window). A client that knows where to put it sets
+; XWDX, XWDY and the USPosition hint.
+
+	.TITLE	XWPOP Transient popup window
+	.IDENT	/V0.01/
+	.LIBRARY	/SY:[X11]X11.MLB/
+	.MCALL	X11AT$, X11WM$, XWN$, XWG$
+	X11AT$
+	X11WM$
+	XWN$
+	XWG$
+	.PSECT	XWCODE,I,RO
+
+; Stack: the 20 byte request block, then the popup and main descriptors.
+PPOP	= 20.
+PMAIN	= 22.
+
+	.ENABL	LSB
+XWPOPN::
+	MOV	R0,-(SP)		; main
+	MOV	R1,-(SP)		; popup
+	MOV	2(SP),R4
+	MOV	(SP),R5
+	MOV	XWDROT(R4),XWDROT(R5)
+	MOV	XWDROT+2(R4),XWDROT+2(R5)
+	MOV	XWDWR(R4),XWDWR(R5)
+	MOV	XWDRD(R4),XWDRD(R5)
+	MOV	XWDRBF(R4),XWDRBF(R5)
+	MOV	XWDRCP(R4),XWDRCP(R5)
+	MOV	XWDCMP(R4),XWDCMP(R5)
+	MOV	XWDCMP+2(R4),XWDCMP+2(R5)
+	MOV	XWDBLK(R4),XWDBLK(R5)
+	MOV	XWDBLK+2(R4),XWDBLK+2(R5)
+	MOV	XWDWHT(R4),XWDWHT(R5)
+	MOV	XWDWHT+2(R4),XWDWHT+2(R5)
+	MOV	XWDGC(R4),XWDGC(R5)
+	MOV	XWDGC+2(R4),XWDGC+2(R5)
+	MOV	XWDFNT(R4),XWDFNT(R5)
+	MOV	XWDFNT+2(R4),XWDFNT+2(R5)
+	MOV	XWDIDB(R4),XWDIDB(R5)
+	MOV	XWDIDB+2(R4),XWDIDB+2(R5)
+	MOV	XWDIDM(R4),XWDIDM(R5)
+	MOV	XWDIDM+2(R4),XWDIDM+2(R5)
+	MOV	XWDIDN(R4),XWDIDN(R5)
+	MOV	XWDOBF(R4),XWDOBF(R5)
+	MOV	XWDOSZ(R4),XWDOSZ(R5)
+	MOV	#XWNDEL!XWNNGC!XWNNRC!XWNNMP,XWDFLG(R5)
+	CLR	XWDFNM(R5)
+; The size hints go in a block on the stack for XWNWIN: position (XHPPOS) with
+; StaticGravity, so that XWDX and XWDY place the client area and not the frame
+; (a decorated window would otherwise sit a title bar lower).
+	SUB	#28.,SP
+	MOV	28.(SP),R5
+	MOV	XWDHFL(R5),R0
+	BIS	#XHPPOS!XHPGRV,R0
+	MOV	R0,(SP)
+	MOV	XWDMNW(R5),2(SP)
+	MOV	XWDMNH(R5),4(SP)
+	MOV	XWDMXW(R5),6(SP)
+	MOV	XWDMXH(R5),8.(SP)
+	MOV	XWDIW(R5),10.(SP)
+	MOV	XWDIH(R5),12.(SP)
+	MOV	XWDBW(R5),14.(SP)
+	MOV	XWDBH(R5),16.(SP)
+	MOV	XWDX(R5),18.(SP)
+	MOV	XWDY(R5),20.(SP)
+	MOV	XWDW(R5),22.(SP)
+	MOV	XWDH(R5),24.(SP)
+	MOV	#10.,26.(SP)
+	MOV	SP,XWDHBP(R5)
+	MOV	R5,R0
+	CALL	XWNWIN
+	MOV	28.(SP),R5
+	MOV	#0,XWDHBP(R5)		; (MOV leaves the carry alone)
+	BCC	8$
+	ADD	#28.,SP
+	MOV	#80.,R0
+	BR	95$
+8$:
+	ADD	#28.,SP
+	MOV	(SP),R5
+	MOV	2(SP),R4
+	MOV	XWDIDN(R5),XWDIDN(R4)	; the main window's allocator goes on from here
+	MOV	XWDGC(R4),XWDGC(R5)	; XWNWIN reserved an ID it never made a GC for
+	MOV	XWDGC+2(R4),XWDGC+2(R5)
+	SUB	#20.,SP
+; WM_TRANSIENT_FOR = the main window (type WINDOW, format 32, one value).
+	MOV	PPOP(SP),R5
+	MOV	XWDWIN(R5),(SP)
+	MOV	XWDWIN+2(R5),2(SP)
+	MOV	#XATWTF,4(SP)
+	CLR	6(SP)
+	MOV	#XATWIN,8.(SP)
+	CLR	10.(SP)
+	MOV	#1,12.(SP)
+	MOV	PMAIN(SP),R4
+	ADD	#XWDWIN,R4
+	MOV	R4,14.(SP)
+	MOV	XWDOBF(R5),R0
+	MOV	SP,R1
+	CLR	R2
+	CALL	XCHP32
+	MOV	PPOP(SP),R2
+	JSR	PC,@XWDWR(R2)
+	BCS	92$
+; No resize, minimize, maximize or close buttons.
+	MOV	PPOP(SP),R0
+	JSR	PC,DLGHNT
+	BCS	92$
+; MapWindow.
+	MOV	PPOP(SP),R5
+	MOV	XWDWIN(R5),(SP)
+	MOV	XWDWIN+2(R5),2(SP)
+	MOV	XWDOBF(R5),R0
+	MOV	SP,R1
+	CLR	R2
+	CALL	XMAPW
+	MOV	PPOP(SP),R2
+	JSR	PC,@XWDWR(R2)
+	BCS	92$
+	ADD	#24.,SP
+	CLC
+	RTS	PC
+92$:
+	ADD	#20.,SP
+	MOV	#90.,R0
+95$:
+	ADD	#4,SP
+	SEC
+	RTS	PC
+
+
+; Intern _MOTIF_WM_HINTS and set it on the window of the descriptor at R0.
+; Packets before the reply are dropped, as XWNWIN's interning does.  C set on
+; failure.  Clobbers R0-R4.
+	.ENABL	LSB
+DLGHNT:
+	MOV	R5,-(SP)
+	MOV	R0,-(SP)
+	MOV	R0,R5
+	MOV	XWDOBF(R5),R0
+	MOV	#16.,(R0)+		; InternAtom
+	MOV	#6,(R0)+
+	MOV	#15.,(R0)+
+	CLR	(R0)+
+	MOV	#"_M,(R0)+
+	MOV	#"OT,(R0)+
+	MOV	#"IF,(R0)+
+	MOV	#"_W,(R0)+
+	MOV	#"M_,(R0)+
+	MOV	#"HI,(R0)+
+	MOV	#"NT,(R0)+
+	MOV	#'S,(R0)+
+	MOV	XWDOBF(R5),R0
+	MOV	#24.,R1
+	JSR	PC,@XWDWR(R5)
+	BCS	80$
+10$:
+	MOV	(SP),R5
+	MOV	XWDRBF(R5),R0
+	MOV	#32.,R1
+	JSR	PC,@XWDRD(R5)
+	BCS	80$
+	MOV	(SP),R5
+	MOV	XWDRBF(R5),R0
+	MOVB	(R0),R2
+	BEQ	70$			; an X error
+	CMPB	R2,#1
+	BNE	10$
+	MOV	8.(R0),R1
+	MOV	10.(R0),R2
+	MOV	(SP),R0
+	CALL	XWMWMH
+	BCS	80$
+	TST	(SP)+
+	MOV	(SP)+,R5
+	CLC
+	RTS	PC
+70$:
+80$:
+	TST	(SP)+
+	MOV	(SP)+,R5
+	SEC
+	RTS	PC
+
+; XWGROT stack: the request block (12 bytes), then the descriptor (12), the event
+; routine (14) and R2-R5.
+	.ENABL	LSB
+XWGROT::
+	MOV	R5,-(SP)
+	MOV	R4,-(SP)
+	MOV	R3,-(SP)
+	MOV	R2,-(SP)
+	MOV	R1,-(SP)
+	MOV	R0,-(SP)
+	SUB	#12.,SP
+	MOV	12.(SP),R5
+	MOV	XWDWIN(R5),(SP)
+	MOV	XWDWIN+2(R5),2(SP)
+	MOV	XWDROT(R5),4(SP)
+	MOV	XWDROT+2(R5),6(SP)
+	CLR	8.(SP)
+	CLR	10.(SP)
+	MOV	XWDOBF(R5),R0
+	MOV	SP,R1
+	CLR	R2
+	CALL	XTRCRD
+	MOV	12.(SP),R2
+	JSR	PC,@XWDWR(R2)
+	BCS	80$
+10$:
+	MOV	12.(SP),R5
+	MOV	XWDRBF(R5),R0
+	MOV	#32.,R1
+	JSR	PC,@XWDRD(R5)
+	BCS	80$
+	MOV	12.(SP),R5
+	MOV	XWDRBF(R5),R0
+	MOVB	(R0),R2
+	BIC	#^C177,R2
+	BEQ	80$			; an X error
+	CMP	R2,#1
+	BEQ	20$
+	MOV	14.(SP),R1
+	BEQ	10$
+	MOV	XWDRBF(R5),R0
+	JSR	PC,(R1)
+	BR	10$
+20$:
+	MOV	12.(SP),R5
+	MOV	XWDRBF(R5),R0
+	MOV	14.(R0),R1
+	MOV	12.(R0),R0
+	ADD	#16.,SP
+	MOV	(SP)+,R2
+	MOV	(SP)+,R3
+	MOV	(SP)+,R4
+	MOV	(SP)+,R5
+	CLC
+	RTS	PC
+80$:
+	ADD	#16.,SP
+	MOV	(SP)+,R2
+	MOV	(SP)+,R3
+	MOV	(SP)+,R4
+	MOV	(SP)+,R5
+	SEC
+	RTS	PC
+
+	.ENABL	LSB
+XWGPOS::
+	MOV	R5,-(SP)
+	MOV	R4,-(SP)
+	MOV	R3,-(SP)
+	MOV	R2,-(SP)
+	MOV	R1,-(SP)
+	MOV	R0,-(SP)
+	MOV	6(SP),R1
+	JSR	PC,XWGROT
+	BCS	90$
+	MOV	(SP),R5			; the main descriptor
+	MOV	2(SP),R4		; the dialog block
+	MOV	XWDW(R5),R3
+	SUB	XG.W(R4),R3
+	ASR	R3
+	ADD	R3,R0
+	BGE	10$
+	CLR	R0
+10$:
+	MOV	XWDH(R5),R3
+	SUB	XG.H(R4),R3
+	ASR	R3
+	ADD	R3,R1
+	BGE	20$
+	CLR	R1
+20$:
+	MOV	4(SP),R5		; the popup descriptor
+	MOV	R0,XWDX(R5)
+	MOV	R1,XWDY(R5)
+	MOV	(SP)+,R0
+	MOV	(SP)+,R1
+	MOV	(SP)+,R2
+	MOV	(SP)+,R3
+	MOV	(SP)+,R4
+	MOV	(SP)+,R5
+	CLC
+	RTS	PC
+90$:
+	MOV	(SP)+,R0
+	MOV	(SP)+,R1
+	MOV	(SP)+,R2
+	MOV	(SP)+,R3
+	MOV	(SP)+,R4
+	MOV	(SP)+,R5
+	SEC
+	RTS	PC
+
+	.END

@@ -1,0 +1,237 @@
+RSXTERM [/G=geometry] [/SB=NONE|RIGHT|LEFT] [/FG=color] [/BG=color]
+        [/FN=font] [/BF=bold-font] [/NA=name]
+
+Opens an X11 terminal window on a real TT line running MCR. HEL uses the
+invoking terminal's login UIC and prompts for that account's password.
+RSXTERM starts as a VT300-class terminal with 7-bit controls, and answers
+the inquiry as one; DECSCL selects VT100 or VT200 behaviour. Text can be bold,
+underlined, blinking, or inverse. Scrollback uses an optional scrollbar.
+The built-in grid is 80 by 24, with the 7X13 font and no scrollbar.
+Tab stops are every 8 columns until a program changes them (ESC H sets one,
+CSI g clears it, CSI 3 g clears all); reset restores them.
+The X server can supply defaults.
+
+Topics:
+  RUN starts RSXTERM.
+  INPUT describes terminal input.
+  GRAPHICS describes ReGIS graphics.
+  EXIT stops the task.
+  SWITCHES describes startup options.
+  RESOURCES describes X server defaults.
+For switch help, type HELP /RSXTERM SWITCHES switch, for example
+HELP /RSXTERM SWITCHES G.
+
+1 RUN
+Run RSXTERM from a privileged logged-in session after the operator has
+initialized PTYCOM. For example, type
+
+  RUN RSXTERM/CMD="RSXTERM /G=72X20+20-30 /SB=RIGHT"
+
+Use RUN RSXVT to select the VT-driver backend.
+
+1 INPUT
+Type in the window to send input to the TT line. Return submits
+the current line. Ctrl-Z sends end-of-file to a pending MCR or child read.
+Function keys send what a VT340 sends:
+  F1-F4     PF1-PF4         F5-F20    CSI 15~ to CSI 34~
+  F15, Help Help            F16, Menu Do
+  Home      Find            End       Select
+  Page Up   Prev Screen     Page Down Next Screen
+  Delete    Remove          Insert    Insert Here
+Shift-Insert pastes. The keypad sends digits, - + . and Enter until a
+program selects application mode (ESC = or CSI ?66h); then it sends the VT
+codes, + as the VT comma, and Clear, =, / and * are PF1-PF4. At VT100 level
+the editing keys and F5-F10, F14-F20 send nothing.
+
+1 GRAPHICS
+RSXTERM draws a subset of ReGIS sent between ESC P p and ESC \ on an
+800 by 480 area at the top left of the window. The picture stays on the
+screen while text scrolls, and shows through blank row ends.
+
+  P[x,y]     move to a position (+n and -n are relative)
+  V[x,y]     draw a vector to a position
+  P123, V123 pixel vectors: 0 is right, then anticlockwise; W(Mn) scales
+  P(B) P(E)  save and restore the position (also with V)
+  C[x,y]     draw a circle centred here through [x,y]
+  C(An)[x,y] arc of n degrees from [x,y] (-n is clockwise)
+  C(C)[x,y]  the same, with [x,y] the centre, from here
+  C(B)..(E)  closed curve through here and the listed points
+  C(S)..(E)  open curve, from the second point to the last but one
+  F(...)     fill the figure drawn by the V and C commands inside
+  W(I(n))    pen 0 to 15, or a color letter D B R G M C Y W
+  W(S1)      shade to the line through this point; W(S0) stops
+  W(Pn)      line pattern (0 and 1 are solid)
+  W(V) W(E)  overlay (the default) or erase
+  W(C)       complement what is there
+  V(W(..))   write controls for this command only (also P, C, T, F, S)
+  T'text'    draw text at the current size and direction, in Courier or
+             the regisDefaultFont resource's face
+  T(Sn)      standard cell size 0 to 16 (1 is 9 by 20); T(Hn) height
+  T(M[w,h])  size multiplier; T(S[w,h]) cell size in pixels
+  T(Dn)      direction, in 45 degree steps (90 reads upwards)
+  T(Dn,Dm)   string direction n, the characters turned m
+  T(In)      italic slant: 1 to 30 is 22 degrees, more is 45; -n leans
+             the tops right
+  T22 T66    half a cell up or down (super- and subscripts)
+  T(B)..(E)  text settings for this stretch only
+  @:x ... @; define macrograph x; @x plays it; @. clears them
+  L(An)      load set 1 to 3; L(A'name') names it
+  L"c"hex..  the cell of character c: up to 10 rows of 8 pixels, two hex
+             digits a row
+  T(An)      draw text from set n (0 is the built in face); a cell never
+             loaded is a solid block
+  R(L)       report the set being loaded
+  S(E)       erase the picture
+  S(A[x1,y1][x2,y2])
+             the coordinates of the upper left and lower right corners;
+             [0,0][799,479] is the default, kept until RSXTERM exits
+  S(I(W))    background color used by S(E)
+  S(Mn(R))   give pen n a new color: a letter (D R G B C Y M W), an HLS
+             triple (H120L50S100) or a grey (L50); kept until RSXTERM exits
+  R(P)       report the position;  R(E) the error (always none)
+  R(M(x))    report macrograph x;  R(M(=)) free and total storage
+  R(I0)      graphics input, one-shot: a crosshair appears
+  R(I1)      graphics input, multiple mode
+  R(P(I))    ask for a report from the crosshair
+
+In a T string, CR LF BS and HT move the position. The unit cell is
+ignored. Drawing outside 800 by 480 is cut off. Macrographs have 1536
+bytes, a filled figure 100 corners. The device attributes reply lists
+ReGIS, and the TT unit has the ReGIS characteristic.
+
+2 INPUT
+The pointer moves the crosshair. In one-shot mode, after R(P(I)) the
+program's output waits until you press a key or a mouse button. The arrows
+move the crosshair a pixel (with Shift, ten); any other key, or a button,
+sends it followed by the position, as a[120,80], and the crosshair goes. In
+multiple mode the output does not wait: a button sends CSI 241~, 243~ or
+245~ and the position, R(P(I)) sends CSI 240~ and the position, and the
+crosshair stays until R(I0) or a reset. Keys go to the program as usual.
+Positions are in the S(A) coordinates.
+
+1 EXIT
+Type BYE in the window or close it to end the TT session.
+
+1 SWITCHES
+Separate switches with spaces. Specify each switch at most once.
+The RSXTERM name is optional inside /CMD text.
+
+2 CMD
+/CMD=text is an MCR RUN qualifier. It passes startup switches to RSXTERM.
+For example, type RUN RSXTERM/CMD="/G=72X20 /FG=YELLOW /BG=#123456".
+
+2 G
+/G=[widthXheight][{+-}x{+-}y] sets the initial size, position, or both.
+Width and height count character cells and accept X or x as the separator.
+The minimum is 10 columns by 1 row. The default PTY task clamps larger
+requests to 80 columns by 45 rows. RSXVT supports larger grids. Both
+tasks also limit the size to what fits the screen with the chosen font.
+
+Give both offsets in pixels with a + or - sign on each. Positive offsets
+measure from the left or top edge. Negative offsets measure from the right
+or bottom edge. For example, /G=72x20+20-30 sets the size and places the
+window 20 pixels from the left and 30 from the bottom. /G=-0+0 requests the
+top-right corner using the default size. The window manager can adjust
+placement.
+
+2 SB
+/SB=NONE, /SB=LEFT, or /SB=RIGHT selects no scrollbar, a left scrollbar,
+or a right scrollbar. The default is NONE. The scrollbar thumb size
+reflects the retained scrollback history.
+
+2 FG
+/FG=color sets the foreground. Use an X11 color name without spaces or
+a hexadecimal RGB value such as #FFFFFF. The default is black.
+
+2 BG
+/BG=color sets the background. Use an X11 color name without spaces or
+a hexadecimal RGB value such as #123456. The default is white.
+
+2 FN
+/FN=font selects the normal X11 server font. The built-in choice
+is 7X13. RSXTERM uses FIXED if the selected font is unavailable.
+
+2 BF
+/BF=font selects a bold X11 server font. The bold font must match the
+normal font's cell width, height, and baseline. If no boldFont resource
+or /BF is supplied, or the selected bold font is unavailable or
+incompatible, RSXTERM simulates bold by drawing the normal glyph twice,
+with the second copy shifted one pixel to the right.
+This switch applies to the PTY task.
+
+2 NA
+/NA=name sets the resource instance name, as xterm's -name does. RSXTERM
+looks up resources under this name instead of rsxterm, and it is the
+instance in WM_CLASS. The name is folded to lower case. One block of
+resources then configures both programs; for example, the vt220 block in
+doc/vt11xx.md configures "xterm -name vt220" and
+RUN RSXTERM/CMD="/NA=vt220" alike.
+
+1 RESOURCES
+RSXTERM reads the X server's global RESOURCE_MANAGER property. It
+looks up the rsxterm instance (or the /NA name) and XTerm class. Instance-specific values
+take precedence over class defaults; an explicit command-line switch takes
+precedence over both. For example:
+
+  XTerm*geometry: 80x45
+  XTerm*scrollBar: true
+  XTerm*rightScrollBar: true
+  rsxterm*font: 8x13
+  rsxterm*boldFont: 8x13bold
+  rsxterm*regisDefaultFont: VT330 80
+
+regisDefaultFont is the face of ReGIS text, named as in xterm. It must be a
+scalable fixed-width face on the display server; Courier is used if it is not
+set or does not open. A size after ':' is ignored. Set-Up, on the Graphics
+tab, chooses Courier, VT330 80 or VT330 132 for the text drawn from then on;
+it shows Courier for any other face the resource named.
+
+The scrollBar resource accepts true or false. True enables the scrollbar
+on the left by default; rightScrollBar: true moves it to the right.
+The /SB switch overrides both resources. Other resource names are
+foreground, background, geometry, font, and boldFont.
+
+The jumpScroll and fastScroll resources follow xterm and both default to
+true. With jumpScroll, output that scrolls the screen is drawn in batches
+(at most a few clock ticks apart) instead of after every line, so a long
+listing keeps up with the program that writes it. With fastScroll as well,
+a flood of output is drawn only on those ticks; with fastScroll false a
+redraw is also forced each time a page has scrolled. jumpScroll: false
+draws after each burst of output as before.
+
+The scrollKey and scrollTtyOutput resources (default true; xterm's
+scrollKey is false) say whether a key press, and output that scrolls the
+screen, return the view to the live screen when it is scrolled back. With
+scrollTtyOutput false the view keeps the same lines while output goes on
+below it. The reverseWrap resource (default false) lets BS in column 0 go to
+the last column of the line above when auto wrap is on, as CSI ? 45 h does.
+BEL rings the display's bell; with visualBell true the window flashes instead.
+The blinkOnlyWithFocus resource (default true) stops the cursor blinking while
+the window has not the keyboard focus; false blinks it always.
+All five are also in Set-Up, on the General tab.
+Use SHOW RESOURCES in X11CTL to list the property.
+
+The menuBar resource (false, true or hide; default false) adds a Motif menu
+bar with a Setup menu and a Help menu. With true the bar is pinned above the
+text and the window is one bar taller. With hide the bar is out of sight and
+slides over the text when the pointer reaches the top edge; it goes when the
+pointer leaves it. For example, XTerm*menuBar: hide in
+the X resources. F10 opens the Setup menu from the keyboard and is not sent
+to the host; Up, Down, Left, Right, Return and Escape work in an open menu.
+Setup holds Redraw Window, Reset (DECSTR), Hard Reset (RIS), Reset and Clear
+Saved Lines, and Exit. Set-Up opens a dialog over the terminal with check
+boxes for auto wrap, new line mode, the text cursor, reverse video,
+application cursor keys and the application keypad; OK or Apply set what was
+changed, Return is OK and Escape or Cancel discards. Output goes on while it
+is open. Help starts
+XHELP on the RSXTERM topic.
+
+Without the keyboard focus the cursor is a steady outline instead of a
+blinking block.
+
+The cursorBlink (default true) and cursorUnderLine (default false) resources
+choose a blinking or steady cursor, and an underline or a block. The menu
+key (F10; F9, F11, F12 or none in Set-Up), the Device attributes response
+(VT340 to VT100), the bells, the keyboard dialect, the key that <x] sends
+and the user preference character set are set in Set-Up, and by the DEC
+sequences where there is one (DECSCUSR, DECSWBV, DECSMBV, DECNRCM).

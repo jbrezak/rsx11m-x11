@@ -1,0 +1,160 @@
+; XWMP.MAC -- Standard top-level window property request iterator.
+; Reentrant, code only. No I/O and no static data.
+;
+; X11WMP: R0=request buffer, R1=property block, R2=byte order.
+;   Property block, decimal byte offsets:
+;     00 window long
+;     04 WM_NAME pointer            06 WM_NAME byte count
+;     08 WM_COMMAND pointer         10 WM_COMMAND byte count
+;     12 WM_CLIENT_MACHINE pointer  14 WM_CLIENT_MACHINE byte count
+;     16 pointer to nine size-hint words (see X11HNT), or zero
+;     18 step word, set to zero before the first call
+;     20 WM_CLASS instance name pointer (NUL-terminated), or zero
+;     22 WM_CLASS class name pointer (NUL-terminated), or zero
+;   Each call encodes the next property request in the order
+;   WM_NORMAL_HINTS, WM_NAME, WM_COMMAND, WM_CLIENT_MACHINE, WM_CLASS. A
+;   property with a zero pointer or byte count is skipped. WM_CLASS is the
+;   instance and class names, each cut to 15 characters, with their NULs.
+;   Returns R0=request buffer, R1=request byte length, C clear. R1=0 means
+;   no properties remain. The caller sends each request before the next
+;   call. Clobbers R0-R5. Uses 126 bytes of stack.
+
+	.TITLE	XWMP Standard window properties
+	.IDENT	/V0.01/
+	.LIBRARY	/SY:[X11]X11.MLB/
+	.MCALL	X11AT$
+	X11AT$
+	.PSECT	XCODE,I,RO
+
+; Stack layout after the frame is allocated (decimal byte offsets).
+WPHNT	= 0.
+WPPRM	= 72.
+WPCLS	= 88.			; the WM_CLASS string: 2 names of 15 and 2 NULs
+WPBUF	= 120.
+WPBLK	= 122.
+WPORD	= 124.
+
+	.ENABL	LSB
+X11WMP::
+	MOV	R2,-(SP)
+	MOV	R1,-(SP)
+	MOV	R0,-(SP)
+	SUB	#120.,SP
+10$:
+	MOV	WPBLK(SP),R4
+	MOV	18.(R4),R3
+	CMP	R3,#5.
+	BHIS	70$
+	INC	18.(R4)
+	TST	R3
+	BEQ	20$
+	CMP	R3,#1.
+	BEQ	30$
+	CMP	R3,#2.
+	BEQ	40$
+	CMP	R3,#4.
+	BEQ	60$
+	MOV	#XATWCL,R3
+	MOV	#12.,R2
+	BR	50$
+70$:
+	MOV	WPBUF(SP),R0
+	CLR	R1
+90$:
+	ADD	#126.,SP
+	CLC
+	RTS	PC
+20$:
+	MOV	16.(R4),R1
+	BEQ	10$
+	MOV	SP,R0
+	ADD	#WPHNT,R0
+	CALL	X11HNT
+	MOV	SP,R5
+	ADD	#WPPRM,R5
+	MOV	SP,R0
+	ADD	#WPHNT,R0
+	MOV	R0,14.(R5)
+	MOV	#18.,12.(R5)
+	MOV	#XATWNH,4(R5)
+	CLR	6(R5)
+	MOV	#XATWSH,8.(R5)
+	CLR	10.(R5)
+	MOV	WPBLK(SP),R4
+	MOV	(R4),(R5)
+	MOV	2(R4),2(R5)
+	MOV	WPBUF(SP),R0
+	MOV	R5,R1
+	MOV	WPORD(SP),R2
+	CALL	XCHP32
+	BR	90$
+30$:
+	MOV	#XATWMN,R3
+	MOV	#4.,R2
+	BR	50$
+40$:
+	MOV	#XATWMC,R3
+	MOV	#8.,R2
+50$:
+	ADD	R2,R4
+	MOV	(R4),R1
+	BEQ	10$
+	MOV	2(R4),R0
+	BEQ	10$
+	MOV	SP,R5
+	ADD	#WPPRM,R5
+	MOV	R0,12.(R5)
+	MOV	R1,14.(R5)
+	MOV	R3,4(R5)
+	CLR	6(R5)
+	MOV	#XATSTR,8.(R5)
+	CLR	10.(R5)
+	MOV	WPBLK(SP),R4
+	MOV	(R4),(R5)
+	MOV	2(R4),2(R5)
+	MOV	WPBUF(SP),R0
+	MOV	R5,R1
+	MOV	WPORD(SP),R2
+	CALL	XCHPRP
+	BR	90$
+60$:
+	MOV	20.(R4),R0		; WM_CLASS: build instance NUL class NUL
+	BEQ	10$
+	MOV	SP,R1
+	ADD	#WPCLS,R1
+	MOV	R1,R2			; the start of the string
+	MOV	#15.,R3
+62$:
+	MOVB	(R0)+,(R1)+		; MOVB sets Z on the NUL that is copied
+	BEQ	64$
+	SOB	R3,62$
+	CLRB	(R1)+			; cut at 15 characters
+64$:
+	MOV	22.(R4),R0
+	BEQ	68$
+	MOV	#15.,R3
+66$:
+	MOVB	(R0)+,(R1)+
+	BEQ	69$
+	SOB	R3,66$
+68$:
+	CLRB	(R1)+
+69$:
+	SUB	R2,R1			; byte count
+	MOV	SP,R5
+	ADD	#WPPRM,R5
+	MOV	R1,12.(R5)			; byte count
+	MOV	R2,14.(R5)			; data pointer
+	MOV	#XATWCC,4(R5)
+	CLR	6(R5)
+	MOV	#XATSTR,8.(R5)
+	CLR	10.(R5)
+	MOV	(R4),(R5)
+	MOV	2(R4),2(R5)
+	MOV	WPBUF(SP),R0
+	MOV	R5,R1
+	MOV	WPORD(SP),R2
+	CALL	XCHPRP
+	JMP	90$			; the epilogue is out of branch range
+
+	.END

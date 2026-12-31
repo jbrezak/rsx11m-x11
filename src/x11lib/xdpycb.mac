@@ -1,0 +1,55 @@
+; XDPYCB.MAC -- Resolve an X display name to a TCP endpoint.
+; The task-side driver of XDPY (X11DSP, in X11RES).
+;
+; X11END: R0=display name, R1=length, R2=6-byte endpoint block.
+;   Parses the name (see XDPY), resolves the host with H2IP (IPLIB)
+;   and stores the port 6000+display after the address.
+;   Returns C clear with R0=display number, R1=screen number.
+;   C set if the name is not valid or the host does not resolve;
+;   the endpoint block is then undefined.
+;   Clobbers R0-R5.  Uses RESLUN and RESEFN through H2IP.
+
+	.TITLE	XDPYCB Display endpoint
+	.IDENT	/V0.01/
+	.PSECT	XCODE,I,RO
+
+; Stack after the five pushes (decimal byte offsets).
+XDLEN	= 0.			; H2IP string descriptor: length
+XDPTR	= 2.			; and address
+XDSCR	= 4.
+XDDPY	= 6.
+XDEND	= 8.
+
+	.ENABL	LSB
+X11END::
+	MOV	R2,-(SP)		; endpoint block
+	CALL	X11DSP
+	BCS	80$
+	MOV	R2,-(SP)		; display
+	MOV	R3,-(SP)		; screen
+	MOV	R0,-(SP)
+	MOV	R1,-(SP)
+	MOV	SP,R0
+	MOV	XDEND(SP),R1
+	CALL	H2IP
+	BCS	70$
+	MOV	XDEND(SP),R0
+	MOV	XDDPY(SP),R1
+	ADD	#6000.,R1
+	MOV	R1,4(R0)		; the port, native byte order
+	MOV	XDDPY(SP),R0
+	MOV	XDSCR(SP),R1
+	ADD	#10.,SP
+	CLC
+	BR	90$
+70$:
+	ADD	#10.,SP
+	SEC
+	BR	90$
+80$:
+	TST	(SP)+
+	SEC
+90$:
+	RTS	PC
+
+	.END

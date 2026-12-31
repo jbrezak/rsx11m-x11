@@ -1,0 +1,439 @@
+; X11POC.MAC -- Proof of concept for a supervisor-mode library that
+;
+;   1. keeps read-only data in its own I-space and reads it with MSDS$
+;      (PGETD), and
+;   2. calls back into user-mode task code and continues afterwards
+;      (UPCALL / XUPRET, and the yield-and-resume form PYLD).
+;
+; Library rules (TKB.txt 3.1.8): nothing is written in the library, JSR PC
+; only inside the library, no stack-passed parameters in the entry points the
+; task calls.  Every entry takes its parameters in registers and may clobber
+; R0-R5.
+;
+; The library runs on the task's stack.  At an entry point, after the CSM
+; dispatcher, the stack is:
+;     (SP)   completion routine address     (RTS PC goes there)
+;     2(SP)  PS with condition codes cleared
+;     4(SP)  completion routine address     (duplicate)
+;     6(SP)  the caller's return address
+; An upcall leaves the library frames where they are, switches to user mode
+; with an RTT whose frame is built below them, and sets the user stack
+; pointer with MTPI SP, exactly as the completion routine does.  The task's
+; callback returns to the task trampoline, which enters XUPRET through a
+; normal supervisor vector.  XUPRET discards the new CSM frame (6 bytes) and
+; returns into the library code that issued the upcall.
+
+	.TITLE	X11POC Supervisor library proof of concept
+	.IDENT	/V0.01/
+	.MCALL	MSDS$S
+	.INCLUDE	/pocdef.mac/
+	.PSECT	POCCOD,I,RO
+
+PS.USR	= 170000		; user mode, previous mode user, priority 0
+PCAN0	= 125252		; stack canaries for the nesting test
+PCAN1	= 052525
+PCAN2	= 133333
+PCAN3	= 066666
+
+; PADD: R0 = R0 + R1.  A callback calls it to prove that the library can be
+; entered again from inside an upcall.
+; Out: R0 = sum, C clear.
+	.ENABL	LSB
+PADD::
+	ADD	R1,R0
+	CLC
+	RTS	PC
+	.DSABL	LSB
+
+; PEXIT: common exit, C set iff R0 is not zero.
+	.ENABL	LSB
+PEXIT:
+	TST	R0
+	BEQ	10$
+	SEC
+	RTS	PC
+10$:
+	CLC
+	RTS	PC
+	.DSABL	LSB
+
+; UPCALL: call a task routine from supervisor mode and return.
+; In:  R3 = context block (PC.TRM = trampoline address, PC.CB = callback)
+;      R0-R2 = arguments handed to the callback unchanged
+; Out: R0-R2 = what the callback left; R3-R5 preserved.
+; The callback is entered in user mode with R3 = the context block and
+; returns with RTS PC.  It may clobber R0-R5.  Condition codes do not survive
+; the return; a callback reports status in R0.
+	.ENABL	LSB
+UPCALL:
+	MOV	R5,-(SP)
+	MOV	R4,-(SP)
+	MOV	R3,-(SP)
+	MOV	PC.TRM(R3),-(SP)	; the callback's return address
+	MOV	SP,R4			; user SP at the callback's entry
+	MOV	#PS.USR,-(SP)		; RTT frame: PS ...
+	MOV	PC.CB(R3),-(SP)		; ... and PC
+	MOV	R4,-(SP)
+	MTPI	SP			; user SP = the trampoline slot
+	RTT				; to user mode, at the callback
+	.DSABL	LSB
+
+; XUPRET: the task trampoline JMPs here (through its supervisor vector) when
+; the callback returns.  The CSM frame is three words (completion, PS,
+; duplicate completion) sitting below the frame UPCALL left.
+	.ENABL	LSB
+XUPRET::
+	ADD	#6,SP
+	MOV	(SP)+,R3
+	MOV	(SP)+,R4
+	MOV	(SP)+,R5
+	RTS	PC			; to the caller of UPCALL
+	.DSABL	LSB
+
+; PUP1: one upcall.  R0 = context block.  The callback gets PC.A0..A2 in
+; R0-R2; its R1 is stored in PC.RES.
+; Out: R0 = callback status (0 = ok); C set if R0 is not zero.
+	.ENABL	LSB
+PUP1::
+	MOV	R0,R3
+	MOV	PC.A0(R3),R0
+	MOV	PC.A1(R3),R1
+	MOV	PC.A2(R3),R2
+	JSR	PC,UPCALL
+	MOV	R1,PC.RES(R3)
+	BR	PEXIT
+	.DSABL	LSB
+
+; PUP5: PC.N upcalls from a loop.  The callback gets R0 = 1..PC.N and
+; returns R1; the library sums them into PC.RES.
+; Out: as PUP1.
+	.ENABL	LSB
+PUP5::
+	MOV	R0,R3
+	CLR	R4			; sum
+	MOV	#1,R5			; index
+10$:
+	CMP	R5,PC.N(R3)
+	BHI	20$
+	MOV	R5,R0
+	CLR	R1
+	CLR	R2
+	JSR	PC,UPCALL
+	TST	R0
+	BNE	30$
+	ADD	R1,R4
+	INC	R5
+	BR	10$
+20$:
+	MOV	R4,PC.RES(R3)
+	CLR	R0
+30$:
+	BR	PEXIT
+	.DSABL	LSB
+
+; PUP3: one upcall from inside three nested JSR PC levels.  Each level holds
+; a canary on the stack and a value in R4, and checks both after the call
+; returns; the innermost level also checks that SP and R5 are intact.
+; Out: R0 = 0 and PC.RES = the callback's R1, or the callback's status, or
+; 101. (SP or R5 changed), 102. (R4 changed), 103. (a canary changed).
+	.ENABL	LSB
+PUP3::
+	MOV	R0,R3
+	MOV	#PCAN0,-(SP)
+	MOV	#4444,R4
+	JSR	PC,NEST1
+	MOV	(SP)+,R1
+	CMP	R1,#PCAN0
+	BEQ	10$
+	MOV	#103.,R0
+10$:
+	CMP	R4,#4444
+	BEQ	20$
+	MOV	#102.,R0
+20$:
+	BR	PEXIT
+	.DSABL	LSB
+
+	.ENABL	LSB
+NEST1:
+	MOV	R4,-(SP)			; R4 is callee-saved here
+	MOV	#PCAN1,-(SP)
+	MOV	#1111,R4
+	JSR	PC,NEST2
+	MOV	(SP)+,R1
+	CMP	R1,#PCAN1
+	BEQ	10$
+	MOV	#103.,R0
+10$:
+	CMP	R4,#1111
+	BEQ	20$
+	MOV	#102.,R0
+20$:
+	MOV	(SP)+,R4
+	RTS	PC
+	.DSABL	LSB
+
+	.ENABL	LSB
+NEST2:
+	MOV	R4,-(SP)			; R4 is callee-saved here
+	MOV	#PCAN2,-(SP)
+	MOV	#2222,R4
+	JSR	PC,NEST3
+	MOV	(SP)+,R1
+	CMP	R1,#PCAN2
+	BEQ	10$
+	MOV	#103.,R0
+10$:
+	CMP	R4,#2222
+	BEQ	20$
+	MOV	#102.,R0
+20$:
+	MOV	(SP)+,R4
+	RTS	PC
+	.DSABL	LSB
+
+	.ENABL	LSB
+NEST3:
+	MOV	R4,-(SP)			; R4 is callee-saved here
+	MOV	#PCAN3,-(SP)
+	MOV	#3333,R4
+	MOV	PC.A0(R3),R0
+	MOV	PC.A1(R3),R1
+	MOV	PC.A2(R3),R2
+	MOV	SP,R5
+	JSR	PC,UPCALL
+	MOV	R1,PC.RES(R3)
+	CMP	R5,SP			; SP and R5 are both intact?
+	BEQ	10$
+	MOV	#101.,R0
+10$:
+	CMP	R4,#3333
+	BEQ	20$
+	MOV	#102.,R0
+20$:
+	MOV	(SP)+,R1
+	CMP	R1,#PCAN3
+	BEQ	30$
+	MOV	#103.,R0
+30$:
+	MOV	(SP)+,R4
+	RTS	PC
+	.DSABL	LSB
+
+; PSPIN: spin in supervisor mode until the task's AST sets PC.FLG, or until
+; PC.MAX * 1000 iterations pass.  R0 = context block.
+; Out: R0 = 1 if the flag was seen, 0 if not; PC.RES = outer loops left;
+; C clear.
+	.ENABL	LSB
+PSPIN::
+	MOV	R0,R3
+	MOV	PC.MAX(R3),R2
+	BEQ	40$
+10$:
+	TST	PC.FLG(R3)
+	BNE	30$
+	MOV	#1000.,R1
+20$:
+	SOB	R1,20$
+	SOB	R2,10$
+40$:
+	CLR	R0
+	BR	50$
+30$:
+	MOV	#1,R0
+50$:
+	MOV	R2,PC.RES(R3)
+	CLC
+	RTS	PC
+	.DSABL	LSB
+
+; PYLD: the yield-and-resume form.  R0 = context block.  PC.ST is the step
+; (0 to start).  Each call returns R0 = an operation for the task to do, or
+; 0 when finished, with C clear.  Operation 1: square PC.ARG into PC.RES and
+; call PYLD again.  The final value (A0^2 + A1^2) is in PC.ACC.
+; The dispatch is a computed branch over BR instructions: code, no table.
+	.ENABL	LSB
+PYLD::
+	MOV	R0,R3
+	MOV	PC.ST(R3),R0
+	CMP	R0,#3
+	BHI	90$
+	ASL	R0
+	ADD	R0,PC
+	BR	10$
+	BR	20$
+	BR	30$
+	BR	90$
+10$:
+	MOV	PC.A0(R3),PC.ARG(R3)
+	MOV	#1,PC.ST(R3)
+	MOV	#1,R0
+	CLC
+	RTS	PC
+20$:
+	MOV	PC.RES(R3),PC.ACC(R3)
+	MOV	PC.A1(R3),PC.ARG(R3)
+	MOV	#2,PC.ST(R3)
+	MOV	#1,R0
+	CLC
+	RTS	PC
+30$:
+	ADD	PC.RES(R3),PC.ACC(R3)
+	MOV	#3,PC.ST(R3)
+	CLR	R0
+	CLC
+	RTS	PC
+90$:
+	MOV	#-1,R0
+	SEC
+	RTS	PC
+	.DSABL	LSB
+
+; PGETD: copy a read-only item out of the library's own I-space.
+; In:  R0 = item number, R1 = destination (task data), R2 = size of the
+;      destination in bytes.
+; Out: C clear: R0 = bytes copied, R1 = the supervisor mapping mask seen
+;      while the data was mapped (DSW high byte).
+;      C set: R0 = 1 bad item, 2 destination too small or inside the
+;      remapped window, 3 the library is at supervisor APR 0 (it cannot be
+;      remapped), 4 the MSDS$ directive failed.  The mapping is restored on
+;      every path.
+; $DSW is read in absolute mode: a PI library must not use PC-relative
+; addressing for an absolute symbol (the displacement is fixed at link time
+; for the base address 0, not where the task maps the library).
+; The data is on supervisor D APR n for a library at APR n; that APR is
+; mapped to supervisor I-space only while the bytes are copied to the caller.
+; Nothing of the task in that window is touched: the destination must be
+; outside it (checked), and the stack is in the task's low data.
+	.ENABL	LSB
+PGETD::
+	CMP	R0,#PNITEM
+	BLO	10$
+	MOV	#1,R0
+	BR	70$
+10$:
+	MOV	R0,-(SP)		; item
+	MOV	PC,R3
+20$:
+	ADD	#ITAB-20$,R3		; R3 = the address of ITAB (PI code)
+	MOV	R3,R4
+	BIC	#17777,R4		; the APR window holding the data
+	BNE	30$
+	TST	(SP)+
+	MOV	#3,R0
+	BR	70$
+30$:
+	MOV	R1,R5
+	BIC	#17777,R5		; the window of the destination start ...
+	CMP	R5,R4
+	BEQ	35$
+	MOV	R1,R5
+	ADD	R2,R5
+	DEC	R5
+	BIC	#17777,R5		; ... and of its last byte
+	CMP	R5,R4
+	BNE	40$
+35$:
+	TST	(SP)+
+	MOV	#2,R0
+	BR	70$
+40$:
+	SWAB	R4
+	ASH	#-5.,R4		; the APR number (a logical shift)
+	MOV	#200,R5
+	ASH	R4,R5			; its bit in the MSDS$ mask
+	MSDS$S	#100000			; read the mapping
+	BCS	65$
+	MOV	@#$DSW,R4
+	BIC	#377,R4
+	MOV	R4,-(SP)		; the old mapping
+	BIS	R5,R4
+	MSDS$S	R4			; our APR to supervisor I-space
+	BCS	66$
+	MOV	@#$DSW,-(SP)		; the mask seen while mapped
+	MOV	4(SP),R0		; the item
+	ASL	R0
+	ASL	R0
+	ADD	R3,R0			; its ITAB entry
+	MOV	(R0)+,R4
+	ADD	R3,R4			; the source
+	MOV	(R0),R5			; its length
+	CMP	R5,R2
+	BHI	50$
+	MOV	R5,R0
+	BEQ	45$
+42$:
+	MOVB	(R4)+,(R1)+
+	SOB	R5,42$
+45$:
+	CLR	R5			; status: ok
+	BR	80$
+50$:
+	MOV	#2,R0
+	MOV	#1,R5			; status: error
+80$:
+	MOV	(SP)+,R1		; the mask seen
+	MOV	(SP)+,R4		; the old mapping
+	TST	(SP)+			; the item
+	MSDS$S	R4			; restore
+	TST	R5
+	BNE	70$
+	CLC
+	RTS	PC
+65$:
+	TST	(SP)+
+	MOV	#4,R0
+	BR	70$
+66$:
+	TST	(SP)+
+	TST	(SP)+
+	MOV	#4,R0
+70$:
+	SEC
+	RTS	PC
+	.DSABL	LSB
+
+; PTRAP: fault on purpose, from supervisor mode.  R0 = 0 odd address,
+; 1 memory-protect violation (an unmapped address), 2 reserved instruction,
+; 3 odd address with the supervisor D APR for APR 7 remapped (as PGETD does
+; while it copies).  Used to see what the task's SST routine gets.
+	.ENABL	LSB
+PTRAP::
+	TST	R0
+	BEQ	10$
+	CMP	R0,#1
+	BEQ	20$
+	CMP	R0,#2
+	BEQ	30$
+	MSDS$S	#40000			; map APR 7 to supervisor I-space ...
+10$:
+	MOV	@#1,R0			; ... and fault: an odd address
+	RTS	PC
+20$:
+	MOV	@#100000,R0		; no D mapping there: memory protect
+	RTS	PC
+30$:
+	.WORD	210			; a reserved instruction
+	RTS	PC
+	.DSABL	LSB
+
+; The read-only data.  It is last in the library: APR 0 cannot be remapped,
+; and a library that grows to more than one APR keeps this at the high end.
+	.EVEN
+ITAB:
+	.WORD	DAT0-ITAB,LEN0
+	.WORD	DAT1-ITAB,LEN1
+	.WORD	DAT2-ITAB,LEN2
+PNITEM	= 3
+DAT0:
+	.ASCIZ	|SUPERVISOR DATA ONE|
+	.EVEN
+DAT1:
+	.WORD	1.,2.,3.,5.,8.,13.,21.,34.
+DAT2:
+	.ASCII	/ABC/
+	.EVEN
+LEN0	= DAT1-DAT0
+LEN1	= DAT2-DAT1
+LEN2	= 3.
+	.END

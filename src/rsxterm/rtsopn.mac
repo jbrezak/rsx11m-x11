@@ -1,0 +1,198 @@
+; rtsopn.mac -- make the Set-Up dialog's window.
+;
+; XWPOPN cannot be used: it calls XWNWIN, which is in the start-up segment, a
+; sibling.  The caller has found where the window goes; it is sent with static
+; gravity, so that the window's own area, not its frame, lands there.
+
+	.TITLE	RTSOPN set-up window
+	.IDENT	/V0.01/
+	.LIBRARY	/SY:[X11]X11.MLB/
+	.MCALL	XWN$, XWK$, XWB$
+	XWN$
+	XWK$
+	XWB$
+
+IDDLG	= 32.			; the dialog's window ID, a GCRES index
+ATATOM	= 4			; predefined atoms
+ATSTR	= 31.
+ATWIN	= 33.
+ATNAME	= 39.
+ATHINT	= 40.
+ATSIZE	= 41.
+ATTRAN	= 68.
+	.PSECT	XCODE,I,RO
+
+; In: R0 = the dialog block (its size in XK.W, XK.H), R1, R2 = x, y on the
+; root.  Clobbers R0-R5.
+	.ENABL	LSB
+SUOPN::
+	MOV	R1,-(SP)		; kept for the hints: x, then y
+	MOV	R2,-(SP)
+	MOV	#IDDLG,R0
+	CALL	GCRES
+	SUB	#40.,SP			; CreateWindow
+	MOV	R0,(SP)			; the window ID
+	MOV	R1,2(SP)
+	MOV	XWD+XWDROT,4(SP)
+	MOV	XWD+XWDROT+2,6(SP)
+	MOV	42.(SP),8.(SP)
+	MOV	40.(SP),10.(SP)
+	MOV	ROWBUF+XK.W,12.(SP)
+	MOV	ROWBUF+XK.H,14.(SP)
+	CLR	16.(SP)			; no border
+	MOV	#1,18.(SP)		; input and output
+	CLR	20.(SP)
+	CLR	22.(SP)
+	MOV	#^X0802,24.(SP)		; background pixel and event mask
+	CLR	26.(SP)
+	MOV	SP,R0
+	ADD	#32.,R0
+	MOV	R0,28.(SP)
+	MOV	#2,30.(SP)
+	MOV	XWBLK+XB.FCP,32.(SP)	; the Motif face
+	MOV	XWBLK+XB.FCP+2,34.(SP)
+	MOV	#^X810D,36.(SP)		; keys, button 1 and its motion, Expose
+	CLR	38.(SP)
+	MOV	#OUTBUF,R0
+	MOV	SP,R1
+	CLR	R2
+	CALL	XCRWIN
+	CALL	SENDREQ
+	ADD	#40.,SP
+	MOV	#ATNAME,R1		; the title
+	MOV	#ATSTR,R2
+	JSR	PC,PRHEAD
+	MOV	#8.,(R0)+
+	CLR	(R0)+
+	MOV	#TTL,R1
+	MOV	#TTLN,R2
+	TST	SUABT
+	BEQ	5$
+	MOV	#ABT,R1
+	MOV	#ABTLN,R2
+5$:
+	MOV	R2,(R0)+
+	CLR	(R0)+
+	MOV	#8.,R2			; words: both titles pad to 16. bytes
+10$:
+	MOV	(R1)+,(R0)+
+	SOB	R2,10$
+	JSR	PC,PRSEND
+	MOV	#ATTRAN,R1		; a dialog of the terminal
+	MOV	#ATWIN,R2
+	JSR	PC,PRHEAD
+	JSR	PC,PRLONG
+	MOV	TOPL,(R0)+
+	MOV	TOPH,(R0)+
+	JSR	PC,PRSEND
+	MOV	#ATHINT,R1		; its size is fixed
+	MOV	#ATSIZE,R2
+	JSR	PC,PRHEAD
+	MOV	#32.,(R0)+
+	CLR	(R0)+
+	MOV	#18.,(R0)+
+	CLR	(R0)+
+	MOV	#565.,(R0)+		; user and program position, minimum and
+				; maximum size, gravity
+	CLR	(R0)+
+	MOV	2(SP),(R0)+
+	CLR	(R0)+
+	MOV	(SP),(R0)+
+	CLR	(R0)+
+	MOV	#2,R1			; size, then the minimum, the maximum
+	JSR	PC,PRWH
+	JSR	PC,PRWH
+	JSR	PC,PRWH
+	MOV	#16.,R1			; increments, aspects and base: none
+20$:
+	CLR	(R0)+
+	SOB	R1,20$
+	MOV	#10.,(R0)+		; StaticGravity
+	CLR	(R0)+
+	JSR	PC,PRSEND
+	MOV	XWD+XWDPRO,R1		; the close button sends a message
+	MOV	#ATATOM,R2
+	JSR	PC,PRHEAD
+	JSR	PC,PRLONG
+	MOV	XWD+XWDDEL,(R0)+
+	MOV	XWD+XWDDEL+2,(R0)+
+	JSR	PC,PRSEND
+	CALL	SUHINT		; the client's own hints
+	MOV	#OUTBUF,R0
+	MOV	#IDDLG,R0
+	CALL	GCRES
+	MOV	R0,R2
+	MOV	#OUTBUF,R0
+	MOV	#8.,(R0)+		; MapWindow
+	MOV	#2,(R0)+
+	MOV	R2,(R0)+
+	MOV	R1,(R0)+
+	MOV	#OUTBUF,R0
+	MOV	#8.,R1
+	CALL	SENDREQ
+	CMP	(SP)+,(SP)+
+	RTS	PC
+
+; Start a ChangeProperty (replace) in OUTBUF for the dialog's window: R1 = the
+; property atom, R2 = its type.  R0 = the format word's place.  R1, R2 and
+; the senders' other registers are not kept.
+	.ENABL	LSB
+PRHEAD:
+	MOV	R1,-(SP)
+	MOV	#IDDLG,R0
+	CALL	GCRES
+	MOV	R0,R3
+	MOV	R1,R4
+	MOV	(SP)+,R1
+	MOV	#OUTBUF,R0
+	MOV	#18.,(R0)+
+	CLR	(R0)+			; the length, set by PRSEND
+	MOV	R3,(R0)+
+	MOV	R4,(R0)+
+	MOV	R1,(R0)+
+	CLR	(R0)+
+	MOV	R2,(R0)+
+	CLR	(R0)+
+	RTS	PC
+
+; One 32-bit item.
+	.ENABL	LSB
+PRLONG:
+	MOV	#32.,(R0)+
+	CLR	(R0)+
+	MOV	#1,(R0)+
+	CLR	(R0)+
+	RTS	PC
+
+; The dialog's width and height, as two longs.
+	.ENABL	LSB
+PRWH:
+	MOV	ROWBUF+XK.W,(R0)+
+	CLR	(R0)+
+	MOV	ROWBUF+XK.H,(R0)+
+	CLR	(R0)+
+	RTS	PC
+
+; Set the length from R0 and send.
+	.ENABL	LSB
+PRSEND:
+	MOV	R0,R1
+	SUB	#OUTBUF,R1
+	MOV	R1,R0
+	ASR	R0
+	ASR	R0
+	MOV	R0,OUTBUF+2
+	MOV	#OUTBUF,R0
+	CALL	SENDREQ
+	RTS	PC
+
+	.PSECT	SUOTXT,RO,D
+TTL:	.ASCII	/RSXTERM Set-Up/
+TTLN	= .-TTL
+	.BYTE	0,0
+ABT:	.ASCII	/About RSXTERM/
+ABTLN	= .-ABT
+	.BYTE	0,0,0
+	.EVEN
+
+	.END

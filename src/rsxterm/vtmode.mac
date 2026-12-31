@@ -1,0 +1,273 @@
+; vtmode.mac -- modes and resets
+;
+; SM, RM, DECRQM, DECSCA, DECSCL and DECSTR, and the modes' part of RIS.  A
+; child overlay of the VT core (RIS itself, in VTESC, calls the color and tab
+; stop siblings).
+
+	.TITLE	VTMODE
+	.SBTTL	RSXTERM VT mode
+	.IDENT	/V0.02/
+	.LIBRARY	/LB:[1,1]BQTMAC/
+	.INCLUDE	/vtdef.mac/
+
+	.PSECT	VTCOD,I,RO
+
+; ; MODE NUM,CELL -- one row of the mode table: if R3 is NUM, return with R1
+; ; the address of CELL and C clear.
+; The modes known: ANSI 4 (IRM) and 20 (LNM); private 1 (DECCKM), 5
+; (DECSCNM), 6 (DECOM), 7 (DECAWM), 25 (DECTCEM), 42 (DECNRCM) and 66
+; (DECNKM), and 45 (reverse wraparound, from xterm).
+; SM, RM and DECRQM all look here.
+; In:  R3 = the mode number, VPPRIV nonzero for the private ones.
+; Out: C clear and R1 = the address of its cell, or C set.
+	.MACRO	MODE	NUM,CELL,?L
+	CMP	R3,#NUM
+	BNE	L
+	MOV	#CELL,R1		; (the equal compare left C clear)
+	RTS	PC
+L:
+	.ENDM
+
+	.ENABL	LSB
+; ; VPMDF -- find the cell that holds a mode.
+; ; In:  R3 = the mode number, VPPRIV nonzero after CSI ?.
+; ; Out: C clear and R1 = the cell, or C set for a mode not known.
+VPMDF:
+	TST	VPPRIV			; ANSI or DEC private?
+	BNE	10$
+	MODE	4,VPINS			; IRM, insert mode
+	MODE	20.,VPNEWL		; LNM, new line mode
+	BR	90$
+10$:	MODE	1,VPKMOD		; DECCKM, application cursor keys
+	MODE	6,VPORIG		; DECOM, origin mode
+	MODE	7,VPAWM			; DECAWM, autowrap
+	MODE	5,VPSCNM		; DECSCNM, reverse screen
+	MODE	25.,VPTCEM		; DECTCEM, the text cursor
+	MODE	42.,VPNRCM		; DECNRCM, national mode
+	MODE	66.,VPKPAM		; DECNKM, application keypad
+	MODE	45.,VPRWM		; reverse wraparound (xterm)
+90$:	SEC				; not one of ours
+	RTS	PC
+
+; SM and RM (and the ? forms), for every parameter.
+	.ENABL	LSB
+; ; VPSM (set) and VPRM (reset), with a shared body.  An unknown mode is
+; ; ignored.
+VPSM::
+	MOV	#1,R2			; the value to store: 1 set
+	BR	10$
+VPRM::
+	CLR	R2			; ... 0 reset
+10$:	CMP	VPPRIV,#2		; CSI > ... h is not a mode
+	BEQ	90$
+	CLR	R4			; R4 = the parameter's offset
+20$:	MOV	VPNUM(R4),R3
+	MOV	R4,-(SP)
+	MOV	R2,-(SP)
+	JSR	PC,VPSET1
+	MOV	(SP)+,R2
+	MOV	(SP)+,R4
+	ADD	#2,R4
+	MOV	VPIDX,R0
+	ASL	R0
+	CMP	R4,R0
+	BLOS	20$
+90$:	RTS	PC
+
+; One mode: R3 the number, R2 the value.
+	.ENABL	LSB
+VPSET1:
+	JSR	PC,VPMDF		; find the mode's cell
+	BCS	90$
+	MOV	(R1),R5			; the value it had
+	MOV	R2,(R1)
+	CMP	R1,#VPORIG		; DECOM also moves the cursor
+	BNE	20$			; home, inside the margins
+	JMP	VPHOME			; (the handler returns for us)
+20$:	CMP	R1,#VPAWM		; DECAWM off (or on) forgets a
+	BNE	30$
+	CLR	VPWRAP			; wrap still pending
+30$:	CMP	R1,#VPNRCM		; DECNRCM: the sets start over
+	BNE	40$
+	JMP	VPNRCS
+40$:	CMP	R1,#VPSCNM		; DECSCNM: only on a change
+	BNE	90$
+	CMP	R5,R2
+	BEQ	90$
+	JMP	VPSWAP
+90$:	RTS	PC
+
+; DECNRCM: the sets start over, and with the 7-bit set on, G0 is the national
+; set of the keyboard dialect (a table of set numbers: SUDSET, below).
+; In: R2 = the new value.
+	.ENABL	LSB
+VPNRCS:
+	MOV	R2,-(SP)
+	JSR	PC,VPCSET
+	MOV	(SP)+,R2
+	BEQ	90$
+	MOV	DIALCT,R0
+	MOVB	DIALST(R0),VPG
+90$:	RTS	PC
+
+	.PSECT	VTDAT,D,RO
+DIALST:	.BYTE	0,4,11.,12.,5,13.,6,9.,10.,14.,8.,7,15.
+ .EVEN
+	.PSECT	VTCOD,I,RO
+
+; DECRQM: reply CSI [?] Ps ; Pm $ y with Pm 0 not recognised, 1 set, 2 reset.
+	.ENABL	LSB
+; ; In: VPNUM = the mode asked about.
+VPRQM::
+	MOV	VPNUM,R3		; Ps, echoed in the reply
+	CMP	R3,#99.			; too large to be a mode
+	BHI	90$
+	CLR	R4			; Pm: 0, not recognised
+	JSR	PC,VPMDF
+	BCS	10$
+	MOV	#2,R4			; 2, reset, unless the
+	TST	(R1)			; cell is nonzero,
+	BEQ	10$
+	MOV	#1,R4			; then 1, set
+10$:	JMP	VPMREP			; send the reply
+90$:	RTS	PC
+
+; DECSCA (CSI Ps " q): Ps 1 protects the characters written from now on against
+; DECSED and DECSEL; 0 and 2 (and none) end it. VT200 and up.
+	.ENABL	LSB
+VPSCA::
+	CMP	VPINT,#'"		; only with the " intermediate
+	BNE	90$
+	CMP	VPLVL,#2		; no protection at level 1
+	BLO	90$
+	CLR	VPPRT			; default: not protected
+	CMP	VPNUM,#1		; Ps = 1 protects
+	BNE	90$
+	MOV	#VPPBIT,VPPRT		; the cell bit written from now on
+90$:	RTS	PC
+
+; DECSCL: Pl 61, 62 or 63 sets level 1, 2 or 3; Pc 1 keeps 7-bit controls, 0
+; and 2 (and an omitted Pc) select 8-bit. Level 1 is always 7-bit. It ends with
+; a soft reset, as the VT220 manual has it.
+	.ENABL	LSB
+VPSCL::
+	MOV	VPNUM,R1		; Pl
+	SUB	#60.,R1			; 61, 62, 63 -> level 1, 2, 3
+	BLE	90$			; anything else is ignored
+	CMP	R1,#3
+	BHI	90$
+	MOV	R1,VPLVL		; the new conformance level
+	CLR	VPS8			; assume 7-bit controls
+	CMP	R1,#1			; level 1 has nothing else
+	BEQ	20$
+	CMP	VPNUM+2,#1		; Pc = 1 asks for 7-bit
+	BEQ	20$
+	MOV	#1,VPS8			; 0, 2 or omitted: 8-bit
+20$:	BR	VPSOFT			; the soft reset returns for us
+90$:	RTS	PC
+
+; DECSTR soft reset: modes, margins, rendition and saved cursor return to their
+; defaults; the screen, the cursor position and the conformance level stay.
+	.ENABL	LSB
+; ; VPSOFT -- DECSTR.  Out: the states below at their defaults.
+VPSOFT::
+	JSR	PC,VPCSET		; character sets for this level
+	CLR	VPPRT			; DECSCA: not protected
+	CLR	VPKMOD			; DECCKM: normal cursor keys
+	CLR	VPKPAM			; DECKPNM: numeric keypad
+	MOV	#1,VPTCEM		; DECTCEM: cursor shown
+	CLR	VPORIG			; DECOM: absolute addressing
+	CLR	VPINS			; IRM: replace
+	MOV	#1,VPAWM		; DECAWM: wrap
+	CLR	VPTOP			; no scrolling margins
+	CLR	VPBOT			; (0, 0: the whole screen)
+	CLR	VPATTR			; SGR 0
+	CLR	CLCUR			; default colors
+	CLR	VPSATT			; the DECSC save area: no
+	CLR	VPSROW			; attributes, the home
+	CLR	VPSCOL			; position
+	CLR	VPWRAP			; no wrap pending
+	RTS	PC
+
+; The modes DECSTR leaves alone, for RIS.
+	.ENABL	LSB
+VPMRIS::
+	CLR	VPNEWL			; LNM
+	CLR	VPNRCM			; DECNRCM
+	TST	VPSCNM			; DECSCNM
+	BEQ	90$
+	CLR	VPSCNM
+	JMP	VPSWAP
+90$:	RTS	PC
+
+; DECSCNM: exchange the screen's foreground and background: the two pixels,
+; the text GCs (0 to 3, and 6 to 13 once the double-size fonts are open; odd
+; ones are inverse video), the window background, and repaint.  The color GCs
+; get theirs again on next use.
+	.ENABL	LSB
+VPSWAP:
+	MOV	WHITEL,R0
+	MOV	BLACKL,WHITEL
+	MOV	R0,BLACKL
+	MOV	WHITEH,R0
+	MOV	BLACKH,WHITEH
+	MOV	R0,BLACKH
+	CLR	-(SP)			; (SP): the GC index
+10$:	MOV	(SP),R0
+	JSR	PC,GCRES
+	MOV	R0,GPRM
+	MOV	R1,GPRM+2.
+	MOV	#BLACKL,R2		; foreground
+	MOV	#WHITEL,R3		; background
+	BIT	#1,(SP)
+	BEQ	20$
+	MOV	#WHITEL,R2
+	MOV	#BLACKL,R3
+20$:	MOV	(R2)+,GCVAL
+	MOV	(R2),GCVAL+2.
+	MOV	(R3)+,GCVAL+4.
+	MOV	(R3),GCVAL+6.
+	MOV	#12.,GPRM+4.		; the mask: foreground, background
+	CLR	GPRM+6.
+	MOV	#GCVAL,GPRM+8.
+	MOV	#2,GPRM+10.
+	MOV	#OUTBUF,R0
+	MOV	#GPRM,R1
+	CLR	R2
+	CALL	XCHGC
+	CALL	SENDREQ
+	INC	(SP)
+	CMP	(SP),#4
+	BNE	30$
+	TST	DBLMSK
+	BEQ	40$
+	MOV	#6,(SP)
+30$:	CMP	(SP),#14.
+	BLO	10$
+40$:	TST	(SP)+
+	MOV	#-1,CLLC
+	MOV	#-1,CLLC+2
+	MOV	#OUTBUF,R0		; ChangeWindowAttributes
+	MOV	#2,(R0)+		; (opcode, unused)
+	MOV	#4,(R0)+
+	MOV	WINL,(R0)+
+	MOV	WINH,(R0)+
+	MOV	#2,(R0)+		; the background pixel
+	CLR	(R0)+
+	MOV	WHITEL,(R0)+
+	MOV	WHITEH,(R0)+
+	MOV	#61.,(R0)+		; ClearArea, all of the window
+	MOV	#4,(R0)+
+	MOV	WINL,(R0)+
+	MOV	WINH,(R0)+
+	CLR	(R0)+
+	CLR	(R0)+
+	CLR	(R0)+
+	CLR	(R0)+
+	MOV	#OUTBUF,R0
+	MOV	#32.,R1
+	CALL	SENDREQ
+	MOV	#1,DRALL
+	RTS	PC
+
+	.END

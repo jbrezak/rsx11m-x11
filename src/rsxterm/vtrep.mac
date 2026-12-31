@@ -1,0 +1,169 @@
+; vtrep.mac -- replies to the host
+;
+; DSR and DECRQM answers (DA and DECRQSS are in vtkeys.mac). An answer is queued (VPRPTR, VPRLEN)
+; and VPSEND types it in once TTDRV has consumed the write that asked.
+
+	.TITLE	VTREP
+	.SBTTL	RSXTERM VT rep
+	.IDENT	/V0.02/
+	.LIBRARY	/LB:[1,1]BQTMAC/
+	.INCLUDE	/vtdef.mac/
+
+	.PSECT	VTCOD,I,RO
+
+; The DECRQM reply. In: R3 = the mode, R4 = its state 0, 1 or 2.
+	.ENABL	LSB
+; ; VPMREP builds CSI [?] Ps ; Pm $ y in VPRESP.  Uses R1, R2.
+VPMREP::
+	MOV	#VPRESP,R2		; R2 builds the reply
+	MOVB	#VTESC,(R2)+
+	MOVB	#'[,(R2)+
+	TST	VPPRIV			; private mode?
+	BEQ	10$
+	MOVB	#'?,(R2)+
+10$:	MOV	R3,R1			; Ps
+	JSR	PC,VPDEC
+	MOVB	#';,(R2)+		; ;
+	ADD	#'0,R4			; Pm as a digit
+	MOVB	R4,(R2)+
+	MOVB	#'$,(R2)+		; $y
+	MOVB	#'y,(R2)+
+	MOV	#VPRESP,VPRPTR		; queue it
+	SUB	#VPRESP,R2		; length = end - start
+	MOV	R2,VPRLEN
+	RTS	PC
+
+; Queue DSR status or a 1-based cursor report for the TT input path.
+	.ENABL	LSB
+; ; VPSTAT -- DSR.  In: R3 = Ps: 5 asks for the status, 6 for the cursor
+; ; position.  Others are ignored.
+VPSTAT::
+	CMP	R3,#5			; status report?
+	BNE	10$
+	MOV	#VPDSR,VPRPTR		; "no malfunction"
+	MOV	#VPDSL,VPRLEN
+	BR	90$
+10$:	CMP	R3,#6			; cursor position report?
+	BNE	90$
+	MOV	#VPRESP,R2		; CSI row ; column R
+	MOVB	#VTESC,(R2)+
+	MOVB	#'[,(R2)+
+	MOV	VTROW,R1		; the row, from the top margin
+	TST	VPORIG			; in origin mode
+	BEQ	20$
+	JSR	PC,VPMARG
+	SUB	R4,R1
+20$:	INC	R1			; one based
+	JSR	PC,VPDEC
+	MOVB	#';,(R2)+
+	MOV	VTCOL,R1		; the column, one based
+	INC	R1
+	JSR	PC,VPDEC
+	MOVB	#'R,(R2)+
+	MOV	#VPRESP,VPRPTR		; queue it
+	SUB	#VPRESP,R2
+	MOV	R2,VPRLEN
+90$:	RTS	PC
+
+; ; In: R1 = 0 to 99.  Out: R2 past the digits.  Uses R0.
+; Append the one- or two-digit positive value in R1 to (R2)+.
+	.ENABL	LSB
+VPDEC::
+	CLR	R0			; split into tens (R0)
+	DIV	#10.,R0			; and units (R1)
+	TST	R0
+	BEQ	10$			; no leading zero
+	ADD	#'0,R0
+	MOVB	R0,(R2)+
+10$:	ADD	#'0,R1
+	MOVB	R1,(R2)+
+	RTS	PC
+
+; Send the queued answer only after TTDRV has consumed its prompt write.
+; ; VPSEND -- type the queued answer into the terminal, byte by byte (PTKEY),
+; ; and clear the queue.  Uses R1, R3, R4.
+	.ENABL	LSB
+VPSEND::
+	MOV	VPRLEN,R4		; anything queued?
+	BEQ	90$
+	CLR	VPRLEN			; once only
+	MOV	VPRPTR,R3
+	TST	VPS8			; S8C1T: CSI, DCS and a
+	BEQ	10$			; trailing ST go as one byte
+	CMP	R4,#3			; too short to shorten
+	BLO	10$
+	CMPB	(R3),#VTESC
+	BNE	10$
+	CLR	R1			; the byte after ESC
+	BISB	1(R3),R1
+	CMP	R1,#'[			; CSI
+	BEQ	5$
+	CMP	R1,#'P			; DCS
+	BNE	10$
+5$:	ADD	#100,R1			; as one C1 byte
+	ADD	#2,R3			; replacing two
+	SUB	#2,R4
+	JSR	PC,PTKEY
+10$:	CLR	R1
+	BISB	(R3)+,R1		; next byte of the reply
+	TST	VPS8
+	BEQ	20$
+	CMP	R1,#VTESC		; ESC \ at the very end is ST
+	BNE	20$
+	CMP	R4,#2
+	BNE	20$
+	CMPB	(R3),#'\
+	BNE	20$
+	MOV	#234,R1			; the 8-bit ST
+	INC	R3
+	DEC	R4
+20$:	JSR	PC,PTKEY
+	SOB	R4,10$			; until all are sent
+90$:	RTS	PC
+
+; A function key.  Arrows and Return are done here, the rest in VTKEYS.
+; ; VPAROW -- In: R1 = the KEYMAP code (see MAPSYM), 128 to 159 sign-extended.
+; ; Sends CSI A to D, or SS3 A to D under DECCKM, for 1 to 4.
+	.ENABL	LSB
+VPAROW::
+	CMP	R1,#13.
+	BEQ	VPRET
+	CMP	R1,#4
+	BLOS	5$
+	JMP	VPKEY			; a child overlay
+5$:	ADD	#'A-1,R1		; the final byte
+	MOV	R1,-(SP)
+	MOV	#'[,R1			; CSI
+	TST	VPKMOD			; application cursor keys?
+	BEQ	10$
+	MOV	#'O,R1			; then SS3
+10$:	JSR	PC,VPINTR
+	MOV	(SP)+,R1		; and the final byte
+	JMP	PTKEY
+
+; Return: CR, and LF after it in new line mode.
+	.ENABL	LSB
+VPRET::
+	MOV	#13.,R1
+	JSR	PC,PTKEY
+	TST	VPNEWL
+	BEQ	90$
+	MOV	#10.,R1
+	JMP	PTKEY
+90$:	RTS	PC
+
+; Send CSI (R1 = '[) or SS3 (R1 = 'O): ESC and that byte, or the one C1 byte
+; under S8C1T.
+	.ENABL	LSB
+VPINTR::
+	TST	VPS8
+	BEQ	10$
+	ADD	#100,R1
+	JMP	PTKEY
+10$:	MOV	R1,-(SP)
+	MOV	#VTESC,R1
+	JSR	PC,PTKEY
+	MOV	(SP)+,R1
+	JMP	PTKEY
+
+	.END

@@ -1,0 +1,63 @@
+; XKMAP.MAC -- GetKeyboardMapping reply validator.
+; Reentrant, code only. No I/O, no callbacks and no static data: this module is
+; in the supervisor library X11RES. X11KMP, which calls the per-keycode
+; callback, is in XKMPCB (linked into the task).
+;
+; X11KMI: R0=reply buffer (32-byte header followed by the keysyms),
+;         R1=bytes in the buffer, R2=byte order (0 little, nonzero big).
+;   Returns C clear, R0=keycode count, R1=bytes per keycode, R2=the first
+;   keysym. C set if the reply type is not 1, keysyms per keycode is zero, the
+;   length is above 8000 units, or the data extends past the bytes in the
+;   buffer. Clobbers R0-R5.
+
+	.TITLE	XKMAP Keyboard mapping validator
+	.IDENT	/V0.02/
+	.PSECT	XCODE,I,RO
+
+	.ENABL	LSB
+X11KMI::
+	MOV	R1,-(SP)		; bytes in the buffer
+	MOV	R0,-(SP)		; the reply
+	MOV	R2,-(SP)		; byte order
+	CMP	4(SP),#32.
+	BLO	80$
+	MOV	2(SP),R0
+	CMPB	(R0),#1
+	BNE	80$
+	CLR	R3
+	BISB	1(R0),R3
+	BEQ	80$
+	ASL	R3
+	ASL	R3
+	MOV	R3,-(SP)		; bytes per keycode
+	ADD	#4.,R0
+	MOV	2(SP),R1
+	CALL	X11G32
+	TST	R1
+	BNE	70$
+	CMP	R0,#8000.
+	BHI	70$
+	ASL	R0
+	ASL	R0
+	MOV	R0,R2
+	ADD	#32.,R0
+	CMP	R0,6(SP)
+	BHI	70$
+	CLR	R0
+	MOV	R2,R1
+	DIV	(SP),R0			; R0 = the keycode count
+	MOV	(SP)+,R1
+	TST	(SP)+
+	MOV	(SP)+,R2
+	ADD	#32.,R2
+	ADD	#2,SP
+	CLC
+	RTS	PC
+70$:
+	TST	(SP)+
+80$:
+	ADD	#6,SP
+	SEC
+	RTS	PC
+
+	.END

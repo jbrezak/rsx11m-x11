@@ -1,0 +1,16 @@
+XRMD
+
+XRMD displays the live RSX-11M system memory map in an X11 window. The dark
+palette is the default. The theme switch selects the dark or light palette.
+
+1 RUN
+Run XRMD from MCR to open the memory map window. Close the window or stop
+the task to exit.
+
+2 SWITCHES
+
+3 SWITCHES
+/TH=dark or /TH=light selects the display palette. For example:
+RUN XRMD/CMD="XRMD /TH=LIGHT"
+When omitted, XRMD reads xrmd*theme from the X server RESOURCE_MANAGER
+property, then defaults to dark.

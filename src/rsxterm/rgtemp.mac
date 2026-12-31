@@ -1,0 +1,88 @@
+; rgtemp.mac -- ReGIS temporary write controls, and the state reset
+;
+; W( as an option of another command, as in V(W(I(R))), sets write controls
+; that last until the next command letter; in F( ) until the figure is drawn.
+; The permanent settings are saved, RGWMD's block of six words, and the group
+; is parsed as the W command's own, so every W option works here too.
+;
+; State (rtdata.mac): RGTMP set while settings are saved in RGWSV; RGTCM and
+; RGTDP the command and depth to go back to at the group's ')'.
+;
+; These, with REGINI, live in the curve overlay: the core has no room.
+
+	.TITLE	RGTEMP
+	.SBTTL	RSXTERM ReGIS temporary write controls
+	.IDENT	/V0.01/
+	.LIBRARY	/LB:[1,1]BQTMAC/
+	.INCLUDE	/rgdef.mac/
+
+	.PSECT	VTCOD,I,RO
+
+; W( opens inside another command's group: become the W command.
+; In:  RGDEP > 0. Out: R1,R2 changed.
+	.ENABL	LSB
+REGTWB::
+	JSR	PC,REGTWS
+	MOV	RGCMD,RGTCM
+	MOV	RGDEP,RGTDP
+	MOV	#'W,RGCMD
+	CLR	RGDEP			; the '(' to come makes it 1
+	RTS	PC
+
+; Its ')': go back into the command.
+	.ENABL	LSB
+REGTWX::
+	MOV	RGTCM,RGCMD
+	MOV	RGTDP,RGDEP
+	CLR	RGTCM
+	RTS	PC
+
+; Save the write settings, unless they are saved already.
+; Out: R1,R2 changed.
+	.ENABL	LSB
+REGTWS::
+	TST	RGTMP
+	BNE	90$
+	INC	RGTMP
+	MOV	#RGWRT,R1
+	MOV	#RGWSV,R2
+	.REPT	RGNWR
+	MOV	(R1)+,(R2)+
+	.ENDR
+90$:	RTS	PC
+
+; The temporary settings end: put the saved ones back.
+; Out: R1,R2 changed; R0 kept.
+	.ENABL	LSB
+REGTWE::
+	CLR	RGTCM
+	TST	RGTMP
+	BEQ	90$
+	CLR	RGTMP
+	MOV	#RGWSV,R1
+	MOV	#RGWRT,R2
+	.REPT	RGNWR
+	MOV	(R1)+,(R2)+
+	.ENDR
+90$:	RTS	PC
+
+
+; A ReGIS string begins: clear the state, pen 15, the default output map.
+	.ENABL	LSB
+REGINI::
+	MOV	#RGST,R1		; zero RGST up to RGEND
+	MOV	#<RGEND-RGST>/2,R2
+10$:	CLR	(R1)+
+	SOB	R2,10$
+	CLR	RGARF			; draw segments
+	MOV	#-1,RGBG		; no S(I) background
+	MOV	#1,RGMUL		; a pixel vector digit moves 1 pixel
+	MOV	#9.,RGTW		; text size S1, left to right
+	MOV	#20.,RGTH
+	MOV	#9.,RGTSA
+	MOV	#20.,RGTSA+2.
+	MOV	#1,RGPAT		; solid
+	MOV	#15.,RGPEN		; white
+	RTS	PC
+
+	.END

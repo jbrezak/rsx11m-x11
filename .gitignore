@@ -1,0 +1,10 @@
+# Screenshot/XWD captures from manual target verification
+test/xfb/*.png
+test/xfb/*.xwd
+# Window captures from tools/xcapture.py
+test/captures/
+__pycache__/
+
+# Cross-build output (rsx11m-root, mkcross)
+.vscode/rsx11m/targets/
+.vscode/rsx11m/tmp/

@@ -1,0 +1,18 @@
+; selovl.mac -- selection and clipboard disk-overlay module.
+
+	.TITLE	RSXTERM selection overlay
+	.IDENT	/V0.01/
+	.LIBRARY	/SY:[X11]X11.MLB/
+	.MCALL	X11OP$, X11AT$, X11EV$, X11GC$, X11WM$, X11KY$, X11GE$
+	CELSIZ	= 2
+SELMAX	= 480.
+SELNPG	= 20.
+	X11OP$
+	X11AT$
+	X11EV$
+	X11GC$
+	X11WM$
+	X11KY$
+	X11GE$
+	.INCLUDE	/rtsel.mac/
+	.END

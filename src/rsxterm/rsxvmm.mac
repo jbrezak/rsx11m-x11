@@ -1,0 +1,274 @@
+; RSXVMM.MAC -- PR:5 VMLIB probe with the PTYCOM common mapped.
+;
+; Requires PTYCOM to be installed and PTYINI to have brought it online.
+; Read the common before and after VMLIB allocation to detect a mapping
+; collision.  This is a task-state probe; it does not enter SWSTK.
+
+        .TITLE  RSXVMM VMLIB/PTYCOM probe
+        .IDENT  /V0.01/
+        .ENABL  LC
+        .LIBRARY /LB:[1,1]BQTMAC/
+        .MCALL   ALUN$S, DIR$, EXIT$S, FSRSZ$, .MSG
+        .MCALL   CRRG$, CRAW$, RDBBK$, WDBBK$
+        .INCLUDE /VMEMDEF.MAC/
+        .INCLUDE /PTYDEF.MAC/
+
+VMLUN   == 4.
+E$R4    == 4
+E$R73   == 73.
+E$R76   == 76.
+S$V2    == -76
+VMWBYT  == 20000
+VMWBLK  == VMWBYT/100
+
+        FSRSZ$  1.
+
+        .PSECT  RVDATA,D,RW
+$FRHD:: .BLKW   2
+$FRSIZ:: .BLKW   1
+RVPHAS: .WORD   0
+RVRSN:  .WORD   0
+RVERR:  .WORD   0
+RVESP:  .WORD   0
+RVLIVE: .WORD   0
+RVCOUNT:.WORD   0
+RVLORG: .WORD   0
+RVCORG: .WORD   0
+RVHAND: .BLKW   3
+RVSTAT: .BLKB   VMS.SIZ
+VMRDB:  RDBBK$ VMWBLK,,,<RS.ATT!RS.WRT!RS.RED>
+VMWDB:  WDBBK$ 7,VMWBLK,,,,<WS.UDS!WS.64B!WS.MAP!WS.WRT>
+VMCRR:  CRRG$   VMRDB
+VMCRW:  CRAW$   VMWDB
+        .EVEN
+
+        .PSECT  VMWIN,D,RW,GBL,OVR,REL
+VMTEST:: .BLKW  1
+
+        .PSECT  RVCODE,I,RO
+
+; Initialize VMLIB, verify PTYCOM, and exercise handles while common is
+; mapped by the same PR:5 RESCOM configuration as RSXTERM.
+        .ENABL  LSB
+RVSTART::
+        ALUN$S  #TILUN,#"TI,#0
+        BCC     10$
+        EXIT$S
+10$:    ALUN$S  #VMLUN,#"SY,#0
+        BCC     20$
+        EXIT$S
+20$:    MOV     SP,RVESP
+        MOV     #1,RVPHAS
+        CALL    RVCHECK
+        BCC     30$
+        JMP     RVFAIL
+30$:    MOV     RVLIVE,RVLORG
+        MOV     RVCOUNT,RVCORG
+        MOV     #$FRHD,R0
+        CALL    $INIDM
+        MOV     R2,$FRSIZ
+        CALL    VINIT
+        BCC     40$
+        JMP     RVFAIL
+40$:
+        MOV     #2,RVPHAS
+        CALL    RVMAP
+        BCC     45$
+        JMP     RVFAIL
+45$:
+
+; Allocate three 128-byte-class extents to force repeated VMLIB activity.
+        MOV     #3,RVPHAS
+        MOV     #VM.U128,R1
+        CALL    VALLOC
+        BCC     50$
+        JMP     RVFAIL
+50$:
+        MOV     R1,RVHAND
+        MOV     #VM.U128,R1
+        CALL    VALLOC
+        BCC     60$
+        JMP     RVFAIL
+60$:
+        MOV     R1,RVHAND+2
+        MOV     #VM.U128,R1
+        CALL    VALLOC
+        BCC     70$
+        JMP     RVFAIL
+70$:
+        MOV     R1,RVHAND+4
+
+; Lock, write, unlock, then relock and verify every returned extent.
+        MOV     #3,RVPHAS
+        MOV     RVHAND,R1
+        MOV     #1,R0
+        CALL    VLOCK
+        BCC     80$
+        JMP     RVFAIL
+80$:
+        MOV     #012345,(R0)
+        MOV     RVHAND,R1
+        CALL    VUNLOCK
+        BCC     90$
+        JMP     RVFAIL
+90$:
+        MOV     RVHAND,R1
+        CLR     R0
+        CALL    VLOCK
+        BCC     100$
+        JMP     RVFAIL
+100$:
+        CMP     (R0),#012345
+        BEQ     110$
+        JMP     RVFAIL
+110$:
+        MOV     RVHAND,R1
+        CALL    VUNLOCK
+        BCC     120$
+        JMP     RVFAIL
+120$:
+
+; Free all extents, allocate again, and verify zero-filled reuse.
+        MOV     #4,RVPHAS
+        MOV     RVHAND,R1
+        CALL    VFREE
+        BCC     130$
+        JMP     RVFAIL
+130$:
+        MOV     RVHAND+2,R1
+        CALL    VFREE
+        BCC     140$
+        JMP     RVFAIL
+140$:
+        MOV     RVHAND+4,R1
+        CALL    VFREE
+        BCC     150$
+        JMP     RVFAIL
+150$:
+        MOV     #VM.U128,R1
+        CALL    VALLOC
+        BCC     160$
+        JMP     RVFAIL
+160$:
+        MOV     R1,RVHAND
+        CLR     R0
+        MOV     RVHAND,R1
+        CALL    VLOCK
+        BCC     170$
+        JMP     RVFAIL
+170$:
+        TST     (R0)
+        BEQ     180$
+        JMP     RVFAIL
+180$:
+        MOV     RVHAND,R1
+        CALL    VUNLOCK
+        BCC     190$
+        JMP     RVFAIL
+190$:
+        MOV     RVHAND,R1
+        CALL    VFREE
+        BCC     200$
+        JMP     RVFAIL
+200$:
+
+        MOV     #5,RVPHAS
+        CALL    RVCHECK
+        BCC     210$
+        JMP     RVFAIL
+210$:
+        CMP     RVLIVE,RVLORG
+        BEQ     220$
+        JMP     RVFAIL
+220$:
+        CMP     RVCOUNT,RVCORG
+        BEQ     230$
+        JMP     RVFAIL
+230$:
+        MOV     #RVSTAT,R0
+        CALL    VMSTAT
+        BCC     240$
+        JMP     RVFAIL
+240$:
+        TST     RVSTAT+VMS.LIV
+        BEQ     250$
+        JMP     RVFAIL
+250$:
+        .MSG    <"RSXVMM: PASS PT units=%D">,<RVCOUNT>
+        JMP     RVEXIT
+
+; Validate the mapped resident common without modifying its pool state.
+        .ENABL  LSB
+RVMAP:
+        DIR$    #VMCRR
+        BCC     10$
+        MOV     #1,R0
+        SEC
+        RETURN
+10$:    MOV     VMRDB+R.GID,VMWDB+W.NRID
+        DIR$    #VMCRW
+        BCC     20$
+        MOV     #2,R0
+        SEC
+        RETURN
+20$:    BIT     #WS.UDS,VMWDB+W.NSTS
+        BNE     30$
+        MOV     #3,R0
+        SEC
+        RETURN
+30$:    CMP     VMWDB+W.NBAS,#VMTEST
+        BEQ     40$
+        MOV     #4,R0
+        SEC
+        RETURN
+40$:    CMP     VMWDB+W.NLEN,#VMWBLK
+        BEQ     50$
+        MOV     #5,R0
+        SEC
+        RETURN
+50$:    MOV     #012345,VMTEST
+        CMP     VMTEST,#012345
+        BEQ     60$
+        MOV     #6,R0
+        SEC
+        RETURN
+60$:    CLR     R0
+        CLC
+        RETURN
+
+; Validate the mapped resident common without modifying its pool state.
+        .ENABL  LSB
+RVCHECK:
+        CMP     PTABI,#PTVERS
+        BNE     80$
+        TST     PTLIVE
+        BEQ     80$
+        MOV     PTCNT,R0
+        BEQ     80$
+        CMP     R0,#PTMAX
+        BHI     80$
+        MOV     R0,RVCOUNT
+        MOV     PTLIVE,RVLIVE
+        CLC
+        RETURN
+80$:    MOV     #1,R0
+        SEC
+        RETURN
+
+; VMLIB fatal errors abandon their call chain; restore startup stack first.
+        .ENABL  LSB
+$ERMSG::
+        MOV     R1,RVRSN
+        MOV     RVESP,SP
+        .MSG    <"RSXVMM: VMLIB fatal reason=%P">,<RVRSN>
+        EXIT$S
+
+; Report the phase for ordinary probe failures, then terminate cleanly.
+        .ENABL  LSB
+RVFAIL:
+        MOV     R0,RVERR
+        .MSG    <"RSXVMM: FAIL phase=%D status=%P">,<RVPHAS,RVERR>
+RVEXIT:
+        EXIT$S
+
+        .END    RVSTART

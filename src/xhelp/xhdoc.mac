@@ -1,0 +1,808 @@
+; XHDOC.MAC -- XHELP's document: the text of a topic, read from the help file
+; line by line as the viewer needs it, instead of being copied into a buffer.
+;
+; A document is a short list of segments (at most DSMAX):
+;   a file segment: help file FID, from position S to position E (E high word
+;     -1: to the end of the file), with the rules of a topic's text: FL bit 0
+;     the first record is the heading (not text), bit 1 a directive (@ # =) as
+;     the first text line is not text;
+;   a RAM segment: records already built in RBUF (the contents page).
+; Its records are the file's lines with the tabs expanded, trailing blanks
+; cut, in the same variable-length form the buffer had: a count word, the
+; text, a pad byte to an even length. XFVTXT reads it as a file of 512 byte
+; blocks, TXGET = DGET, which builds a block when it is asked for it from the
+; segments. DPREP reads the whole document once, to know its size and to keep
+; a checkpoint (a cursor: segment, file position, flags, offset in the
+; document) every STRIDE blocks, so that a block is built from the nearest
+; checkpoint before it, however the view moves. When the table is full every
+; second checkpoint is dropped and STRIDE doubles.
+;
+; The reader uses XFVTXT's TXREC for the records of the file, and DGET is
+; called by XFVTXT in the middle of a TXREC of the view, so the variables of
+; XFVTXT that a record read changes are saved and put back around each read
+; (PSAVE, PREST). The file is the shared FILFDB: DOPEN opens it only if it is
+; not the one open (a scan of the headings may have opened another).
+;
+;   DCLR   Empty the document.
+;   DADDF  R0 = file id, R1 = start (3 words), R2 = end, R3 = FL. C set if full.
+;   DADDR  Add the RAM segment: RBUF, RBSZ bytes. C set if full.
+;   DADDS  Add a RAM segment of part of RBUF: R1 = start, R2 = end (offsets).
+;   DADDV  Add the hits segment: R1 = how many search hits (records 1 up of the
+;          XHVM hit store, read with XRRD), each a line "blank, then the hit".
+;   DPREP  Read the document through once. DSZH:DSZL = its size, DMAXL the
+;          longest record. C set if the first file cannot be read.
+;   DCINI  R4 = a cursor (DCURSZ bytes) -> the start of the document.
+;   DNXT   R4 = a cursor -> the next record in DRBUF, R2 = its length (the cursor
+;          moves on). C set at the end of the document. Clobbers R0-R3, R5.
+;   DGET   XFVTXT's block routine: R2:R3 = block -> R0 = its address.
+;   DREC   R2 = length of the record in DRBUF -> RECB holds it in buffer form.
+
+	.TITLE	XHDOC XHELP document reader
+	.IDENT	/V0.01/
+	.ENABL	GBL
+	.MCALL	FDOF$L
+	FDOF$L
+
+DSMAX	= 4.		; segments of a document
+DSEGSZ	= 16.		; bytes of a segment: FID, S (3), E (3), FL
+DS.FID	= 0.
+DS.S	= 2.
+DS.E	= 8.
+DS.FL	= 14.
+DCURSZ	= 16.		; bytes of a cursor
+DC.SEG	= 0.		; segment
+DC.POS	= 2.		; position (3 words; a RAM segment: the offset in the low)
+DC.FL	= 8.		; FL, as it is now
+DC.VH	= 10.		; where the next record starts in the document
+DC.VL	= 12.
+CPMAX	= 64.		; checkpoints
+DCOLS	= 136.		; the widest record read (LINEL - 4 in XHELP)
+NPSV	= 26.		; words of XFVTXT state saved around a record read
+
+	.PSECT	XDDATA,D,RW
+DSEGT:	.BLKB	DSMAX*DSEGSZ
+DSEGN:	.WORD	0
+DSZH::	.WORD	0		; the size of the document, bytes
+DSZL::	.WORD	0
+DMAXL::	.WORD	0		; the longest record
+DERR:	.WORD	0		; the first segment's file would not open
+DLOGS:	.WORD	0		; STRIDE = 1 shifted left by this
+CPN:	.WORD	0		; checkpoints held
+DBLK:	.WORD	0,0		; the blocks in DBUF, 0 none
+DLAST:	.WORD	0		; the one returned last (0 or 1)
+DBP:	.WORD	0		; the buffer being built
+DRC:	.WORD	0
+DRLEN:	.WORD	0
+DVH:	.WORD	0		; DGET: record start, document offset
+DVL:	.WORD	0
+DTH:	.WORD	0		; DGET: first byte of the block asked for
+DTL:	.WORD	0
+DDH:	.WORD	0		; DGET: record start less the block start
+DDL:	.WORD	0
+DNB:	.WORD	0		; blocks of the document
+DCUR:	.BLKB	DCURSZ		; DPREP's cursor
+GCUR:	.BLKB	DCURSZ		; DGET's
+TCUR:	.BLKB	DCURSZ		; the record being read, as it started
+LCUR::	.BLKB	DCURSZ		; the link scan's
+CPT:	.BLKB	CPMAX*DCURSZ
+PSV:	.BLKW	NPSV
+DRBUF::	.BLKB	DCOLS+4
+HITREC:	.BLKB	80.		; a hit read from the store (XHVM's XRRS)
+RECB::	.BLKB	DCOLS+8.
+DBUF:	.BLKB	1024.		; two blocks: a view across a boundary
+
+; The XFVTXT variables a record read changes.
+PTAB:	.WORD	TXGET,TXRTYP,TXRATT,TXRSIZ,TXEOFH,TXEOFL,TXFFBY,TXHSCR
+	.WORD	TXCOLS,TXLBUF,TXPOS,TXPOS+2,TXPOS+4,TXWID,TXERR,TXBADC
+	.WORD	TXCHRC,TXNULC,CADR,CBLK,CBLK+2,LEN,PAD,SKIP
+	.WORD	0,0
+
+	.PSECT	XCODE,I,RO
+
+; Save and restore the XFVTXT state in PSV. Clobbers R0, R1; the carry is kept
+; by PREST not at all (callers keep it in DRC).
+	.ENABL	LSB
+PSAVE:
+	MOV	#PTAB,R0
+	MOV	#PSV,R1
+	MOV	#NPSV-2,-(SP)
+10$:
+	MOV	@(R0)+,(R1)+
+	DEC	(SP)
+	BNE	10$
+	TST	(SP)+
+	RTS	PC
+
+	.ENABL	LSB
+PREST:
+	MOV	#PTAB,R0
+	MOV	#PSV,R1
+	MOV	#NPSV-2,-(SP)
+10$:
+	MOV	(R1)+,@(R0)+
+	DEC	(SP)
+	BNE	10$
+	TST	(SP)+
+	RTS	PC
+
+; Empty the document.
+	.ENABL	LSB
+DCLR::
+	CLR	DSEGN
+	CLR	DSZH
+	CLR	DSZL
+	CLR	DMAXL
+	CLR	DERR
+	CLR	DLOGS
+	CLR	CPN
+	CLR	DBLK
+	CLR	DBLK+2
+	RTS	PC
+
+; R0 = file id, R1 = start, R2 = end, R3 = FL. C set if the list is full.
+	.ENABL	LSB
+DADDF::
+	MOV	DSEGN,R5
+	CMP	R5,#DSMAX
+	BHIS	80$
+	MOV	R0,-(SP)
+	MOV	R5,R0
+	ASL	R0
+	ASL	R0
+	ASL	R0
+	ASL	R0
+	ADD	#DSEGT,R0		; the segment
+	MOV	(SP)+,(R0)+		; DS.FID
+	MOV	(R1)+,(R0)+		; DS.S
+	MOV	(R1)+,(R0)+
+	MOV	(R1)+,(R0)+
+	MOV	(R2)+,(R0)+		; DS.E
+	MOV	(R2)+,(R0)+
+	MOV	(R2)+,(R0)+
+	MOV	R3,(R0)+		; DS.FL
+	INC	DSEGN
+	CLC
+	RTS	PC
+80$:
+	SEC
+	RTS	PC
+
+; Add the RAM segment (RBUF, RBSZ bytes).
+	.ENABL	LSB
+DADDR::
+	MOV	DSEGN,R5
+	CMP	R5,#DSMAX
+	BHIS	80$
+	MOV	R5,R0
+	ASL	R0
+	ASL	R0
+	ASL	R0
+	ASL	R0
+	ADD	#DSEGT,R0
+	MOV	#-1,(R0)+		; FID: not a file
+	CLR	(R0)+			; S: offset 0
+	CLR	(R0)+
+	CLR	(R0)+
+	CLR	(R0)+			; E: RBSZ
+	MOV	RBSZ,(R0)+
+	CLR	(R0)+
+	CLR	(R0)+			; FL
+	INC	DSEGN
+	CLC
+	RTS	PC
+80$:
+	SEC
+	RTS	PC
+
+; Add the RAM segment of RBUF from offset R1 to offset R2. C set if full.
+	.ENABL	LSB
+DADDS::
+	MOV	DSEGN,R5
+	CMP	R5,#DSMAX
+	BHIS	80$
+	MOV	R5,R0
+	ASL	R0
+	ASL	R0
+	ASL	R0
+	ASL	R0
+	ADD	#DSEGT,R0
+	MOV	#-1,(R0)+		; FID: not a file
+	CLR	(R0)+			; S
+	MOV	R1,(R0)+
+	CLR	(R0)+
+	CLR	(R0)+			; E
+	MOV	R2,(R0)+
+	CLR	(R0)+
+	CLR	(R0)+			; FL
+	INC	DSEGN
+	CLC
+	RTS	PC
+80$:
+	SEC
+	RTS	PC
+
+; Add the hits segment: R1 = the number of hits. C set if full.
+	.ENABL	LSB
+DADDV::
+	MOV	DSEGN,R5
+	CMP	R5,#DSMAX
+	BHIS	80$
+	MOV	R5,R0
+	ASL	R0
+	ASL	R0
+	ASL	R0
+	ASL	R0
+	ADD	#DSEGT,R0
+	MOV	#-2,(R0)+		; FID: the hit store
+	CLR	(R0)+			; S: hit 0
+	CLR	(R0)+
+	CLR	(R0)+
+	CLR	(R0)+			; E: R1 hits
+	MOV	R1,(R0)+
+	CLR	(R0)+
+	CLR	(R0)+			; FL
+	INC	DSEGN
+	CLC
+	RTS	PC
+80$:
+	SEC
+	RTS	PC
+
+; R4 = a cursor: segment 0, its start, the flags, offset 0.
+	.ENABL	LSB
+DCINI::
+	CLR	DC.SEG(R4)
+	CLR	DC.VH(R4)
+	CLR	DC.VL(R4)
+	CLR	R0
+	BR	DCSEG
+
+; Cursor R4 at the start of segment R0.
+	.ENABL	LSB
+DCSEG:
+	MOV	R0,DC.SEG(R4)
+	CMP	R0,DSEGN
+	BHIS	90$
+	ASL	R0
+	ASL	R0
+	ASL	R0
+	ASL	R0
+	ADD	#DSEGT+DS.S,R0
+	MOV	(R0)+,DC.POS(R4)
+	MOV	(R0)+,DC.POS+2(R4)
+	MOV	(R0)+,DC.POS+4(R4)
+	ADD	#DS.FL-DS.S-6,R0
+	MOV	(R0),DC.FL(R4)
+90$:
+	RTS	PC
+
+; Compare the positions at R0 and R1 as CMP does (unsigned, high word first).
+	.ENABL	LSB
+DPCMP:
+	CMP	(R0)+,(R1)+
+	BNE	90$
+	CMP	(R0)+,(R1)+
+	BNE	90$
+	CMP	(R0),(R1)
+90$:
+	RTS	PC
+
+; Open the help file with id R0 on FILFDB unless it is the one open, and set
+; XFVTXT up to read it by records. C set if it cannot be.
+	.ENABL	LSB
+DOPEN:
+	JSR	PC,FNAD
+	MOV	R0,-(SP)
+	MOV	#CURNM,R1
+	MOV	#10.,R2
+10$:
+	CMPB	(R0)+,(R1)+
+	BNE	20$
+	SOB	R2,10$
+	TST	ISOPN
+	BNE	30$
+20$:
+	MOV	(SP),R0
+	JSR	PC,HOPENQ
+	BCS	80$
+30$:
+	TST	(SP)+
+	MOV	#TGET,TXGET
+	MOVB	FILFDB+F.RTYP,R0
+	BIC	#^C17,R0
+	MOV	R0,TXRTYP
+	MOVB	FILFDB+F.RATT,R0
+	BIC	#^C377,R0
+	MOV	R0,TXRATT
+	MOV	FILFDB+F.RSIZ,TXRSIZ
+	MOV	EOFH,TXEOFH
+	MOV	EOFL,TXEOFL
+	MOV	FFBY,TXFFBY
+	MOV	#DRBUF,TXLBUF
+	MOV	#DCOLS,TXCOLS
+	CLR	TXHSCR
+	CLC
+	RTS	PC
+80$:
+	TST	(SP)+
+	SEC
+	RTS	PC
+
+; R4 = a cursor -> the next record of the document: DRBUF, R2 = its length.
+; C set at the end. R4 is kept.
+	.ENABL	LSB
+DNXT::
+10$:
+	MOV	DC.SEG(R4),R0
+	CMP	R0,DSEGN
+	BLO	12$
+	JMP	80$
+12$:
+	ASL	R0
+	ASL	R0
+	ASL	R0
+	ASL	R0
+	ADD	#DSEGT,R0
+	MOV	R0,R5			; the segment
+	TST	(R5)			; a RAM segment?
+	BPL	14$
+	CMP	(R5),#-2		; or the hit store?
+	BNE	13$
+	JMP	110$
+13$:
+	JMP	100$
+14$:
+	CMP	DS.E(R5),#-1		; to the end of the file: no test
+	BEQ	20$
+	MOV	R4,R0
+	ADD	#DC.POS,R0
+	MOV	R5,R1
+	ADD	#DS.E,R1
+	JSR	PC,DPCMP
+	BLO	20$
+	JMP	70$			; at the end of the segment
+20$:
+	MOV	R4,-(SP)
+	MOV	R5,-(SP)
+	JSR	PC,PSAVE		; DOPEN sets the parser up for the file
+	CLR	CADR			; the viewer's cached block is not the file's
+	MOV	(SP),R5
+	MOV	(R5),R0
+	JSR	PC,DOPEN
+	MOV	(SP)+,R5
+	MOV	(SP)+,R4		; (MOV keeps the carry)
+	BCC	25$
+	JSR	PC,PREST
+	TST	DC.SEG(R4)
+	BNE	22$
+	INC	DERR
+22$:
+	JMP	80$
+25$:
+	MOV	#DRBUF,TXLBUF
+	MOV	DC.POS(R4),TXPOS
+	MOV	DC.POS+2(R4),TXPOS+2
+	MOV	DC.POS+4(R4),TXPOS+4
+	MOV	#DRBUF,R0		; blank: TXREC writes the columns it fills
+	MOV	#DCOLS,R1
+26$:
+	MOVB	#40,(R0)+
+	SOB	R1,26$
+	MOV	R4,-(SP)		; TXREC clobbers R0-R5
+	CALL	TXREC
+	MOV	(SP)+,R4		; (MOV keeps the carry)
+	BCS	30$
+	MOV	TXWID,R2		; the width, as far as the buffer goes
+	CMP	R2,#DCOLS
+	BLOS	27$
+	MOV	#DCOLS,R2
+27$:
+	MOV	R2,DRLEN
+	MOV	TXPOS,DC.POS(R4)
+	MOV	TXPOS+2,DC.POS+2(R4)
+	MOV	TXPOS+4,DC.POS+4(R4)
+	CLR	DRC
+	BR	32$
+30$:
+	MOV	#1,DRC
+32$:
+	JSR	PC,PREST
+	TST	DRC
+	BEQ	35$
+	JMP	70$			; the file ends: the next segment
+35$:
+	MOV	DRLEN,R2
+	BIT	#1,DC.FL(R4)		; the heading is not text
+	BEQ	40$
+	BIC	#1,DC.FL(R4)
+	JMP	10$
+40$:
+	MOV	#DRBUF,R1		; trailing blanks are not text
+	ADD	R2,R1
+42$:
+	TST	R2
+	BEQ	45$
+	CMPB	-(R1),#40
+	BNE	43$
+	DEC	R2
+	BR	42$
+43$:
+	INC	R1
+45$:
+	BIT	#2,DC.FL(R4)		; a directive as the first text line
+	BEQ	60$
+	TST	R2
+	BEQ	60$			; a blank line: the directive may follow
+	BIC	#2,DC.FL(R4)
+	MOV	#DRBUF,R1
+46$:
+	CMPB	(R1),#40
+	BNE	47$
+	INC	R1
+	BR	46$
+47$:
+	MOVB	(R1),R0
+	CMPB	R0,#'@
+	BNE	48$
+	JMP	10$
+48$:
+	CMPB	R0,#'#
+	BNE	49$
+	JMP	10$
+49$:
+	CMPB	R0,#'=
+	BNE	60$
+	JMP	10$
+60$:
+	MOV	R2,R0			; the record is 2 + length + pad bytes
+	INC	R0
+	BIC	#1,R0
+	ADD	#2,R0
+	ADD	R0,DC.VL(R4)
+	ADC	DC.VH(R4)
+	CLC
+	RTS	PC
+70$:
+	MOV	DC.SEG(R4),R0		; the next segment
+	INC	R0
+	JSR	PC,DCSEG
+	JMP	10$
+80$:
+	SEC
+	RTS	PC
+100$:					; a RAM segment: the records of RBUF
+	MOV	DC.POS+2(R4),R0
+	CMP	R0,DS.E+2(R5)
+	BHIS	70$
+	ADD	#RBUF,R0
+	MOV	(R0)+,R2
+	MOV	R0,R1
+	MOV	#DRBUF,R0
+	MOV	R2,R3
+	BEQ	105$
+102$:
+	MOVB	(R1)+,(R0)+
+	SOB	R3,102$
+105$:
+	MOV	R2,R0
+	INC	R0
+	BIC	#1,R0
+	ADD	#2,R0
+	ADD	R0,DC.POS+2(R4)
+	ADD	R0,DC.VL(R4)
+	ADC	DC.VH(R4)
+	CLC
+	RTS	PC
+
+110$:					; the hit store: record DC.POS+2 + 1
+	MOV	DC.POS+2(R4),R0
+	CMP	R0,DS.E+2(R5)
+	BLO	112$
+	JMP	70$
+112$:
+	INC	R0
+	MOV	R4,-(SP)
+	MOV	R5,-(SP)
+	MOV	#HITREC,R1
+	CALL	XRRD
+	MOV	(SP)+,R5
+	MOV	(SP)+,R4		; (MOV keeps the carry)
+	BCC	114$
+	JMP	70$			; unreadable: the segment ends here
+114$:
+	MOV	#DRBUF,R0
+	MOVB	#40,(R0)+		; the blank column of every line
+	MOV	HITREC,R3
+	BEQ	118$
+	MOV	#HITREC+2,R1
+116$:
+	MOVB	(R1)+,(R0)+
+	SOB	R3,116$
+118$:
+	MOV	HITREC,R2
+	INC	R2
+	INC	DC.POS+2(R4)
+	MOV	R2,R0
+	INC	R0
+	BIC	#1,R0
+	ADD	#2,R0
+	ADD	R0,DC.VL(R4)
+	ADC	DC.VH(R4)
+	CLC
+	RTS	PC
+
+; DRBUF, R2 = its length -> RECB as a record of the document (count, text, pad).
+	.ENABL	LSB
+DREC::
+	MOV	#RECB,R0
+	MOV	R2,(R0)+
+	MOV	#DRBUF,R1
+	MOV	R2,R3
+	BEQ	20$
+10$:
+	MOVB	(R1)+,(R0)+
+	SOB	R3,10$
+20$:
+	BIT	#1,R2
+	BEQ	90$
+	CLRB	(R0)
+90$:
+	RTS	PC
+
+; Read the document once: its size, its longest record, the checkpoints.
+; C set if the first file cannot be read.
+	.ENABL	LSB
+DPREP::
+	CLR	DSZH
+	CLR	DSZL
+	CLR	DMAXL
+	CLR	DERR
+	CLR	DLOGS
+	CLR	CPN
+	CLR	DBLK
+	CLR	DBLK+2
+	MOV	#DCUR,R4
+	JSR	PC,DCINI
+10$:
+	MOV	#DCUR,R0		; the cursor as the record starts
+	MOV	#TCUR,R1
+	MOV	#DCURSZ/2,R2
+12$:
+	MOV	(R0)+,(R1)+
+	SOB	R2,12$
+	MOV	#DCUR,R4
+	JSR	PC,DNXT
+	BCS	80$
+	CMP	R2,DMAXL
+	BLOS	14$
+	MOV	R2,DMAXL
+14$:
+	INC	R2			; its size in the document
+	BIC	#1,R2
+	ADD	#2,R2
+	MOV	R2,-(SP)
+	MOV	TCUR+DC.VH,R0		; the last block it reaches (from 0)
+	MOV	TCUR+DC.VL,R1
+	ADD	R2,R1
+	ADC	R0
+	SUB	#1,R1
+	SBC	R0
+	ASHC	#-9.,R0			; R1 = the block (the document is under
+	MOV	R1,-(SP)		; 32 MB)
+20$:
+	MOV	CPN,R0			; the next block with a checkpoint
+	MOV	DLOGS,R3
+	BEQ	22$
+21$:
+	ASL	R0
+	SOB	R3,21$
+22$:
+	CMP	R0,(SP)
+	BHI	70$			; the record ends before it
+	CMP	CPN,#CPMAX
+	BLO	30$
+	JSR	PC,DTHIN		; full: keep every second one
+	BR	20$
+30$:
+	MOV	CPN,R0
+	ASL	R0
+	ASL	R0
+	ASL	R0
+	ASL	R0
+	ADD	#CPT,R0
+	MOV	#TCUR,R1
+	MOV	#DCURSZ/2,R2
+32$:
+	MOV	(R1)+,(R0)+
+	SOB	R2,32$
+	INC	CPN
+	BR	20$
+70$:
+	TST	(SP)+
+	TST	(SP)+
+	BR	10$
+80$:
+	MOV	DCUR+DC.VH,DSZH
+	MOV	DCUR+DC.VL,DSZL
+	MOV	DSZH,R0
+	BIS	DSZL,R0
+	BNE	85$
+	TST	DERR
+	BEQ	85$
+	SEC
+	RTS	PC
+85$:
+	CLC
+	RTS	PC
+
+; The table is full: keep checkpoints 0, 2, 4 ... and double the stride.
+	.ENABL	LSB
+DTHIN:
+	MOV	#CPT,R0
+	MOV	#CPT,R1
+	MOV	#CPMAX/2,R2
+10$:
+	MOV	R2,-(SP)
+	MOV	#DCURSZ/2,R2
+12$:
+	MOV	(R1)+,(R0)+
+	SOB	R2,12$
+	ADD	#DCURSZ,R1		; skip the next one
+	MOV	(SP)+,R2
+	SOB	R2,10$
+	MOV	#CPMAX/2,CPN
+	INC	DLOGS
+	RTS	PC
+
+; XFVTXT's block routine: R2:R3 = block (from 1) -> R0 = its address in DBUF.
+; C set if there is no such block. Builds it from the nearest checkpoint.
+	.ENABL	LSB
+DGET::
+	TST	R2
+	BEQ	2$
+	JMP	92$
+2$:
+	CMP	R3,DBLK			; a block built before
+	BNE	1$
+	CLR	DLAST
+	MOV	#DBUF,R0
+	CLC
+	RTS	PC
+1$:
+	CMP	R3,DBLK+2
+	BNE	3$
+	MOV	#1,DLAST
+	MOV	#DBUF+512.,R0
+	CLC
+	RTS	PC
+3$:
+	TST	R3
+	BNE	4$
+	JMP	92$
+4$:
+	MOV	R3,-(SP)
+	DEC	(SP)			; the block, from 0
+	MOV	DSZH,R0			; the blocks of the document:
+	MOV	DSZL,R1			; (size + 511) / 512
+	ADD	#511.,R1
+	ADC	R0
+	ASHC	#-9.,R0
+	MOV	R1,DNB
+	CMP	(SP),DNB
+	BLO	5$
+	TST	(SP)+
+	JMP	92$
+5$:
+	MOV	(SP),R0			; its checkpoint: block / STRIDE
+	MOV	DLOGS,R1
+	BEQ	6$
+7$:
+	CLC
+	ROR	R0
+	SOB	R1,7$
+6$:
+	ASL	R0
+	ASL	R0
+	ASL	R0
+	ASL	R0
+	ADD	#CPT,R0
+	MOV	#GCUR,R1
+	MOV	#DCURSZ/2,R2
+8$:
+	MOV	(R0)+,(R1)+
+	SOB	R2,8$
+	MOV	(SP),R0			; the first byte: block * 512
+	MOV	R0,R1
+	CLR	DTH
+	MOV	#9.,R2
+9$:
+	ASL	R1
+	ROL	DTH
+	SOB	R2,9$
+	MOV	R1,DTL
+	MOV	#DBUF,R0			; into the buffer not returned last
+	TST	DLAST
+	BNE	13$
+	ADD	#512.,R0
+13$:
+	MOV	R0,DBP
+	MOV	#256.,R1
+11$:
+	CLR	(R0)+
+	SOB	R1,11$
+10$:
+	MOV	GCUR+DC.VH,DVH		; the record about to be read
+	MOV	GCUR+DC.VL,DVL
+	MOV	DVH,R0			; less the block's first byte
+	MOV	DVL,R1
+	SUB	DTL,R1
+	SBC	R0
+	SUB	DTH,R0
+	MOV	R0,DDH
+	MOV	R1,DDL
+	TST	R0
+	BMI	12$
+	BNE	70$			; 64 K or more ahead: the block is built
+	CMP	R1,#512.
+	BHIS	70$			; this record starts after the block
+12$:
+	MOV	#GCUR,R4
+	JSR	PC,DNXT
+	BCS	70$			; the document ends
+	JSR	PC,DREC
+	MOV	R2,R3
+	INC	R3
+	BIC	#1,R3
+	ADD	#2,R3			; its size in the document
+	MOV	DDH,R0
+	BEQ	20$			; starts in the block, DDL from its first byte
+	CMP	R0,#-1
+	BNE	10$			; ended before the block started
+	MOV	DDL,R1			; starts before it: R1 bytes before
+	BEQ	10$
+	NEG	R1			; (high word -1: 65536 - DDL)
+	CMP	R1,R3
+	BHIS	10$			; ended before the block
+	MOV	#RECB,R0		; skip R1 bytes of the record
+	ADD	R1,R0
+	SUB	R1,R3
+	MOV	DBP,R2
+	CMP	R3,#512.
+	BLOS	40$
+	MOV	#512.,R3
+	BR	40$
+20$:
+	MOV	DBP,R2
+	ADD	DDL,R2
+	MOV	#RECB,R0
+	MOV	#512.,R1
+	SUB	DDL,R1
+	CMP	R3,R1
+	BLOS	40$
+	MOV	R1,R3
+40$:
+	MOVB	(R0)+,(R2)+
+	SOB	R3,40$
+	BR	10$
+70$:
+	MOV	(SP)+,R3
+	INC	R3			; the block, from 1
+	MOV	DBP,R0
+	CMP	R0,#DBUF
+	BNE	75$
+	MOV	R3,DBLK
+	CLR	DLAST
+	BR	76$
+75$:
+	MOV	R3,DBLK+2
+	MOV	#1,DLAST
+76$:
+	CLC
+	RTS	PC
+92$:
+	MOV	#1,TXERR
+	SEC
+	RTS	PC
+
+
+	.END

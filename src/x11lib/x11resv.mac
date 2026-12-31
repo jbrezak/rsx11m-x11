@@ -1,0 +1,3 @@
+; x11resv.mac -- the STB form of the X11RES transfer vectors (symbols only).
+STB	= 1
+	.INCLUDE	/X11VEC.MAC/

@@ -1,0 +1,200 @@
+; ginprb.mac -- Drive ReGIS graphics input and show the reports.
+; Run in RSXTERM: RUN SY:[X11]GINPRB. Each step writes a ReGIS sequence, waits
+; (60 s) for a report of the expected length and prints it: the tag letter,
+; ESC as ^, CR as |. test/rsxterm/gin.py moves the pointer, clicks and types.
+	.TITLE	GINPRB ReGIS graphics input probe
+	.IDENT	/V0.01/
+	.MCALL	ALUN$S,QIOW$S,EXIT$S,MRKT$S,WTSE$S
+
+TF.TMO	= 200			; read with timeout (not in the macro library here)
+SF.SMC	= 2440			; set multiple characteristics
+TC.8BC	= 67			; pass 8-bit characters on read
+TILUN	= 1
+TIEFN	= 1
+ESCCHR	= 33
+CSI8	= 233
+
+	.PSECT	DATA,D,RW
+IOSB:	.BLKW	2
+PTR:	.WORD	0
+TAG:	.WORD	0
+RBUF:	.BLKB	32.
+OUTB:	.BLKB	80.
+OUTL:	.WORD	0
+
+	.PSECT	TEXT,D,RO
+CLEAR:	.BYTE	ESCCHR
+	.ASCII	/[H/
+	.BYTE	ESCCHR
+	.ASCII	/[J/
+CLEARL	= .-CLEAR
+SMCB:	.BYTE	TC.8BC,1
+
+; Each step: query, length, reply length expected; a second write or none.
+TABLE:	.WORD	QA,QAL,1.,XA,XAL
+	.WORD	QB,QBL,11.,XB,XBL
+	.WORD	QC,QCL,1.,XC,XCL
+	.WORD	QD,QDL,15.,XD,XDL
+	.WORD	QE,QEL,15.,XE,XEL
+	.WORD	QF,QFL,16.,XF,XFL
+	.WORD	QG,QGL,15.,XG,XGL
+	.WORD	QH,QHL,1.,XH,XHL
+	.WORD	QI,QIL,16.,XI,XIL
+	.WORD	0
+
+QA:	.BYTE	ESCCHR
+	.ASCII	|PpP[400,240]R(I0)|
+	.BYTE	ESCCHR
+	.ASCII	/\/
+QAL	= .-QA
+XA:
+XAL	= .-XA
+QB:	.BYTE	ESCCHR
+	.ASCII	|PpR(P(I))|
+	.BYTE	ESCCHR
+	.ASCII	/\/
+QBL	= .-QB
+XB:	.BYTE	ESCCHR
+	.ASCII	/7/
+	.BYTE	ESCCHR
+	.ASCII	/[20;1HHELD/
+	.BYTE	ESCCHR
+	.ASCII	/8/
+XBL	= .-XB
+QC:	.BYTE	ESCCHR
+	.ASCII	|PpR(I1)|
+	.BYTE	ESCCHR
+	.ASCII	/\/
+QCL	= .-QC
+XC:
+XCL	= .-XC
+QD:
+QDL	= .-QD
+XD:
+XDL	= .-XD
+QE:	.BYTE	ESCCHR
+	.ASCII	|PpR(P(I))|
+	.BYTE	ESCCHR
+	.ASCII	/\/
+QEL	= .-QE
+XE:
+XEL	= .-XE
+QF:
+QFL	= .-QF
+XF:
+XFL	= .-XF
+QG:	.BYTE	ESCCHR
+	.ASCII	|PpS(A[0,0][399,239])R(P(I))|
+	.BYTE	ESCCHR
+	.ASCII	/\/
+QGL	= .-QG
+XG:
+XGL	= .-XG
+QH:	.BYTE	ESCCHR
+	.ASCII	|PpS(A[0,0][799,479])R(I0)|
+	.BYTE	ESCCHR
+	.ASCII	/\/
+QHL	= .-QH
+XH:
+XHL	= .-XH
+QI:	.BYTE	ESCCHR
+	.ASCII	|PpR(P(I))|
+	.BYTE	ESCCHR
+	.ASCII	/\/
+QIL	= .-QI
+XI:
+XIL	= .-XI
+
+	.PSECT	CODE,I,RO
+	.ENABL	LSB
+START:
+	ALUN$S	#TILUN,#"TI
+	QIOW$S	#IO.ATT,#TILUN,#TIEFN,,#IOSB	; replies are typeahead, not MCR input
+	QIOW$S	#IO.WAL,#TILUN,#TIEFN,,#IOSB,,<#CLEAR,#CLEARL,#0>
+	MOV	#TABLE,PTR
+	MOV	#'A,TAG
+10$:	MOV	PTR,R4
+	TST	(R4)
+	BNE	15$
+	JMP	90$
+15$:
+	TST	2(R4)
+	BEQ	17$
+	QIOW$S	#IO.WAL,#TILUN,#TIEFN,,#IOSB,,<(R4),2(R4),#0>
+17$:	MOV	PTR,R4
+	TST	8.(R4)			; output that must wait for the report
+	BEQ	18$
+	MRKT$S	#2,#2,#2		; let the terminal act on the request
+	WTSE$S	#2
+	MOV	PTR,R4
+	QIOW$S	#IO.WAL,#TILUN,#TIEFN,,#IOSB,,<6(R4),8.(R4),#0>
+18$:	MOV	PTR,R4
+	QIOW$S	#IO.RAL!TF.RNE!TF.TMO,#TILUN,#TIEFN,,#IOSB,,<#RBUF,4(R4),#6>
+	MOV	#OUTB,R3
+	MOVB	TAG,(R3)+
+	MOVB	#40,(R3)+
+	MOV	IOSB+2,R5
+	BEQ	60$
+	MOV	#RBUF,R2
+20$:	MOVB	(R2)+,R0
+	BIC	#^C377,R0
+	CMP	R0,#15			; CR would move the cursor: show '|'
+	BNE	25$
+	MOV	#'|,R0
+25$:	CMP	R0,#ESCCHR
+	BNE	30$
+	MOVB	#'^,(R3)+
+	BR	50$
+30$:	CMP	R0,#200
+	BLO	40$
+	MOVB	#'<,(R3)+
+	MOV	R0,R1
+	ASH	#-4,R1
+	BIC	#^C17,R1
+	JSR	PC,HEXD
+	MOV	R0,R1
+	BIC	#^C17,R1
+	JSR	PC,HEXD
+	MOVB	#'>,(R3)+
+	BR	50$
+40$:	MOVB	R0,(R3)+
+50$:	SOB	R5,20$
+60$:	.IF DF DEBUG
+	MOVB	#40,(R3)+
+	MOVB	#'s,(R3)+
+	CLR	R1
+	BISB	IOSB,R1
+	MOV	R1,R0
+	ASH	#-4,R1
+	BIC	#^C17,R1
+	JSR	PC,HEXD
+	MOV	R0,R1
+	BIC	#^C17,R1
+	JSR	PC,HEXD
+	CLR	R1
+	BISB	IOSB+1,R1
+	MOVB	#'e,(R3)+
+	BIC	#^C17,R1
+	JSR	PC,HEXD
+	.ENDC
+	MOVB	#15,(R3)+
+	MOVB	#12,(R3)+
+	SUB	#OUTB,R3
+	MOV	R3,OUTL
+	QIOW$S	#IO.WAL,#TILUN,#TIEFN,,#IOSB,,<#OUTB,OUTL,#0>
+	ADD	#10.,PTR
+	INC	TAG
+	JMP	10$
+90$:	EXIT$S
+
+; Append the hex digit in R1 to (R3)+.
+	.ENABL	LSB
+HEXD:
+	ADD	#'0,R1
+	CMP	R1,#'9
+	BLE	10$
+	ADD	#7,R1
+10$:	MOVB	R1,(R3)+
+	RTS	PC
+
+	.END	START

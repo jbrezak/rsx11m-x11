@@ -1,0 +1,35 @@
+; rtsast.mac -- the Set-Up worker's ASTs, in the root: an overlay may be out
+; when one is taken.  Both mark SUREQ and set the flag the main loop waits on.
+
+	.TITLE	RTSAST set-up worker ASTs
+	.IDENT	/V0.01/
+	.MCALL	SETF$S, ASTX$S
+
+SUEFN	= 9.			; in WTMASK (rsxterm.mac)
+
+	.PSECT	SUACOD,I,RO
+
+; A message has been queued for the terminal.
+	.ENABL	LSB
+SURAST::
+	MOV	$DSW,-(SP)
+	BIS	#100,SUREQ
+	SETF$S	#SUEFN
+	MOV	(SP)+,$DSW
+	ASTX$S
+
+; The worker has exited.
+	.ENABL	LSB
+SUXAST::
+	TST	(SP)+
+	MOV	$DSW,-(SP)
+	BIS	#1,SUBTNS+4
+	BIS	#100,SUREQ
+	SETF$S	#SUEFN
+	MOV	(SP)+,$DSW
+	ASTX$S
+
+	.PSECT	SUADAT,D,RW
+SUATM::	.WORD	0		; the atom _MOTIF_WM_HINTS, for the worker
+
+	.END

@@ -1,0 +1,462 @@
+; rtcol.mac -- ANSI color, VT core: the color lists and their primitives.
+;
+; A color is a word: fg in the high byte, bg in the low byte, each 0 for the
+; default pixel and 1 to 16 for palette index 0 to 15 plus 1. A row's list is
+; CLRSLT bytes at (CLRTAB + row * CLRSLT): a count byte, then up to CLRMAX
+; entries of three bytes (start column, fg, bg); an entry applies from its
+; column to the next entry; columns before the first (or a count of 0) are the
+; default colors. Every change expands the list to CLEXP, a color word a
+; column, edits that, and compresses it again, so range set, insert and delete
+; are one loop each; the cheap case (a cell already has the color) never
+; expands. A list that would need more entries than CLRMAX ends in the default
+; color from its last entry on. See doc/vt11xx.md, ANSI color.
+
+	.PSECT	VTCOD,I,RO
+
+; SGR 30 and up: R0 = the code. Preserves R1 and R2 (the SGR loop's state).
+; 30-37, 90-97 set the foreground, 40-47, 100-107 the background, 39 and 49
+; reset one; 38 and 48 (indexed and RGB color) skip the rest of the sequence.
+	.ENABL	LSB
+CLSGR::
+	TST	COLEN
+	BEQ	90$			; a monochrome visual: ignore colors
+	CMP	R0,#38.
+	BEQ	60$
+	CMP	R0,#48.
+	BEQ	60$
+	CMP	R0,#37.
+	BHI	10$
+	SUB	#29.,R0
+	MOVB	R0,CLCUR+1		; high byte: fg
+	BR	70$
+10$:	CMP	R0,#39.
+	BNE	20$
+	CLRB	CLCUR+1
+	BR	70$
+20$:	CMP	R0,#47.
+	BHI	30$
+	CMP	R0,#40.
+	BLO	90$
+	SUB	#39.,R0
+	MOVB	R0,CLCUR
+	BR	70$
+30$:	CMP	R0,#49.
+	BNE	40$
+	CLRB	CLCUR
+	BR	70$
+40$:	CMP	R0,#97.
+	BHI	50$
+	CMP	R0,#90.
+	BLO	90$
+	SUB	#81.,R0
+	MOVB	R0,CLCUR+1
+	BR	70$
+50$:	CMP	R0,#107.
+	BHI	90$
+	CMP	R0,#100.
+	BLO	90$
+	SUB	#91.,R0
+	MOVB	R0,CLCUR
+	BR	70$
+60$:	MOV	#1,R2			; the color index or RGB values follow: skip them
+	RTS	PC
+70$:	TST	CLCUR
+	BEQ	90$
+	TST	CLRON
+	BNE	90$
+	MOV	R1,-(SP)		; CLWALL clobbers the SGR loop's R1
+	JSR	PC,CLWALL		; XBUF is not zeroed
+	MOV	(SP)+,R1
+	MOV	#1,CLRON
+90$:	RTS	PC
+
+; R1 = a row number in, its list address out. Clobbers R0.
+CLSLT:
+	MOV	R1,R0
+	MUL	#CLRSLT,R0
+	ADD	#CLRTAB,R1
+	RTS	PC
+
+; The color word at column R2 of the list at R1 -> R0. Clobbers R1, R3.
+	.ENABL	LSB
+CLCOL:
+	CLR	R0
+	MOVB	(R1)+,R3
+10$:	TST	R3
+	BEQ	90$
+	CMPB	(R1),R2
+	BHI	90$
+	MOVB	1(R1),R0
+	SWAB	R0
+	BISB	2(R1),R0
+	ADD	#3,R1
+	DEC	R3
+	BR	10$
+90$:	RTS	PC
+
+; Expand the list at R1 into CLEXP, COLS words. Clobbers R0-R4.
+	.ENABL	LSB
+CLXPN:
+	MOV	#CLEXP,R0
+	CLR	R2
+	CLR	R3
+	MOVB	(R1)+,R4
+10$:	CMP	R3,COLS
+	BHIS	90$
+20$:	TST	R4
+	BEQ	30$
+	CMPB	(R1),R3
+	BNE	30$
+	MOVB	1(R1),R2
+	SWAB	R2
+	BISB	2(R1),R2
+	ADD	#3,R1
+	DEC	R4
+	BR	20$
+30$:	MOV	R2,(R0)+
+	INC	R3
+	BR	10$
+90$:	RTS	PC
+
+; Compress CLEXP into the list at R1. Clobbers R0-R5.
+	.ENABL	LSB
+CLCMP:
+	MOV	R1,R4
+	INC	R1
+	CLR	R5
+	MOV	#CLEXP,R0
+	CLR	R2
+	CLR	R3
+10$:	CMP	R2,COLS
+	BHIS	80$
+	CMP	(R0),R3
+	BEQ	30$
+	CMP	R5,#CLRMAX		; room for another entry?
+	BLO	20$
+	CLRB	-1(R1)			; no: the last one becomes the default,
+	CLRB	-2(R1)			; so no color runs on to the margin
+	BR	30$
+20$:	MOV	(R0),R3
+	MOVB	R2,(R1)+
+	SWAB	R3
+	MOVB	R3,(R1)+
+	SWAB	R3
+	MOVB	R3,(R1)+
+	INC	R5
+30$:	TST	(R0)+
+	INC	R2
+	BR	10$
+80$:	MOVB	R5,(R4)
+	RTS	PC
+
+; PUTCHAR: the cell at VTROW, VTCOL takes CLCUR. Preserves R0.
+	.ENABL	LSB
+CLPUT::
+	MOV	R0,-(SP)
+	MOV	VTROW,R1
+	JSR	PC,CLSLT
+	MOV	R1,-(SP)
+	MOV	VTCOL,R2
+	JSR	PC,CLCOL
+	CMP	R0,CLCUR
+	BEQ	90$
+	MOV	(SP),R1
+	JSR	PC,CLXPN
+	MOV	VTCOL,R0
+	ASL	R0
+	MOV	CLCUR,CLEXP(R0)
+	MOV	(SP),R1
+	JSR	PC,CLCMP
+90$:	TST	(SP)+
+	MOV	(SP)+,R0
+	RTS	PC
+
+; Columns R2 up to (not including) R3 of row R1 take the color in R0.
+	.ENABL	LSB
+CLFILL::
+	MOV	R0,-(SP)
+	MOV	R2,-(SP)
+	MOV	R3,-(SP)
+	JSR	PC,CLSLT
+	MOV	R1,-(SP)
+	JSR	PC,CLXPN
+	MOV	6(SP),R0		; the color
+	MOV	4(SP),R2
+	MOV	2(SP),R3
+	CMP	R3,COLS
+	BLOS	10$
+	MOV	COLS,R3
+10$:	CMP	R2,R3
+	BHIS	20$
+	MOV	R2,R4
+	ASL	R4
+	MOV	R0,CLEXP(R4)
+	INC	R2
+	BR	10$
+20$:	MOV	(SP)+,R1
+	JSR	PC,CLCMP
+	ADD	#6,SP
+	RTS	PC
+
+; Give the slot at (R1) the list of a row that has just appeared by scrolling,
+; IL or DL: the current background from column 0, as xterm does, or no entry
+; for the default.  Changes nothing but the slot.
+	.ENABL	LSB
+CLNEW:
+	CLRB	(R1)
+	TSTB	CLCUR			; CLCUR's low byte is the background
+	BEQ	10$
+	MOVB	#1,(R1)			; one entry:
+	CLRB	1(R1)			; from column 0,
+	CLRB	2(R1)			; default foreground,
+	MOVB	CLCUR,3(R1)		; the current background
+10$:	RTS	PC
+
+; The whole screen scrolled up a row: the lists move up with their rows and the
+; last row's is emptied. Keeps R0-R3.
+	.ENABL	LSB
+CLSCRL::
+	MOV	R0,-(SP)		; VTSCROLL still needs R0-R3
+	MOV	R1,-(SP)
+	MOV	R2,-(SP)
+	MOV	R3,-(SP)
+	MOV	#CLRTAB,R0
+	MOV	#CLRTAB+CLRSLT,R1
+	MOV	ROWS,R2
+	DEC	R2
+	BEQ	20$
+	MUL	#CLRSLT/2,R2
+10$:	MOV	(R1)+,(R0)+
+	SOB	R3,10$
+20$:	MOV	R0,R1			; the new bottom row
+	JSR	PC,CLNEW
+	MOV	(SP)+,R3
+	MOV	(SP)+,R2
+	MOV	(SP)+,R1
+	MOV	(SP)+,R0
+	RTS	PC
+
+; Empty every row's list (the screen was cleared).
+	.ENABL	LSB
+CLWALL::
+	MOV	#CLRTAB,R0
+	MOV	#45.,R1
+10$:	CLRB	(R0)
+	ADD	#CLRSLT,R0
+	SOB	R1,10$
+	RTS	PC
+
+; Erase color: no foreground, the current background (xterm's bce).
+	.ENABL	LSB
+CLERC:
+	MOV	CLCUR,R0
+	BIC	#^C377,R0
+	RTS	PC
+
+; The cells in SCREEN byte range [R1,R2) were erased. Keeps all registers.
+	.ENABL	LSB
+CLERAB::
+	MOV	R0,-(SP)
+	MOV	R1,-(SP)
+	MOV	R2,-(SP)
+	MOV	R3,-(SP)
+	MOV	R4,-(SP)
+	MOV	R5,-(SP)
+	SUB	#SCREEN,R1
+	SUB	#SCREEN,R2
+	MOV	R2,-(SP)		; the end
+	MOV	R1,-(SP)		; the start: both advance a row at a time
+10$:	MOV	(SP),R5
+	CMP	R5,2(SP)
+	BHIS	80$
+	CLR	R4
+	DIV	#ROWBYT,R4		; R4 = row, R5 = byte in the row
+	MOV	2(SP),R3
+	SUB	(SP),R3			; bytes left
+	MOV	#ROWBYT,R0
+	SUB	R5,R0			; bytes to the row's end
+	CMP	R3,R0
+	BLOS	20$
+	MOV	R0,R3
+20$:	ADD	R3,(SP)
+	ASR	R5
+	ASR	R3
+	ADD	R5,R3
+	MOV	R4,R1
+	MOV	R5,R2
+	JSR	PC,CLERC
+	JSR	PC,CLFILL
+	BR	10$
+80$:	ADD	#4,SP
+	MOV	(SP)+,R5
+	MOV	(SP)+,R4
+	MOV	(SP)+,R3
+	MOV	(SP)+,R2
+	MOV	(SP)+,R1
+	MOV	(SP)+,R0
+	RTS	PC
+
+; ICH (R3 = 1) or DCH (R3 = 0) of R2 cells at the cursor. Keeps registers.
+	.ENABL	LSB
+CLCSFT::
+	MOV	R0,-(SP)
+	MOV	R1,-(SP)
+	MOV	R2,-(SP)
+	MOV	R3,-(SP)
+	MOV	R4,-(SP)
+	MOV	R5,-(SP)
+	MOV	R2,-(SP)		; 12: the count, 10: the insert flag
+	MOV	R3,-(SP)
+	MOV	VTROW,R1
+	JSR	PC,CLSLT
+	MOV	R1,-(SP)		; the row's list
+	JSR	PC,CLXPN
+	MOV	COLS,R4
+	SUB	VTCOL,R4
+	CMP	4(SP),R4
+	BLOS	10$
+	MOV	R4,4(SP)
+10$:	JSR	PC,CLERC
+	MOV	R0,R5
+	MOV	VTCOL,R0
+	ASL	R0
+	ADD	#CLEXP,R0
+	MOV	COLS,R1
+	ASL	R1
+	ADD	#CLEXP,R1
+	MOV	4(SP),R2
+	ASL	R2
+	TST	2(SP)
+	BNE	50$
+	MOV	R0,R3
+	ADD	R2,R3
+20$:	CMP	R3,R1
+	BHIS	30$
+	MOV	(R3)+,(R0)+
+	BR	20$
+30$:	CMP	R0,R1
+	BHIS	70$
+	MOV	R5,(R0)+
+	BR	30$
+50$:	MOV	R1,R3
+	SUB	R2,R3
+55$:	CMP	R3,R0
+	BLOS	60$
+	MOV	-(R3),-(R1)
+	BR	55$
+60$:	CMP	R0,R1
+	BHIS	70$
+	MOV	R5,(R0)+
+	BR	60$
+70$:	MOV	(SP)+,R1
+	JSR	PC,CLCMP
+	ADD	#4,SP
+	MOV	(SP)+,R5
+	MOV	(SP)+,R4
+	MOV	(SP)+,R3
+	MOV	(SP)+,R2
+	MOV	(SP)+,R1
+	MOV	(SP)+,R0
+	RTS	PC
+
+; IL (R3 = 1) or DL (R3 = 0) of R2 lines in rows R4 up to R5 (exclusive): the
+; lists move with the rows and the vacated ones are emptied. Keeps registers.
+	.ENABL	LSB
+CLLSFT::
+	MOV	R0,-(SP)
+	MOV	R1,-(SP)
+	MOV	R2,-(SP)
+	MOV	R3,-(SP)
+	MOV	R4,-(SP)
+	MOV	R5,-(SP)
+	MOV	R4,R0
+	MUL	#CLRSLT,R0
+	ADD	#CLRTAB,R1
+	MOV	R1,R4			; the top slot
+	MOV	R5,R0
+	MUL	#CLRSLT,R0
+	ADD	#CLRTAB,R1
+	MOV	R1,R5			; the slot after the last
+	MOV	R2,R0
+	MUL	#CLRSLT,R0
+	MOV	R1,-(SP)		; the bytes of the lines
+	MOV	R5,R0
+	SUB	R4,R0
+	SUB	(SP),R0
+	ASR	R0			; words to move
+	BLE	40$
+	TST	R3
+	BNE	20$
+	MOV	R4,R2			; delete: move up
+	MOV	R4,R1
+	ADD	(SP),R1
+10$:	MOV	(R1)+,(R2)+
+	SOB	R0,10$
+	MOV	R5,R4
+	SUB	(SP),R4
+	BR	40$
+20$:	MOV	R5,R2			; insert: move down
+	MOV	R5,R1
+	SUB	(SP),R1
+30$:	MOV	-(R1),-(R2)
+	SOB	R0,30$
+40$:	MOV	(SP)+,R0
+50$:	MOV	R4,R1			; the vacated slots are new blank rows
+	JSR	PC,CLNEW
+	ADD	#CLRSLT,R4
+	SUB	#CLRSLT,R0
+	BHI	50$
+	MOV	(SP)+,R5
+	MOV	(SP)+,R4
+	MOV	(SP)+,R3
+	MOV	(SP)+,R2
+	MOV	(SP)+,R1
+	MOV	(SP)+,R0
+	RTS	PC
+
+; A window grew and a history row was pulled to the top of the screen (ROWS is
+; not yet incremented): the lists shift down a row and the row's list (ROWCB,
+; from the VMGET) becomes the first. Keeps registers.
+	.ENABL	LSB
+CLPULL::
+	MOV	R2,-(SP)
+	MOV	R3,-(SP)
+	MOV	R4,-(SP)
+	MOV	R5,-(SP)
+	MOV	#1,R2
+	MOV	R2,R3
+	CLR	R4
+	MOV	ROWS,R5
+	INC	R5
+	JSR	PC,CLLSFT
+	MOV	#ROWCB,R2
+	MOV	#CLRTAB,R3
+	MOV	#CLRSLT/2,R4
+10$:	MOV	(R2)+,(R3)+
+	SOB	R4,10$
+	MOV	(SP)+,R5
+	MOV	(SP)+,R4
+	MOV	(SP)+,R3
+	MOV	(SP)+,R2
+	RTS	PC
+
+; The window shrank: rows R0 up to ROWS (the old count) are gone. Clears
+; their lists so that growing again shows no stale colors.
+	.ENABL	LSB
+CLCUT::
+	MOV	R0,-(SP)
+	MOV	R1,-(SP)
+	MUL	#CLRSLT,R0
+	ADD	#CLRTAB,R1
+	MOV	R1,R0
+	MOV	ROWS,R1
+	MUL	#CLRSLT,R1
+	ADD	#CLRTAB,R1
+10$:	CMP	R0,R1
+	BHIS	20$
+	CLRB	(R0)
+	ADD	#CLRSLT,R0
+	BR	10$
+20$:	MOV	(SP)+,R1
+	MOV	(SP)+,R0
+	RTS	PC

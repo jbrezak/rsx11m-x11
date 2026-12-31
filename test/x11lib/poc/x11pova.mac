@@ -1,0 +1,35 @@
+; X11POVA.MAC -- Overlay A of the overlay callback PoC: callbacks that live
+; in an overlay segment.  The library reaches them through the task's autoload
+; vectors (a symbolic reference from the root, resolved by TKB), never through
+; a raw address.  Entered in user mode with R0-R2 = arguments, R3 = the
+; context block; return R0 = status, R1 = result.
+
+	.TITLE	X11POVA Overlay callbacks A
+	.IDENT	/V0.01/
+	.LIBRARY	/LB:[1,1]BQTMAC/
+	.INCLUDE	/pocdef.mac/
+	.PSECT	TSTCOD,I,RO
+
+	.ENABL	LSB
+CBA::
+	ADD	R0,R1
+	ADD	R2,R1
+	ADD	#100.,R1
+	CLR	R0
+	RETURN
+	.DSABL	LSB
+
+; CBC enters the library from the overlay: PADD twice, then adds 300.
+	.ENABL	LSB
+CBC::
+	MOV	R2,-(SP)
+	CALL	PADD
+	MOV	R0,R1
+	MOV	(SP)+,R0
+	CALL	PADD
+	ADD	#300.,R0
+	MOV	R0,R1
+	CLR	R0
+	RETURN
+	.DSABL	LSB
+	.END

@@ -1,0 +1,240 @@
+; XWTRTST.MAC -- Self-checking test of the XWTREE geometry and key semantics.
+; Prints "XWTRTST: PASS" or one line per failed check.
+;
+; Ten rows (level, flags): 0 E open, 1, 1, 1, 0 E closed, 0, 0 E open, 1, 1, 0.
+
+	.TITLE	XWTREE test
+	.IDENT	/V0.01/
+	.LIBRARY	/LB:[1,1]BQTMAC/
+	.LIBRARY	/SY:[X11]X11.MLB/
+	.MCALL	XWT$
+	.MCALL	.MSG, EXIT$S
+	XWT$
+
+	.MACRO	CK	ACT,EXP,N
+	MOV	ACT,R0
+	MOV	EXP,R1
+	MOV	#N'.,R2
+	JSR	PC,CHK
+	.ENDM
+
+	.MACRO	CKC	N,FLAG
+	JSR	PC,CSET
+	MOV	#FLAG,R1
+	MOV	#N'.,R2
+	JSR	PC,CHK
+	.ENDM
+
+	.PSECT	TSTDAT,D,RW
+DESC:	.BLKB	XT.SIZ
+LVL:	.BYTE	XTLEXP!XTLOPN+0,1,1,1,XTLEXP+0,0,XTLEXP!XTLOPN+0,1,1,0
+	.EVEN
+FAILS:	.WORD	0
+SAVE:	.WORD	0
+TNUM:	.WORD	0
+GOT:	.WORD	0
+WANT:	.WORD	0
+
+	.PSECT	TSTCOD,I,RO
+	.ENABL	LSB
+CHK:
+	CMP	R0,R1
+	BEQ	90$
+	MOV	R2,TNUM
+	MOV	R0,GOT
+	MOV	R1,WANT
+	INC	FAILS
+	.MSG	<"XWTRTST: check %P got %P want %P">,<TNUM,GOT,WANT>
+90$:
+	RTS	PC
+
+	.ENABL	LSB
+CSET:
+	MOV	#0,R0
+	BCC	90$
+	INC	R0
+90$:
+	RTS	PC
+
+; Viewport 10,20 200x100, rows 20 high (5 visible), 10 rows, indent 12, glyph 14.
+	.ENABL	LSB
+SETUP:
+	MOV	#10.,DESC+XT.X
+	MOV	#20.,DESC+XT.Y
+	MOV	#200.,DESC+XT.W
+	MOV	#100.,DESC+XT.H
+	MOV	#20.,DESC+XT.RH
+	MOV	#10.,DESC+XT.CNT
+	MOV	#-1,DESC+XT.SEL
+	CLR	DESC+XT.TOP
+	MOV	#LVL,DESC+XT.LVL
+	MOV	#12.,DESC+XT.IND
+	MOV	#14.,DESC+XT.TWD
+	MOV	#DESC,R0
+	JSR	PC,XWTLAY
+	RTS	PC
+
+	.MACRO	KEY	ACTION
+	MOV	#DESC,R0
+	MOV	#ACTION,R1
+	JSR	PC,XWTKEY
+	.ENDM
+
+	.ENABL	LSB
+START:
+	JSR	PC,SETUP
+	CKC	1,0
+	CK	DESC+XT.VIS,#5,2
+; row 2 starts at y = 20 + 2*20 = 60; row 7 is below the five visible rows
+	MOV	#DESC,R0
+	MOV	#2,R1
+	JSR	PC,XWTROW
+	MOV	R0,SAVE
+	CKC	3,0
+	CK	SAVE,#60.,4
+	MOV	#DESC,R0
+	MOV	#7,R1
+	JSR	PC,XWTROW
+	CKC	5,1
+; hit tests: the glyph of the open row 0, its label, a child, the closed row 4
+	MOV	#DESC,R0
+	MOV	#12.,R1
+	MOV	#25.,R2
+	JSR	PC,XWTHIT
+	MOV	R0,SAVE
+	MOV	R1,GOT
+	CKC	6,0
+	CK	SAVE,#0,7
+	CK	GOT,#1,8
+	MOV	#DESC,R0
+	MOV	#60.,R1
+	MOV	#25.,R2
+	JSR	PC,XWTHIT
+	MOV	R1,GOT
+	CK	GOT,#0,9
+	MOV	#DESC,R0
+	MOV	#20.,R1
+	MOV	#65.,R2
+	JSR	PC,XWTHIT
+	MOV	R0,SAVE
+	MOV	R1,GOT
+	CK	SAVE,#2,10
+	CK	GOT,#0,11
+	MOV	#DESC,R0
+	MOV	#15.,R1
+	MOV	#105.,R2
+	JSR	PC,XWTHIT
+	MOV	R0,SAVE
+	MOV	R1,GOT
+	CK	SAVE,#4,12
+	CK	GOT,#1,13
+	MOV	#DESC,R0
+	MOV	#300.,R1
+	MOV	#25.,R2
+	JSR	PC,XWTHIT
+	CKC	14,1
+; selecting row 8 scrolls it into view
+	MOV	#DESC,R0
+	MOV	#8.,R1
+	JSR	PC,XWTSEL
+	CK	R0,#3,15
+	CK	DESC+XT.TOP,#4,16
+; keys, from row 0
+	JSR	PC,SETUP
+	KEY	XTKRGT
+	CK	DESC+XT.SEL,#0,17
+	KEY	XTKRGT
+	CK	DESC+XT.SEL,#1,18
+	KEY	XTKLFT
+	CK	DESC+XT.SEL,#0,19
+	KEY	XTKLFT
+	CK	R0,#XTFCOL,20
+	KEY	XTKDWN
+	CK	DESC+XT.SEL,#1,21
+	KEY	XTKDWN
+	KEY	XTKDWN
+	KEY	XTKDWN
+	CK	DESC+XT.SEL,#4,22
+	KEY	XTKRGT
+	CK	R0,#XTFEXP,23
+	KEY	XTKDWN
+	CK	DESC+XT.SEL,#5,24
+	KEY	XTKLFT
+	CK	R0,#0,25
+	KEY	XTKEND
+	CK	DESC+XT.SEL,#9.,26
+	CK	DESC+XT.TOP,#5,27
+	KEY	XTKHOM
+	CK	DESC+XT.SEL,#0,28
+	CK	DESC+XT.TOP,#0,29
+	KEY	XTKPGD
+	CK	DESC+XT.SEL,#4,30
+	KEY	XTKPGU
+	CK	DESC+XT.SEL,#0,31
+	KEY	XTKUP
+	CK	DESC+XT.SEL,#0,32
+; Left on a child of row 6 selects the parent; Right on the open parent
+; selects its first child
+	MOV	#DESC,R0
+	MOV	#8.,R1
+	JSR	PC,XWTSEL
+	KEY	XTKLFT
+	CK	DESC+XT.SEL,#6,33
+	KEY	XTKRGT
+	CK	DESC+XT.SEL,#7,34
+; scrolling is clamped
+	MOV	#DESC,R0
+	MOV	#10.,R1
+	JSR	PC,XWTSCR
+	CK	R0,#1,35
+	CK	DESC+XT.TOP,#5,36
+	MOV	#DESC,R0
+	MOV	#-10.,R1
+	JSR	PC,XWTSCR
+	CK	DESC+XT.TOP,#0,37
+; no selection: the first key selects row 0; no rows is an error
+	JSR	PC,SETUP
+	KEY	XTKDWN
+	CK	DESC+XT.SEL,#0,38
+	CLR	DESC+XT.CNT
+	KEY	XTKDWN
+	CKC	39,1
+	CLR	DESC+XT.RH
+	MOV	#DESC,R0
+	JSR	PC,XWTLAY
+	CKC	40,1
+; an action the routine does not define changes nothing, selected or not
+	JSR	PC,SETUP
+	KEY	99.
+	MOV	R0,SAVE
+	CKC	41,0
+	CK	SAVE,#0,42
+	CK	DESC+XT.SEL,#-1,43
+	MOV	#DESC,R0
+	MOV	#3,R1
+	JSR	PC,XWTSEL
+	KEY	99.
+	CK	DESC+XT.SEL,#3,44
+	KEY	-1
+	CK	DESC+XT.SEL,#3,45
+; a stale selection (past the count) selects the last row
+	JSR	PC,SETUP
+	MOV	#50.,DESC+XT.SEL
+	KEY	XTKLFT
+	CK	DESC+XT.SEL,#9.,46
+; a zero row height is refused by the hit test
+	CLR	DESC+XT.RH
+	MOV	#DESC,R0
+	MOV	#20.,R1
+	MOV	#30.,R2
+	JSR	PC,XWTHIT
+	CKC	47,1
+	TST	FAILS
+	BNE	80$
+	.MSG	<"XWTRTST: PASS">
+	EXIT$S
+80$:
+	.MSG	<"XWTRTST: FAIL %P">,<FAILS>
+	EXIT$S
+
+	.END	START

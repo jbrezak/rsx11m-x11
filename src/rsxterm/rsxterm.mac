@@ -1,0 +1,107 @@
+; rsxterm.mac -- Native X terminal with a real-TT backend by default.
+; GMCR$ parser is kept separate from X11 wire state for bounded validation.
+	.TITLE	RSXTERM native X terminal
+	.IDENT	/V0.01/
+	.IIF NDF RTVT,RTPTY = 1
+	.LIBRARY	/LB:[1,1]BQTMAC/
+	.MCALL	.MSG, ALUN$S, ALUN$, GMCR$, DIR$, EXIT$S, QIOW$S, QIO$S, QIO$, TLON$S
+	.MCALL	MRKT$S, CLEF$S, WTSE$S, WTLO$S, CMKT$S, SETF$S
+	.MCALL	RDEF$, FSRSZ$
+	.MCALL	GIN$S, CRVT$S, ELVT$S, SPWN$, ASTX$S
+	.INCLUDE	/LB:[11,10]RSXMC/
+	.INCLUDE	/LB:[11,10]TTMAC/
+	.LIBRARY	/LB:[1,1]EXEMC/
+	.MCALL	GIN$, HWDDF$, UCBDF$, TCBDF$, SREX$S
+	.MCALL	CRRG$, CRAW$, RDBBK$, WDBBK$
+	HWDDF$
+	UCBDF$	,,TTDEF
+	TCBDF$
+	.INCLUDE	/ptydef.mac/
+	.LIBRARY	/SY:[X11]X11.MLB/
+	.MCALL	X11DER$
+	.MCALL	X11OP$, X11AT$, X11EV$, X11GC$, X11WM$, X11KY$, X11GE$, XWN$, XWB$, XWS$
+	X11OP$
+	X11AT$
+	X11EV$
+	X11GC$
+	X11WM$
+	X11GE$
+	X11KY$
+	XWN$
+	XWB$
+	XWS$
+
+MCLMAX	= 80.
+WINBDR	= 2.
+TCPLUN	= 1
+TCPEFN	= 1
+TCP.EOF	= 401			; IO.RLB remote close IOSB
+VTLUN	= 2
+VTEFN	= 6
+VTIOEF	= 7
+MCREFN	= 8.
+CURTEFN	= 5
+WTMASK	= 944.			; event flags 5, 6, 8, 9 (set-up worker) and XREFN (10.)
+VPAINV== 1
+VPABLD== 2
+VPAUND== 4
+VPABLK== 10
+VPGCMS== VPAINV!VPABLD
+VPPBIT== 10000			; cell word bit: protected (DECSCA)
+VPLNM== 60000			; cell word bits: line attribute (0 single, 20000 DECDWL,
+VPLWD== 20000			; 40000 DECDHL top half, 60000 bottom half), the same in
+VPLTP== 40000			; every cell of the row
+VPLBT== 60000
+CLRSLT== 32.			; bytes of a row's color list: count, then 10 x (col, fg, bg)
+CLRMAX== 10.
+; VMLIB opens its work file through FCS, which needs one file storage region.
+	FSRSZ$	0			; block I/O only (the VM work file)
+REPLYL	= 1024.
+SCRSTR	= 80.
+SCRMAX	= SCRSTR*45.
+DRDIRT	= 1
+DRBLNK	= 2
+HISTROWS= 460.			; 230 VMLIB pages of two rows
+HISTMAX	= SCRSTR*HISTROWS
+SELMAX	= 480.
+SELNPG	= 20.			; VMLIB pages for the selection text
+; /-IP leaves APR7 available. The common occupies APR6, so use a
+; separate D-space window for the live screen and selection buffers.
+; Scrollback rows live in VMLIB (rtvmm.mac).
+APRSIZ	= 20000
+BLKSIZ	= 100
+SCRAPR	= 7
+XBAPR	= 4
+SCRBLK	= APRSIZ/BLKSIZ
+	; 80x45 cells and two selection buffers use 8160 of 8192 bytes.
+VTMAX	= 128.
+CURTICK	= 3.
+	.IIF NE <VTEFN-PTEFN>, .ERROR	; PTYCOM sets this flag on output
+CELSIZ	= 2
+ROWBYT	= SCRSTR*CELSIZ
+; The end of SCREEN holds one 128-byte value slot per RESTAB entry; the rest
+; takes the resource database.  MACRO-11 has no operator precedence.
+RESNUM	= 19.
+RESCAP	= SCRMAX*CELSIZ-<RESNUM*128.>
+OUTLEN	= 512.
+KMN	= 256.
+LINEMAX	= 120.
+
+	.INCLUDE	/rtdata.mac/
+
+	.PSECT	XCODE,I,RO
+	.INCLUDE	/rtmain.mac/
+	.INCLUDE	/rtx11.mac/
+	.INCLUDE	/rtsize.mac/
+	.INCLUDE	/rtmcr.mac/
+	.IF DF RTPTY
+	.INCLUDE	/rtpty.mac/
+	.IFF
+	.INCLUDE	/rtvtb.mac/
+	.ENDC
+	.INCLUDE	/rtvt.mac/
+	.INCLUDE	/rtwin.mac/
+	.INCLUDE	/rtscrl.mac/
+	.INCLUDE	/rtcmd.mac/
+
+	.END	START

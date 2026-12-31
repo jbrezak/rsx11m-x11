@@ -1,0 +1,2 @@
+; rsxpty.mac -- Compatibility image for the original PTY task name.
+	.INCLUDE	/rsxterm.mac/

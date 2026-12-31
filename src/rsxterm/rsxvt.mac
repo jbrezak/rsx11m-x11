@@ -1,0 +1,3 @@
+; rsxvt.mac -- Retain the VT-driver backend as an explicit build.
+RTVT	= 1
+	.INCLUDE	/rsxterm.mac/

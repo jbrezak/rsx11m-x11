@@ -1,0 +1,212 @@
+; rtdbl.mac -- double-size lines (DECDWL, DECDHL) in the VT overlay.
+;
+; A row's line attribute is kept in bits 60000 of every cell word of the row
+; (VPLNM): 0 single, VPLWD double width, VPLTP top half and VPLBT bottom half of
+; a double-height line. Being in the cells it follows the row through scrolling,
+; line insert and delete and the scrollback. A double row shows its first
+; COLS/2 cells, each drawn two cells wide with a font twice as wide (and, for
+; double height, twice as tall: the same text is drawn on both rows, clipped to
+; each, with the baseline moved up one row for the bottom half). The two fonts
+; are derived from the regular font's XLFD name the way xterm does it (see
+; DBLNAM) and are opened by DBLINI; DBLMSK stays 0, and the rows draw as single
+; width, when they cannot be.
+
+; The line attribute and DECALN: ESC # followed by R0 (3, 4, 5, 6 or 8).
+	.ENABL	LSB
+VPLINE::
+	CMP	R0,#'8
+	BNE	10$
+	JMP	VPALN
+10$:	CLR	R1
+	CMP	R0,#'6
+	BNE	20$
+	MOV	#VPLWD,R1
+	BR	40$
+20$:	CMP	R0,#'3
+	BNE	30$
+	MOV	#VPLTP,R1
+	BR	40$
+30$:	CMP	R0,#'4
+	BNE	35$
+	MOV	#VPLBT,R1
+	BR	40$
+35$:	CMP	R0,#'5
+	BNE	90$
+40$:	MOV	CURPTR,R2
+	MOV	VTCOL,R0
+	ASL	R0
+	SUB	R0,R2
+	MOV	COLS,R0
+50$:	BIC	#VPLNM,(R2)
+	BIS	R1,(R2)+
+	SOB	R0,50$
+	MOV	VTROW,R0
+	BISB	#DRDIRT,DRROWS(R0)
+	BIS	VPPRT,R1
+	MOV	R1,VPLNA
+90$:	RTS	PC
+
+; DECALN: fill the screen with E, clear the margins and home the cursor.
+	.ENABL	LSB
+VPALN:
+	MOV	#1,DRALL
+	MOV	#SCREEN,R0
+	MOV	#SCRMAX,R1
+10$:	MOV	#'E,(R0)+
+	SOB	R1,10$
+	CLR	VPTOP
+	CLR	VPBOT
+	CLR	VPWRAP
+	JMP	VPHOME
+
+; Draw the double-size row at ROWPTR (a root call from DRRUN). RPRM+0..3 hold the
+; window and ROWY the row's baseline; carry set if a request cannot be sent.
+; Each run of cells with the same attribute byte goes out as one ImageText8
+; with the wide or tall GC, two cells wide per character.  With color in use a
+; run also ends where the row's color changes, and the GC is given the piece's
+; color before it is drawn (every piece, so nothing is left to restore).
+	.ENABL	LSB
+DBLROW::
+	MOV	ROWPTR,R1
+	MOV	(R1),R0
+	BIC	#^C<VPLNM>,R0
+	MOV	R0,-(SP)		; 4(SP): the line attribute
+	MOV	COLS,R0
+	ASR	R0
+	MOV	R0,-(SP)		; 2(SP): cells left to draw
+	MOV	R1,-(SP)		; (SP): next cell
+	MOV	TEXTX,RPRM+8.
+10$:
+	TST	2(SP)
+	BNE	12$
+	JMP	80$
+12$:
+	MOV	(SP),R1
+	MOVB	1(R1),R4
+	MOV	#-1,DBLIM		; no color change to stop at
+	TST	CLRON
+	BEQ	15$
+	MOV	R4,DBATT
+	JSR	PC,DBCOL		; the run's color, and where it ends
+15$:
+	MOV	#RUNCHR,R2
+	MOV	2(SP),R3
+20$:
+	MOVB	(R1),(R2)+
+	ADD	#CELSIZ,R1
+	DEC	R3
+	BEQ	30$
+	CMP	R1,DBLIM
+	BHIS	30$
+	CMPB	1(R1),R4
+	BEQ	20$
+30$:
+	MOV	R1,(SP)
+	MOV	2(SP),R5
+	SUB	R3,R5			; cells in this run
+	MOV	R3,2(SP)
+	MOV	R5,RPRM+12.
+	MOV	#RUNCHR,RPRM+14.
+	BIC	#^C3,R4
+	MOV	#6.,R0			; wide GC indices 6 to 9, tall 10 to 13
+	MOV	ROWY,RPRM+10.
+	CMP	4(SP),#VPLWD
+	BEQ	40$
+	MOV	#10.,R0
+	MOV	ASCENT,R1		; the tall font's baseline is ASCENT below the
+	ADD	R1,RPRM+10.		; row's, a bottom half is one row higher
+	CMP	4(SP),#VPLBT
+	BNE	40$
+	SUB	CELLH,RPRM+10.
+40$:
+	ADD	R4,R0
+	MOV	GCL,R4
+	MOV	GCH,R1
+	ADD	R0,R4
+	ADC	R1
+	MOV	R4,RPRM+4.
+	MOV	R1,RPRM+6.
+	CMP	4(SP),#VPLWD
+	BEQ	50$
+	MOV	R4,DBLCP		; clip the tall glyphs to this row
+	MOV	R1,DBLCP+2.
+	CLR	DBLCP+4.
+	CLR	DBLCP+6.
+	MOV	#DBLRC,DBLCP+8.
+	MOV	#1,DBLCP+10.
+	CLR	DBLRC
+	MOV	ROWY,DBLRC+2.
+	SUB	ASCENT,DBLRC+2.
+	MOV	#4000.,DBLRC+4.
+	MOV	CELLH,DBLRC+6.
+	MOV	#OUTBUF,R0
+	MOV	#DBLCP,R1
+	CLR	R2
+	CALL	XCLPR
+	CALL	SENDREQ
+	BCS	90$
+50$:
+	TST	CLRON
+	BEQ	60$
+	MOV	RPRM+4.,R0		; this run's GC takes its color
+	MOV	RPRM+6.,R1
+	MOV	DBATT,R4
+	JSR	PC,CLSGC
+	BCS	90$
+60$:
+	MOV	#OUTBUF,R0
+	MOV	#RPRM,R1
+	CLR	R2
+	CALL	XIMTXT
+	CALL	SENDREQ
+	BCS	90$
+	MOV	CELLW,R3
+	ASL	R3
+	MOV	RPRM+12.,R2
+	MUL	R3,R2
+	ADD	R3,RPRM+8.
+	JMP	10$
+80$:
+	CLC
+90$:
+	MOV	(SP)+,R0		; MOV keeps carry
+	MOV	(SP)+,R0
+	MOV	(SP)+,R0
+	RTS	PC
+
+; R1 = a run's first cell on the row at ROWPTR: CLPC = the color there and
+; DBLIM = the cell where it next changes (all ones: nowhere).  The row's list is
+; the live, history or (on the status line, never double) no list, as for
+; CLROW; list columns are cell columns.  Keeps R1 and R4; clobbers R0, R2, R3
+; and R5.
+	.ENABL	LSB
+DBCOL:
+	CLR	CLPC
+	MOV	#ROWCB,R5
+	MOV	ROWIDX,R2
+	SUB	VIEWBACK,R2
+	BLT	10$
+	MUL	#CLRSLT,R2		; the product is in R3
+	ADD	#CLRTAB,R3
+	MOV	R3,R5
+10$:	MOV	R1,R0
+	SUB	ROWPTR,R0
+	ASR	R0			; R0 = the column
+	CLR	R2
+	BISB	(R5)+,R2		; entries
+	BEQ	40$
+20$:	CMPB	(R5),R0
+	BHI	30$
+	MOVB	1(R5),R3
+	SWAB	R3
+	BISB	2(R5),R3
+	MOV	R3,CLPC
+	ADD	#3,R5
+	SOB	R2,20$
+	BR	40$
+30$:	CLR	R3			; the next change, as a cell address
+	BISB	(R5),R3
+	ASL	R3
+	ADD	ROWPTR,R3
+	MOV	R3,DBLIM
+40$:	RTS	PC

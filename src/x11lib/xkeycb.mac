@@ -1,0 +1,175 @@
+; xkeycb.mac -- the keyboard fetch and key decoding that every X11 client with a keyboard repeated:
+; X11KGT (GetKeyboardMapping, the reply, the walk), X11KSY (keysym to small key code) and X11KEV
+; (KeyPress event to character).  A task-side driver: X11KGT calls the caller's write and read routines,
+; which a supervisor-mode routine cannot, and the other two are small enough to cost nothing in X11RES
+; (no new supervisor code or entries; only the pure X11KMI, XGKMAP and X11G32 are used from it).
+;
+; X11KGT: R0=parameter block, R1=I/O pair (write entry at 0, read entry at 2, as for X11PIX),
+;         R3=per-keycode callback (as for X11KMP).
+;   Block, decimal byte offsets:
+;     00 byte first keycode    01 byte keycode count
+;     04 buffer pointer        06 buffer size in bytes (the request, the reply header and the keysyms)
+;   Sends GetKeyboardMapping, reads packets until the reply (events that arrive first are skipped; the
+;   caller redraws; an X error fails), reads the keysyms and walks them with X11KMP. The caller sets its
+;   key table to unknown before the call. Returns R0=keycodes visited and C clear, or C set with
+;   R0=1 when the write or a read failed (the connection is gone), R0=2 when the reply is not usable
+;   (an X error, a bad reply, or the keysyms do not fit in the buffer). Clobbers R1-R5.
+;   The callback is X11KMP's: R0:R1=first keysym, R2=keycode index in this request, R4=the keycode's
+;   keysyms (wire bytes), R5=keysyms per keycode.
+;
+; X11KSY: R0:R1=keysym (low, high). Returns R0=the key code: the character for printable ASCII,
+;         1 Up, 2 Down, 3 Right, 4 Left, XKUNK for anything else. Clobbers nothing else.
+;
+; X11KEV: R0=KeyPress event packet, R1=key table (one byte per keycode from the first one), R2=first
+;         keycode, R3=last keycode. Returns R0=the table entry, a letter with Control held as its control
+;         character, C clear; C set when the keycode is outside the table or its entry is XKUNK.
+;         Clobbers R1, R4 and R5.
+
+	.TITLE	XKEYCB Keyboard fetch and key decoding
+	.IDENT	/V0.01/
+	.LIBRARY	/SY:[X11]X11.MLB/
+	.MCALL	X11KY$
+	X11KY$
+	.PSECT	XCODE,I,RO
+
+; Stack slots in X11KGT.
+KGTOT	= 0.			; bytes in the reply and the keysyms
+KGBLK	= 2.			; the parameter block
+KGIO	= 4.			; the I/O pair
+KGCB	= 6.			; the per-keycode callback
+
+	.ENABL	LSB
+X11KGT::
+	MOV	R3,-(SP)
+	MOV	R1,-(SP)
+	MOV	R0,-(SP)
+	CLR	-(SP)
+	MOV	R0,R1			; the first keycode and count bytes are the request parameters
+	MOV	4(R0),R0
+	CLR	R2
+	CALL	XGKMAP
+	MOV	KGIO(SP),R2
+	CALL	@0(R2)
+	BCS	85$
+10$:
+	MOV	KGBLK(SP),R3
+	MOV	4(R3),R0
+	MOV	#32.,R1
+	MOV	KGIO(SP),R2
+	CALL	@2(R2)
+	BCS	85$
+	MOV	KGBLK(SP),R3
+	MOVB	@4(R3),R0
+	BIC	#^C177,R0
+	CMP	R0,#1
+	BEQ	20$
+	TST	R0
+	BEQ	80$			; an X error
+	BR	10$			; an event: skipped
+20$:
+	MOV	4(R3),R0
+	ADD	#4,R0
+	CLR	R1
+	CALL	X11G32			; the reply length in 4-byte units
+	TST	R1
+	BNE	80$
+	ASL	R0
+	ASL	R0
+	MOV	KGBLK(SP),R3
+	MOV	6(R3),R1
+	SUB	#32.,R1
+	BLO	80$
+	CMP	R0,R1
+	BHI	80$
+	MOV	R0,R1
+	ADD	#32.,R0
+	MOV	R0,KGTOT(SP)
+	MOV	4(R3),R0
+	ADD	#32.,R0
+	MOV	KGIO(SP),R2
+	CALL	@2(R2)
+	BCS	85$
+	MOV	KGBLK(SP),R3
+	MOV	4(R3),R0
+	MOV	KGTOT(SP),R1
+	CLR	R2
+	MOV	KGCB(SP),R3
+	CALL	X11KMP
+	BCS	80$
+	ADD	#8.,SP
+	CLC
+	RTS	PC
+80$:
+	MOV	#2,R0				; the reply is not usable
+	BR	86$
+85$:
+	MOV	#1,R0				; a transfer failed
+86$:
+	ADD	#8.,SP
+	SEC
+	RTS	PC
+
+	.ENABL	LSB
+X11KSY::
+	TST	R1
+	BNE	25$
+	CMP	R0,#40
+	BLO	20$
+	CMP	R0,#176
+	BHI	20$
+	RTS	PC			; printable ASCII
+20$:
+	CMP	R0,#XKUP
+	BEQ	31$
+	CMP	R0,#XKDN
+	BEQ	32$
+	CMP	R0,#XKRT
+	BEQ	33$
+	CMP	R0,#XKLF
+	BEQ	34$
+25$:
+	MOV	#XKUNK,R0
+	RTS	PC
+31$:
+	MOV	#1,R0
+	RTS	PC
+32$:
+	MOV	#2,R0
+	RTS	PC
+33$:
+	MOV	#3,R0
+	RTS	PC
+34$:
+	MOV	#4,R0
+	RTS	PC
+
+	.ENABL	LSB
+X11KEV::
+	MOV	R0,R5
+	MOVB	1(R5),R4
+	BIC	#^C377,R4
+	CMP	R4,R2
+	BLO	80$
+	CMP	R4,R3
+	BHI	80$
+	SUB	R2,R4
+	ADD	R4,R1
+	MOVB	(R1),R0
+	BIC	#^C377,R0
+	CMP	R0,#XKUNK
+	BEQ	80$
+	CMP	R0,#'a			; Control with a letter gives the control character
+	BLO	90$
+	CMP	R0,#'z
+	BHI	90$
+	BIT	#XKCTRL,28.(R5)
+	BEQ	90$
+	BIC	#^C37,R0
+90$:
+	CLC
+	RTS	PC
+80$:
+	SEC
+	RTS	PC
+
+	.END

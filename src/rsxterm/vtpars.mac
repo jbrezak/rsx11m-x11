@@ -1,0 +1,221 @@
+; vtpars.mac -- the VT stream parser
+;
+; VT102 takes one byte of TTDRV output. The state (VPST) says what the byte
+; is part of: text and C0 controls here, escape sequences in VTESC, CSI
+; parameters here and the commands in VTCSI, DCS headers here, ReGIS in the
+; ReGIS overlay. State persists across output slices.
+
+	.TITLE	VTPARS
+	.SBTTL	RSXTERM VT pars
+	.IDENT	/V0.02/
+	.LIBRARY	/LB:[1,1]BQTMAC/
+	.INCLUDE	/vtdef.mac/
+
+	.PSECT	VTCOD,I,RO
+
+; R0 is one output byte. C0 controls can occur within a sequence.
+	.ENABL	LSB
+VT102::
+	CMP	VPLVL,#2		; levels 2, 3: 8-bit C1
+	BLO	5$			; 200-237 = ESC + byte-100
+	CMP	R0,#200
+	BLO	5$			; in 200-237?
+	CMP	R0,#240
+	BHIS	5$
+	SUB	#100,R0
+	CLR	VPST			; yes: handle as ESC x
+	JMP	VPESIN
+5$:	CMP	R0,#VTESC		; ESC starts a sequence from
+	BNE	10$
+	MOV	#VPESCP,VPST		; any state
+	RTS	PC
+10$:	CMP	R0,#30			; CAN and SUB
+	BEQ	80$
+	CMP	R0,#32
+	BEQ	80$			; abandon it
+	CMP	VPST,#VPSTR		; inside a string only its
+	BLO	15$			; end matters; drop the rest
+	CMP	VPST,#VPREG		; except ReGIS, which reads it
+	BNE	12$
+	JMP	REGBYT			; JMP: segment replaced
+12$:	CMP	R0,#7			; BEL ends an OSC string
+	BEQ	80$
+	CMP	VPST,#VPSTR
+	BEQ	90$
+	JMP	VPDCSB			; a DCS header or a DECRQSS request
+15$:	CMP	R0,#40			; a graphic or space?
+	BHIS	30$
+	CMP	R0,#13			; the C0 controls below CR go
+	BLO	25$			; (BEL is rung first)
+	CMP	R0,#14			; out as they are; VT and FF
+	BHI	16$
+	MOV	#12,R0			; act as LF (12)
+20$:	TST	VPNRCM			; national mode is 7-bit
+	BEQ	19$
+	BIC	#200,R0
+19$:	JSR	PC,VPMAP		; GL/GR mapping
+	TST	STACT			; the status line takes the data
+	BEQ	21$
+	JMP	STPUT
+21$:	CMP	R0,#11			; TAB goes by the tab stops
+	BNE	22$
+	JMP	VPHT
+22$:	CMP	R0,#12			; LNM: a line feed returns too
+	BNE	23$
+	TST	VPNEWL
+	BEQ	23$
+	JMP	VPNEL
+23$:	CMP	R0,#40			; remember a graphic, for REP
+	BLO	24$
+	MOV	R0,VPLAST
+24$:	JSR	PC,VPLNR		; protect, line attribute
+	JMP	PUTCHAR			; draw it
+16$:	CMP	R0,#16			; SO shifts G1 into GL, SI shifts G0
+	BNE	18$
+	MOV	#1,VPGL
+	RTS	PC
+18$:	CMP	R0,#17			; SI
+	BNE	20$
+	CLR	VPGL
+	RTS	PC
+30$:	CMP	R0,#177
+	BEQ	90$			; DEL is ignored
+	TST	VPST
+	BEQ	20$			; ground state: print it
+	CMP	VPST,#VPCSI		; CSI bytes
+	BNE	40$
+	JMP	VPCSIN
+40$:	CMP	VPST,#VPESCP		; the byte after ESC
+	BNE	45$
+	CLR	VPST
+	JMP	VPESIN
+45$:	CMP	VPST,#VPCHAR		; ESC # n: line attributes and DECALN
+	BNE	44$
+	JSR	PC,VPLINE
+	BR	80$
+44$:	CMP	VPST,#VPESCI		; ESC x... final ends it
+	BNE	80$
+	CMP	R0,#60			; an intermediate (under 60)?
+	BHIS	46$
+	MOV	VPINT,R1		; keep a second intermediate (ESC ( % 5)
+	BIT	#177400,R1		; the first is in the low byte,
+	BNE	90$
+	SWAB	R0			; add the second above it
+	BIS	R0,VPINT
+	SWAB	R0
+	RTS	PC
+46$:
+	JSR	PC,VPESCF		; the final byte
+80$:	CLR	VPST			; back to the ground state
+	CLR	VPRQF
+90$:	RTS	PC
+25$:	CMP	R0,#7			; BEL: the main loop rings it
+	BNE	20$
+	MOV	#1,BELLF
+	RTS	PC
+
+; Collect bounded decimal parameters. Consume unsupported
+; parameter and intermediate bytes through the next CSI final.
+	.ENABL	LSB
+VPCSIN:
+	CMP	R0,#100			; a final byte (100 and up)?
+	BLO	10$
+	CLR	VPST			; leave CSI
+	TST	VPSKIP			; a bad sequence is dropped
+	BNE	90$
+	JMP	VPCMD			; dispatch it
+10$:	TST	VPSKIP			; already bad: swallow
+	BNE	90$
+	CMP	R0,#60			; intermediates: keep the
+	BHIS	15$			; first; a late one is bad
+	TST	VPINT
+	BNE	80$
+	MOV	R0,VPINT
+	BR	90$
+15$:	TST	VPINT
+	BNE	80$
+	CMP	R0,#'?			; DEC private
+	BNE	16$
+	MOV	#1,VPPRIV
+	BR	90$
+16$:	CMP	R0,#'>			; CSI > c: secondary DA
+	BNE	20$
+	MOV	#2,VPPRIV
+	BR	90$
+20$:	CMP	R0,#';
+	BNE	30$
+	CMP	VPIDX,#2*<VPMAXP-1>	; no room for another
+	BHIS	80$
+	ADD	#2,VPIDX		; next parameter
+	BR	90$
+30$:	SUB	#'0,R0			; a digit?
+	CMP	R0,#9.
+	BHI	80$
+	MOV	VPIDX,R2		; which parameter
+	MOV	VPNUM(R2),R1
+	CMP	R1,#99.			; clamp: no larger than 999
+	BHI	80$
+	MUL	#10.,R1			; accumulate
+	ADD	R0,R1
+	MOV	R1,VPNUM(R2)
+	BR	90$
+80$:	MOV	#1,VPSKIP		; unsupported: skip to the final
+90$:	RTS	PC
+
+; DCS header and DECRQSS request bytes. R0 is the byte; the state is VPDCS
+; (parameters, intermediates, final) or VPRQS (the request text after DCS $ q).
+; Any other DCS becomes a plain string that is swallowed to ST.
+	.ENABL	LSB
+VPDCSB:
+; ; VPDCSB -- In: R0 = a byte after DCS.
+	CMP	VPST,#VPRQS
+	BEQ	50$
+	CMP	VPST,#VPTABS		; DECRSPS tab stop list
+	BNE	5$
+	JMP	VPTBCH
+5$:
+	CMP	R0,#40
+	BLO	90$
+	CMP	R0,#60			; an intermediate byte?
+	BHIS	20$
+	TST	VPINT
+	BNE	90$
+	MOV	R0,VPINT
+	RTS	PC
+20$:	CMP	R0,#100			; a final byte?
+	BHIS	25$
+	MOV	R0,VPDPS		; no: keep the last parameter byte
+	RTS	PC
+25$:	CMP	R0,#'t			; 2 $ t: restore the tab stops
+	BNE	28$
+	CMP	VPINT,#'$
+	BNE	28$
+	CMP	VPDPS,#'2
+	BNE	35$
+	JMP	VPTBST
+28$:
+	CMP	R0,#'q			; $ q: DECRQSS
+	BNE	30$
+	CMP	VPINT,#'$
+	BNE	30$
+	MOV	#VPRQS,VPST		; the text follows
+	CLR	VPRQN
+	MOV	#1,VPRQF
+	RTS	PC
+30$:	CMP	R0,#'p			; DCS p: ReGIS
+	BNE	35$
+	MOV	#VPREG,VPST
+	MOV	#-1,R0
+	JMP	REGBYT
+35$:	MOV	#VPSTR,VPST		; any other DCS: swallow it
+90$:	RTS	PC
+50$:	CMP	R0,#40			; the request text: keep up to
+	BLO	90$
+	MOV	VPRQN,R1
+	CMP	R1,#3			; three bytes (two are valid)
+	BHIS	90$
+	MOVB	R0,VPRQB(R1)
+	INC	VPRQN
+	RTS	PC
+
+	.END

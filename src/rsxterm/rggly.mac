@@ -1,0 +1,242 @@
+; rggly.mac -- ReGIS loadable characters: drawing a T string from a loaded set
+;
+; A core X font cannot be loaded by a client, so a loaded cell is drawn as
+; graphics: each run of set pixels in a row becomes a filled quadrilateral,
+; through the F( ) fill path.  Writing color and mode apply as for vectors,
+; and any of the eight directions costs only the rotation of the corners.
+;
+; The 8 x 10 cell is scaled to the unit cell of the T size: RGTH high and
+; RGTW*8/9 wide (Sn is 9n by 15n around 8n by 15n).  Characters advance by
+; RGTW.  A set or a call letter that was never loaded is a solid block (the
+; VM pages are filled with 377 when allocated).
+; A sub-overlay: it may call the core only.
+
+	.TITLE	RGGLY
+	.SBTTL	RSXTERM ReGIS loaded glyphs
+	.IDENT	/V0.01/
+	.LIBRARY	/LB:[1,1]BQTMAC/
+	.INCLUDE	/rgdef.mac/
+
+	.PSECT	VTCOD,I,RO
+
+; Draw the RGTLEN characters in RGTXT from set RGALF with the top left of the
+; first cell at the current position, and move past them.  Stands in for
+; REGTXD.
+	.ENABL	LSB
+REGGLY::
+	JSR	PC,REGRDY		; the pixmap and the pen GC
+	BCS	80$
+	MOV	RGTW,R1
+	MUL	#8.,R1			; R1 = the low word
+	MOV	R1,R3
+	CLR	R2
+	DIV	#9.,R2
+	TST	R2
+	BNE	10$
+	INC	R2
+10$:	MOV	R2,GLUW
+	CLR	GLIX
+20$:	CMP	GLIX,RGTLEN
+	BHIS	80$
+	JSR	PC,GLCHR
+	MOV	RGTDR,R0		; on to the next character
+	MOV	RGTW,R1
+	JSR	PC,GLVEC
+	ADD	R2,RGX
+	ADD	R3,RGY
+	INC	GLIX
+	BR	20$
+80$:	CLR	RGTLEN
+	CLR	RGARF
+	RTS	PC
+
+; Draw character GLIX.
+	.ENABL	LSB
+GLCHR:
+	CLR	GLVAD			; no page: a block
+	CLR	GLPTR
+	MOV	GLIX,R1
+	MOVB	RGTXT(R1),R1
+	BIC	#^C377,R1
+	SUB	#40,R1
+	BLT	20$
+	CMP	R1,#96.
+	BHIS	20$
+	MOV	RGALF,R2
+	DEC	R2
+	ASH	#2,R2
+	CMP	R1,#48.
+	BLO	10$
+	SUB	#48.,R1
+	ADD	#2,R2
+10$:	MOV	GLYH(R2),R2
+	BEQ	20$
+	MOV	R2,GLVAD
+	MUL	#10.,R1			; R1 = the low word
+	MOV	R1,-(SP)
+	MOV	R2,R1
+	CALL	$CVLOK
+	BCS	15$
+	ADD	(SP)+,R0
+	MOV	R0,GLPTR
+	BR	20$
+15$:	TST	(SP)+
+	CLR	GLVAD
+20$:	CLR	GLROW
+30$:	MOV	#377,GLBIT
+	TST	GLPTR
+	BEQ	35$
+	MOV	GLPTR,R0
+	ADD	GLROW,R0
+	MOVB	(R0),R0
+	BIC	#^C377,R0
+	MOV	R0,GLBIT
+35$:	MOV	GLROW,R1		; the row's top and bottom
+	JSR	PC,GLYSC
+	MOV	R0,GLY0
+	MOV	GLROW,R1
+	INC	R1
+	JSR	PC,GLYSC
+	MOV	R0,GLY1
+	CMP	R0,GLY0
+	BEQ	60$
+	CLR	GLCOL
+40$:	TSTB	GLBIT			; bit 7 is the leftmost pixel left
+	BMI	45$
+	INC	GLCOL
+	ASLB	GLBIT
+	BNE	40$
+	BR	60$
+45$:	MOV	GLCOL,GLX0		; a run of set pixels
+50$:	INC	GLCOL
+	ASLB	GLBIT
+	BMI	50$
+	MOV	GLX0,R1
+	JSR	PC,GLXSC
+	MOV	R0,GLX0
+	MOV	GLCOL,R1
+	JSR	PC,GLXSC
+	CMP	R0,GLX0
+	BEQ	55$
+	MOV	R0,GLX1
+	JSR	PC,GLBOX
+55$:	TSTB	GLBIT
+	BNE	40$
+60$:	INC	GLROW
+	CMP	GLROW,#10.
+	BLO	30$
+	TST	GLVAD
+	BEQ	90$
+	MOV	GLVAD,R1
+	CALL	$UNLPG
+90$:	RTS	PC
+
+; R1 = a pixel column -> R0 = its x in the unit cell.  R2 changed.
+	.ENABL	LSB
+GLXSC:
+	MUL	GLUW,R1			; R1 = the low word
+	MOV	R1,R0
+	ASR	R0
+	ASR	R0
+	ASR	R0
+	RTS	PC
+
+; R1 = a pixel row -> R0 = its y in the unit cell.  R1 changed.
+	.ENABL	LSB
+GLYSC:
+	MUL	RGTH,R1			; R1 = the low word
+	CLR	R0			; R0:R1 / 10
+	DIV	#10.,R0
+	RTS	PC
+
+; Fill the box GLX0,GLY0 to GLX1,GLY1 of the current cell, turned to the text
+; direction, as a four cornered F( ) figure.
+	.ENABL	LSB
+GLBOX:
+	MOV	#RGVTX,GLCNR
+	MOV	GLX0,R0
+	MOV	GLY0,R1
+	JSR	PC,GLPNT
+	MOV	GLX1,R0
+	MOV	GLY0,R1
+	JSR	PC,GLPNT
+	MOV	GLX1,R0
+	MOV	GLY1,R1
+	JSR	PC,GLPNT
+	MOV	GLX0,R0
+	MOV	GLY1,R1
+	JSR	PC,GLPNT
+	MOV	#4,RGNV
+	MOV	#3,RGARF
+	JSR	PC,REGDRW
+	CLR	RGARF
+	CLR	RGNV
+	RTS	PC
+
+; Store the window position of the cell point R0 (along the string), R1 (down
+; the cell) as the next corner.
+	.ENABL	LSB
+GLPNT:
+	MOV	R1,-(SP)
+	MOV	R0,R1
+	MOV	RGTDR,R0
+	JSR	PC,GLVEC
+	MOV	(SP)+,R1
+	ADD	RGX,R2
+	ADD	RGY,R3
+	MOV	R2,-(SP)
+	MOV	R3,-(SP)
+	MOV	RGTDR,R0		; "down" is 6 steps anticlockwise
+	ADD	#6,R0
+	BIC	#^C7,R0
+	JSR	PC,GLVEC
+	ADD	(SP)+,R3
+	ADD	(SP)+,R2
+	ADD	#REGOFS,R2
+	ADD	#REGOFS,R3
+	MOV	GLCNR,R0
+	MOV	R2,(R0)+
+	MOV	R3,(R0)+
+	MOV	R0,GLCNR
+	RTS	PC
+
+; A vector of length R1 in direction R0 (0..7, anticlockwise from east, screen
+; y down).  Out: R2 = dx, R3 = dy.  R0, R4, R5 changed; R1 kept.
+	.ENABL	LSB
+GLVEC:
+	MOV	R0,-(SP)
+	JSR	PC,GLAXS
+	MOV	R2,R3
+	MOV	(SP),R0
+	ADD	#2,R0
+	BIC	#^C7,R0
+	JSR	PC,GLAXS
+	MOV	R2,-(SP)		; the y part
+	MOV	R3,R2			; R2 = x
+	MOV	(SP)+,R3
+	TST	(SP)+
+	RTS	PC
+
+; R1 times the cosine of R0 * 45 degrees.  Out: R2.  R4, R5 changed.
+	.ENABL	LSB
+GLAXS:
+	CLR	R2
+	CMP	R0,#2
+	BEQ	90$
+	CMP	R0,#6
+	BEQ	90$
+	MOV	R1,R2
+	BIT	#1,R0
+	BEQ	10$
+	MOV	R1,R4			; diagonal: times 181/256
+	MUL	#181.,R4
+	ASHC	#-8.,R4
+	MOV	R5,R2
+10$:	CMP	R0,#3
+	BLO	90$
+	CMP	R0,#5
+	BHI	90$
+	NEG	R2
+90$:	RTS	PC
+
+	.END

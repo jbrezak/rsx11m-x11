@@ -1,0 +1,165 @@
+; XICNTST.MAC -- Test the icon builders and X11ICN without an X server.
+;
+; For each of the eight icons at 16, 32 and 64 pixels (an icon that has no 16-pixel
+; version is skipped), XICBLD builds the resource
+; image; X11ICN then converts it to requests, which a capture callback sums.
+; Each result is printed as octal words:
+;   IMG number size bytes sum1 sum2   (the built resource image)
+;   ICN number size bytes sum1 sum2   (the whole request stream)
+; sum1 is the byte sum and sum2 the running sum of sum1 (both mod 65536).
+; tools/xpm2mac.py --expect prints the values computed from the XPM files;
+; test/x11lib/xicntst.py compares the two.
+
+	.TITLE	XICON codec test
+	.IDENT	/V0.01/
+	.LIBRARY	/LB:[1,1]BQTMAC/
+	.LIBRARY	/SY:[X11]X11.MLB/
+	.MCALL	X11IC$
+	.MCALL	.MSG, EXIT$S
+	X11IC$
+
+	.PSECT	TSTDAT,D,RW
+IMG:	.BLKB	1408.
+SCR:	.BLKB	1024.
+BLK:	.BLKB	XI.SIZ
+PIXTAB:	.BLKW	30.
+CBPAIR:	.WORD	CAPCB,0
+S1:	.WORD	0
+S2:	.WORD	0
+NBYTE:	.WORD	0
+ICONNO:	.WORD	0
+SIZE:	.WORD	0
+LEN:	.WORD	0
+STAGE:	.WORD	0
+CBNO:	.WORD	0
+CLEN:	.WORD	0
+CSUM:	.WORD	0
+
+	.PSECT	TSTCOD,I,RO
+
+; SUMBUF: add the R1 bytes at R0 to the stream sums and to CSUM.
+	.ENABL	LSB
+SUMBUF:
+	TST	R1
+	BEQ	90$
+10$:
+	CLR	R2
+	BISB	(R0)+,R2
+	ADD	R2,CSUM
+	ADD	R2,S1
+	ADD	S1,S2
+	INC	NBYTE
+	SOB	R1,10$
+90$:
+	RTS	PC
+
+; Capture callback for X11ICN: R0 buffer, R1 length. Adds the bytes to the
+; stream sums and prints a checksum for this one request.
+	.ENABL	LSB
+CAPCB:
+	MOV	R1,CLEN
+	CLR	CSUM
+	JSR	PC,SUMBUF
+	.MSG	<"CB %P %P %P %P %P">,<ICONNO,SIZE,CBNO,CLEN,CSUM>
+	INC	CBNO
+	CLC
+	RTS	PC
+
+	.ENABL	LSB
+START:
+	MOV	#1,STAGE
+	MOV	#XICPAL,R0
+	MOV	#PIXTAB,R1
+	MOV	#15.,R3
+10$:
+	CLR	R2
+	BISB	(R0)+,R2
+	CLR	R4
+	BISB	(R0)+,R4
+	SWAB	R4
+	BISB	(R0)+,R4
+	MOV	R4,(R1)+
+	MOV	R2,(R1)+
+	SOB	R3,10$
+	CLR	ICONNO
+20$:
+	MOV	#16.,SIZE
+	JSR	PC,ONE
+	BCS	80$
+	MOV	#32.,SIZE
+	JSR	PC,ONE
+	BCS	80$
+	MOV	#64.,SIZE
+	JSR	PC,ONE
+	BCS	80$
+	INC	ICONNO
+	CMP	ICONNO,#8.
+	BLO	20$
+	.MSG	<"XICNTST: done">
+	EXIT$S
+80$:
+	.MSG	<"XICNTST: failed at stage %P icon %P">,<STAGE,ICONNO>
+	EXIT$S
+
+; Build and convert one icon.
+	.ENABL	LSB
+ONE:
+	MOV	#2,STAGE
+	MOV	#IMG,R0
+	MOV	ICONNO,R1
+	MOV	SIZE,R2
+	JSR	PC,XICBLD
+	BCC	10$
+	CMP	SIZE,#16.
+	BNE	5$
+	CLC
+	RTS	PC
+5$:
+	SEC
+	JMP	90$
+10$:
+	SUB	#IMG,R0
+	MOV	R0,LEN
+	CLR	S1
+	CLR	S2
+	CLR	NBYTE
+	MOV	#IMG,R0
+	MOV	LEN,R1
+	JSR	PC,SUMBUF
+	.MSG	<"IMG %P %P %P %P %P">,<ICONNO,SIZE,LEN,S1,S2>
+	MOV	#3,STAGE
+	MOV	#IMG,BLK+XI.RES
+	MOV	#PIXTAB,BLK+XI.TAB
+	MOV	#^X2233,BLK+XI.BG
+	MOV	#^X0011,BLK+XI.BG+2
+	MOV	#4,BLK+XI.BPP
+	CLR	BLK+XI.BO
+	CLR	BLK+XI.BIT
+	MOV	#^X0100,BLK+XI.DRW
+	MOV	#^X0020,BLK+XI.DRW+2
+	MOV	#24.,BLK+XI.DEP
+	MOV	#^X0101,BLK+XI.PMC
+	MOV	#^X0020,BLK+XI.PMC+2
+	MOV	#^X0102,BLK+XI.PMM
+	MOV	#^X0020,BLK+XI.PMM+2
+	MOV	#^X0103,BLK+XI.GC
+	MOV	#^X0020,BLK+XI.GC+2
+	MOV	#^X0104,BLK+XI.GMD
+	MOV	#^X0020,BLK+XI.GMD+2
+	CLR	BLK+XI.GMF
+	MOV	#SCR,BLK+XI.BUF
+	MOV	#1024.,BLK+XI.BSZ
+	MOV	#CBPAIR,BLK+XI.CB
+	CLR	S1
+	CLR	S2
+	CLR	NBYTE
+	CLR	CBNO
+	MOV	#BLK,R0
+	JSR	PC,X11ICN
+	BCS	90$
+	.MSG	<"ICN %P %P %P %P %P">,<ICONNO,SIZE,NBYTE,S1,S2>
+	CLC
+90$:
+	RTS	PC
+
+	.END	START

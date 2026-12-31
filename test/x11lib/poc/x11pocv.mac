@@ -1,0 +1,140 @@
+; X11POCV.MAC -- PoC 8: the callback lives in an overlay.  The root holds the
+; context block, the trampoline and a table of callback entries.  Each entry
+; is a symbolic reference to a routine in an overlay segment, so TKB stores the
+; address of its autoload vector in the root; the library RTTs to that vector,
+; the overlay loader runs in user mode on the shared stack, and the callback
+; returns to the trampoline as before.  The same stack, registers and status
+; contract as PoC 2 must hold when a different overlay has to be loaded for
+; each call.
+
+	.TITLE	X11POCV Overlay callback test
+	.IDENT	/V0.01/
+	.LIBRARY	/LB:[1,1]BQTMAC/
+	.MCALL	.MSG, EXIT$S
+	.INCLUDE	/pocdef.mac/
+
+	.PSECT	TSTDAT,D,RW
+STAGE:	.WORD	0
+DBG0:	.WORD	0
+DBG1:	.WORD	0
+DBG2:	.WORD	0
+SAVSP:	.WORD	0
+LOOPN:	.WORD	0
+IDX:	.WORD	0
+CTX:	.WORD	XUPTR,0,1.,2.,3.,0,0,0,0,0,0,0,0
+CTAB:	.WORD	CBA,CBB,CBC		; symbolic: autoload vectors
+EXPT:	.WORD	106.,206.,306.
+
+	.PSECT	TSTCOD,I,RO
+	.ENABL	LSB
+START:
+	JSR	PC,T8A
+	BCS	80$
+	JSR	PC,T8B
+	BCS	80$
+	.MSG	<"X11POCV: overlay callbacks passed">
+	BR	90$
+80$:
+	.MSG	<"X11POCV: stage %D failed R0=%O R1=%O R2=%O">,<STAGE,DBG0,DBG1,DBG2>
+90$:
+	EXIT$S
+	.DSABL	LSB
+
+	.ENABL	LSB
+FAIL:
+	MOV	R0,DBG0
+	MOV	R1,DBG1
+	MOV	R2,DBG2
+	SEC
+	RTS	PC
+	.DSABL	LSB
+
+XUPTR:
+	JMP	XUPRET
+
+; CALL1: one upcall to the entry in R4 (a CTAB value); C set on a mismatch of
+; the result with the word at R5.  Clobbers R0-R3.
+	.ENABL	LSB
+CALL1:
+	MOV	R4,CTX+PC.CB
+	MOV	SP,SAVSP
+	MOV	#CTX,R0
+	CALL	PUP1
+	BCS	80$
+	CMP	SP,SAVSP
+	BNE	80$
+	CMP	CTX+PC.RES,(R5)
+	BNE	80$
+	CLC
+	RTS	PC
+80$:
+	JMP	FAIL
+	.DSABL	LSB
+
+; Stage 50-53: each overlay in turn, then A again (it was displaced by B).
+	.ENABL	LSB
+T8A:
+	MOV	#50.,STAGE
+	MOV	#CBA,R4			; a symbolic reference in code: a vector
+	MOV	#EXPT,R5
+	JSR	PC,CALL1
+	BCS	80$
+	INC	STAGE			; 51: B displaces A
+	MOV	#CBB,R4
+	MOV	#EXPT+2,R5
+	JSR	PC,CALL1
+	BCS	80$
+	INC	STAGE			; 52: A again
+	MOV	#CBA,R4
+	MOV	#EXPT,R5
+	JSR	PC,CALL1
+	BCS	80$
+	INC	STAGE			; 53: CBC, in A, calls the library
+	MOV	#CBC,R4
+	MOV	#EXPT+4,R5
+	JSR	PC,CALL1
+	BCS	80$
+	CLC
+	RTS	PC
+80$:
+	JMP	FAIL
+	.DSABL	LSB
+
+; Stage 54-55: entries from the root table, round robin, 60 upcalls; then the
+; nested three-level library routine with an overlay callback.
+	.ENABL	LSB
+T8B:
+	MOV	#54.,STAGE
+	MOV	#60.,LOOPN
+	CLR	IDX
+10$:
+	MOV	IDX,R0
+	ASL	R0			; byte index into CTAB / EXPT
+	MOV	CTAB(R0),R4
+	MOV	#EXPT,R5
+	ADD	R0,R5
+	JSR	PC,CALL1
+	BCS	80$
+	INC	IDX
+	CMP	IDX,#3
+	BLO	20$
+	CLR	IDX
+20$:
+	DEC	LOOPN
+	BNE	10$
+	INC	STAGE			; 55
+	MOV	#CBB,CTX+PC.CB
+	MOV	SP,SAVSP
+	MOV	#CTX,R0
+	CALL	PUP3
+	BCS	80$
+	CMP	SP,SAVSP
+	BNE	80$
+	CMP	CTX+PC.RES,#206.
+	BNE	80$
+	CLC
+	RTS	PC
+80$:
+	JMP	FAIL
+	.DSABL	LSB
+	.END	START

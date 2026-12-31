@@ -1,0 +1,272 @@
+; vtprobe.mac -- Send VT3xx queries to the terminal and show the replies.
+; Run in RSXTERM: RUN SY:[X11]VTPROBE. It clears the screen, writes each
+; query raw, reads the terminal's reply without echo and prints one line per
+; query: the tag letter, then the reply with ESC shown as ^ and a byte of 200
+; to 237 octal or more as <hh> (hex). test/rsxterm/vt-levels.py compares the
+; lines with the expected text.
+	.TITLE	VTPROBE terminal reply probe
+	.IDENT	/V0.01/
+	.MCALL	ALUN$S,QIOW$S,EXIT$S
+
+TF.TMO	= 200			; read with timeout (not in the macro library here)
+SF.SMC	= 2440			; set multiple characteristics
+TC.8BC	= 67			; pass 8-bit characters on read
+TILUN	= 1
+TIEFN	= 1
+ESCCHR	= 33
+CSI8	= 233
+
+	.PSECT	DATA,D,RW
+IOSB:	.BLKW	2
+PTR:	.WORD	0
+TAG:	.WORD	0
+RBUF:	.BLKB	32.
+OUTB:	.BLKB	80.
+OUTL:	.WORD	0
+
+	.PSECT	TEXT,D,RO
+CLEAR:	.BYTE	ESCCHR
+	.ASCII	/[H/
+	.BYTE	ESCCHR
+	.ASCII	/[J/
+CLEARL	= .-CLEAR
+SMCB:	.BYTE	TC.8BC,1
+
+; Each query: address, length, reply length expected.
+TABLE:	.WORD	QA,QAL,15.
+	.WORD	QB,QBL,8.
+	.WORD	QC,QCL,7.
+	.WORD	QD,QDL,8.
+	.WORD	QE,QEL,15.
+	.WORD	QF,QFL,14.
+	.WORD	QG,QGL,7.
+	.WORD	QH,QHL,3.
+	.WORD	QI,QIL,4.
+	.WORD	QJ,QJL,5.
+	.WORD	QK,QKL,13.
+	.WORD	QL,QLL,10.
+	.WORD	QM,QML,10.
+	.WORD	QN,QNL,10.
+	.WORD	QO,QOL,12.
+	.WORD	QP,QPL,7.
+	.WORD	QQ,QQL,13.
+	.WORD	QR,QRL,11.
+	.WORD	QS,QSL,6.
+	.WORD	QT,QTL,14.
+	.WORD	QU,QUL,20.
+	.WORD	QV,QVL,10.
+	.WORD	0
+
+; A: primary DA at the default level (3)
+QA:	.BYTE	ESCCHR
+	.ASCII	/[c/
+QAL	= .-QA
+; B: DECRQM private mode 7 (autowrap) is set
+QB:	.BYTE	ESCCHR
+	.ASCII	/[?7$p/
+QBL	= .-QB
+; C: DECRQM ANSI mode 4 (insert) is reset
+QC:	.BYTE	ESCCHR
+	.ASCII	/[4$p/
+QCL	= .-QC
+; D: origin mode on, DECSTR, origin mode is reset again
+QD:	.BYTE	ESCCHR
+	.ASCII	/[?6h/
+	.BYTE	ESCCHR
+	.ASCII	/[!p/
+	.BYTE	ESCCHR
+	.ASCII	/[?6$p/
+	.BYTE	ESCCHR
+	.ASCII	/[4;1H/
+QDL	= .-QD
+; E: DECSCL level 3, 7-bit controls, then DA
+QE:	.BYTE	ESCCHR
+	.ASCII	/[63;1"p/
+	.BYTE	ESCCHR
+	.ASCII	/[c/
+QEL	= .-QE
+; F: S8C1T, then DA comes back with a one-byte CSI
+QF:	.BYTE	ESCCHR
+	.ASCII	/ G/
+	.BYTE	ESCCHR
+	.ASCII	/[c/
+QFL	= .-QF
+; G: a one-byte CSI is a CSI at level 3: DECRQM mode 7, reply with 8-bit CSI
+QG:	.BYTE	CSI8
+	.ASCII	/?7$p/
+QGL	= .-QG
+; H: 8-bit CSI DSR 5, reply CSI 0 n
+QH:	.BYTE	CSI8
+	.ASCII	/5n/
+QHL	= .-QH
+; I: S7C1T, then DSR 5 (ESC [ 0 n)
+QI:	.BYTE	ESCCHR
+	.ASCII	/ F/
+	.BYTE	ESCCHR
+	.ASCII	/[5n/
+QIL	= .-QI
+; J: back to level 1, DA again (the one-byte CSI no longer counts)
+QJ:	.BYTE	ESCCHR
+	.ASCII	/[61"p/
+	.BYTE	ESCCHR
+	.ASCII	/[c/
+QJL	= .-QJ
+; K: DECRQSS for DECSCL at level 1: DCS 1 $ r 61;1 " p ST
+QK:	.BYTE	ESCCHR
+	.ASCII	/P$q"p/
+	.BYTE	ESCCHR
+	.ASCII	/\/
+QKL	= .-QK
+; L: DECSCL level 2, secondary DA (ESC [ > 1 ; 10 ; 0 c)
+QL:	.BYTE	ESCCHR
+	.ASCII	/[62;1"p/
+	.BYTE	ESCCHR
+	.ASCII	/[>c/
+QLL	= .-QL
+; M: DECSCL level 3, secondary DA (ESC [ > 19 ; 1 ; 0 c, VT340)
+QM:	.BYTE	ESCCHR
+	.ASCII	/[63;1"p/
+	.BYTE	ESCCHR
+	.ASCII	/[>c/
+QML	= .-QM
+; N: R(P): the position
+QN:	.BYTE	ESCCHR
+	.ASCII	|PpP[100,200]R(P)|
+	.BYTE	ESCCHR
+	.ASCII	/\/
+QNL	= .-QN
+; O: two reports from one sequence
+QO:	.BYTE	ESCCHR
+	.ASCII	|PpP[5,6]R(P)R(E)|
+	.BYTE	ESCCHR
+	.ASCII	/\/
+QOL	= .-QO
+; P: a negative position
+QP:	.BYTE	ESCCHR
+	.ASCII	|PpP[0,0]P[-5,+3]R(P)|
+	.BYTE	ESCCHR
+	.ASCII	/\/
+QPL	= .-QP
+; Q: R(M(=)): macrograph storage
+QQ:	.BYTE	ESCCHR
+	.ASCII	|Pp@.R(M(=))|
+	.BYTE	ESCCHR
+	.ASCII	/\/
+QQL	= .-QQ
+; R: R(M(x)): a macrograph
+QR:	.BYTE	ESCCHR
+	.ASCII	|Pp@:A V[+1] @;R(M(A))|
+	.BYTE	ESCCHR
+	.ASCII	/\/
+QRL	= .-QR
+; S: an undefined macrograph
+QS:	.BYTE	ESCCHR
+	.ASCII	|PpR(M(Q))|
+	.BYTE	ESCCHR
+	.ASCII	/\/
+QSL	= .-QS
+; T: R(L) with nothing loaded and after naming and loading set 2; R(I)
+QT:	.BYTE	ESCCHR
+	.ASCII	|PpR(L)L(A2)L(A'sym')L"x"FF|
+	.ASCII	|R(L)R(I)|
+	.BYTE	ESCCHR
+	.ASCII	/\/
+QTL	= .-QT
+; U: R(P) under S(A), y going up: a pixel vector keeps its screen direction
+QU:	.BYTE	ESCCHR
+	.ASCII	|PpS(A[0,479][799,0])P[100,100]W(M10)V2R(P)|
+	.ASCII	|P[+5]R(P)W(M1)S(A[0,0][799,479])|
+	.BYTE	ESCCHR
+	.ASCII	/\/
+QUL	= .-QU
+; V: the position is the program's own, not rounded through the screen
+QV:	.BYTE	ESCCHR
+	.ASCII	|PpS(A[0,0][1599,959])P[101,103]R(P)S(A[0,0][799,479])|
+	.BYTE	ESCCHR
+	.ASCII	/\/
+QVL	= .-QV
+
+	.PSECT	CODE,I,RO
+	.ENABL	LSB
+START:
+	ALUN$S	#TILUN,#"TI
+	QIOW$S	#IO.ATT,#TILUN,#TIEFN,,#IOSB	; replies are typeahead, not MCR input
+	QIOW$S	#IO.WAL,#TILUN,#TIEFN,,#IOSB,,<#CLEAR,#CLEARL,#0>
+	MOV	#TABLE,PTR
+	MOV	#'A,TAG
+10$:	MOV	PTR,R4
+	TST	(R4)
+	BNE	15$
+	JMP	90$
+15$:
+	QIOW$S	#IO.WAL,#TILUN,#TIEFN,,#IOSB,,<(R4),2(R4),#0>
+	MOV	PTR,R4
+	QIOW$S	#IO.RAL!TF.RNE!TF.TMO,#TILUN,#TIEFN,,#IOSB,,<#RBUF,4(R4),#2>
+	MOV	#OUTB,R3
+	MOVB	TAG,(R3)+
+	MOVB	#40,(R3)+
+	MOV	IOSB+2,R5
+	BEQ	60$
+	MOV	#RBUF,R2
+20$:	MOVB	(R2)+,R0
+	BIC	#^C377,R0
+	CMP	R0,#15			; CR would move the cursor: show '|'
+	BNE	25$
+	MOV	#'|,R0
+25$:	CMP	R0,#ESCCHR
+	BNE	30$
+	MOVB	#'^,(R3)+
+	BR	50$
+30$:	CMP	R0,#200
+	BLO	40$
+	MOVB	#'<,(R3)+
+	MOV	R0,R1
+	ASH	#-4,R1
+	BIC	#^C17,R1
+	JSR	PC,HEXD
+	MOV	R0,R1
+	BIC	#^C17,R1
+	JSR	PC,HEXD
+	MOVB	#'>,(R3)+
+	BR	50$
+40$:	MOVB	R0,(R3)+
+50$:	SOB	R5,20$
+60$:	.IF DF DEBUG
+	MOVB	#40,(R3)+
+	MOVB	#'s,(R3)+
+	CLR	R1
+	BISB	IOSB,R1
+	MOV	R1,R0
+	ASH	#-4,R1
+	BIC	#^C17,R1
+	JSR	PC,HEXD
+	MOV	R0,R1
+	BIC	#^C17,R1
+	JSR	PC,HEXD
+	CLR	R1
+	BISB	IOSB+1,R1
+	MOVB	#'e,(R3)+
+	BIC	#^C17,R1
+	JSR	PC,HEXD
+	.ENDC
+	MOVB	#15,(R3)+
+	MOVB	#12,(R3)+
+	SUB	#OUTB,R3
+	MOV	R3,OUTL
+	QIOW$S	#IO.WAL,#TILUN,#TIEFN,,#IOSB,,<#OUTB,OUTL,#0>
+	ADD	#6,PTR
+	INC	TAG
+	JMP	10$
+90$:	EXIT$S
+
+; Append the hex digit in R1 to (R3)+.
+	.ENABL	LSB
+HEXD:
+	ADD	#'0,R1
+	CMP	R1,#'9
+	BLE	10$
+	ADD	#7,R1
+10$:	MOVB	R1,(R3)+
+	RTS	PC
+
+	.END	START
