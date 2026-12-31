@@ -151,8 +151,6 @@ X11CTL> SET RESOURCES /MERGE file
 | XWLIB | the Motif-style widget set: main window, frame, buttons, scrollbars, menus, icon grid, tree, tooltips and message dialogs (`XWLIB.OLB`) |
 | PTYCOM | the pseudo-terminal pool that gives each RSXTERM window a TT unit |
 
-The design notes behind the libraries and clients are kept in the private development repository and are not part of this release yet.
-
 ## Build
 
 The build model is `rsx11m.build.json`. With the rsx11m-tools cross tools on the path, `rsx11m-build rsx11m.build.json` assembles and links every task and library on the host. The native MKE makefiles (`makefile.x11`, `makefile.pty`, `tests.mke`) build in `[X11]` on the target with `MKE/MAKEFILE:MAKEFILE.X11`.
