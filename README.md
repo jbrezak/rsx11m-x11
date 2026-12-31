@@ -162,7 +162,7 @@ The release is split into RPM packages (`tools/*.rpm`, built with `mkpkg` from r
 | Package | Contents |
 |---|---|
 | X11 | `X11RES`, `X11CTL`, `X11LIB.OLB`, `XWLIB.OLB`, `X11.MLB`, help |
-| XTERM | RSXTERM, RSXVT, RTSETW (the Set-Up dialog), PTYCOM, PTYINI, PTYINP |
+| XTERM | RSXTERM, RSXVT, RTSETW (the Set-Up dialog), PTYCOM, PTYINI, PTYINP (pool diagnostic) |
 | XFILE | XFB and XFV |
 | XHELP | XHELP |
 | XRMD | XRMD |
@@ -173,15 +173,16 @@ Installing X11 installs the `X11RES` library on boot; installing XTERM installs 
 
 ## Start
 
-Initialize the pseudo-terminal pool once per boot, point the clients at the X server, and start a client:
+The XTERM package installs PTYCOM and runs PTYINI at boot, which brings the pseudo-terminal pool online. Without the RPM boot, run PTYINI yourself once per boot. Then point the clients at the X server and start a client:
 
 ```text
 RUN SY:[X11]PTYINI
-RUN SY:[X11]PTYINP
 RUN X11CTL
 X11CTL> SET DISPLAY host:0
 RUN RSXTERM
 ```
+
+PTYINP is a read-only diagnostic. It prints the state of the pseudo-terminal pool (the PTYCOM slot directory and the status of each unit) without changing anything; run it when an RSXTERM window does not start.
 
 After any rebuild of the X11RES library, remove and reinstall it and the tasks that link to it.
 
