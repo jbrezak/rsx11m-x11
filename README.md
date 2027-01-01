@@ -44,9 +44,9 @@ Native X11 clients for RSX-11M-Plus, written in MACRO-11 for a PDP-11 with split
 
 RSXTERM opens an X11 terminal window on a real TT line with its own MCR session. It uses the invoking terminal's login UIC and prompts for that account's password. It is a VT300-class terminal: VT100 to VT300 levels, the VT340 keyboard and keypad, color, double-size rows, national character sets and a ReGIS graphics subset. Scrollback has an optional scrollbar. `HELP/RSXTERM` describes keys and switches.
 
+![A login session](doc/images/rsxterm-session.png)
 ![Color attributes](doc/images/rsxterm-color.png)
 ![Double-height and double-width rows](doc/images/rsxterm-doublesize.png)
-![A login session](doc/images/rsxterm-session.png)
 ![ReGIS graphics](doc/images/rsxterm-regis.png)
 
 A ReGIS program in the window: Stacklight, the falling-block game of [rsx11m-powertoys](https://github.com/jbrezak/rsx11m-powertoys), running with `STACKPP /REGIS`.
